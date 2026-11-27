@@ -63,12 +63,7 @@ export function Thinking() {
   );
 }
 
-const Brain = () => (
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-    <circle cx="12" cy="12" r="9" />
-    <path d="M12 8v4l3 2" />
-  </svg>
-);
+const Brain = () => <span style={{ fontSize: 14 }}>💭</span>;
 
 export function Exchange({ e, showNotes }: { e: GameEvent; showNotes?: boolean }) {
   const [open, setOpen] = useState(false);

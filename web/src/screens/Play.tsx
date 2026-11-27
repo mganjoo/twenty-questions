@@ -55,7 +55,7 @@ function Pick({ onPick }: { onPick: (s: Secret) => void }) {
               <div style={{ flex: 1 }}>
                 <div style={{ fontWeight: 600 }}>{h.title}</div>
                 <div className="muted" style={{ fontSize: 14 }}>
-                  {nope === h.title ? "Not a supported kind of thing" : h.description}
+                  {nope === h.title ? "Can't play this one" : h.description}
                 </div>
               </div>
               {busy === h.title && <Thinking />}
@@ -132,7 +132,9 @@ function Game({ secret, client, model, reveal, onAgain }: { secret: Secret; clie
   const bottom = useRef<HTMLDivElement>(null);
   const shown = events.filter((e) => e.type !== "nudge");
   const used = shown.length ? (shown.at(-1) as { turn: number }).turn : 0;
-  useEffect(() => bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" }), [shown.length, phase]);
+  useEffect(() => {
+    bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [shown.length, phase]);
 
   useEffect(() => {
     if (phase !== "asking") return;
@@ -180,7 +182,6 @@ function Game({ secret, client, model, reveal, onAgain }: { secret: Secret; clie
       {result && (
         <motion.div className="result" initial={{ opacity: 0, scale: 0.7 }} animate={{ opacity: 1, scale: 1 }} transition={{ type: "spring", stiffness: 200, damping: 15 }}>
           <div className={`big ${won ? "win" : "lose"}`}>{won ? `Got it in ${result.turnsUsed}` : result.outcome === "lost" ? "You win" : "Game over"}</div>
-          {result.outcome !== "won" && result.outcome !== "lost" && <div className="muted">{result.reason?.slice(0, 120)}</div>}
           <button className="btn primary" onClick={onAgain}>
             Again
           </button>

@@ -28,7 +28,9 @@ export function Replay({ path }: { path: string }) {
     return () => clearTimeout(t);
   }, [game, playing, shown, speed, done]);
 
-  useEffect(() => bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" }), [shown]);
+  useEffect(() => {
+    bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [shown]);
 
   if (!game) return <Thinking />;
   const used = shown ? (events[shown - 1] as { turn: number }).turn : 0;
