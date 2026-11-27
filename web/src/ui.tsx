@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useMemo, useState } from "react";
 import { ANSWER_TEXT, MAX_TURNS, type Answer } from "../../src/engine/rules";
 import type { Category, GameEvent } from "../../src/engine/types";
+import { parseReasoning } from "./reasoning";
 
 export const CATEGORY_COLORS: Record<Category, string> = {
   "person": "#ff8bd0",
@@ -102,6 +103,21 @@ export function Thinking() {
   );
 }
 
+function Reasoning({ text }: { text: string }) {
+  return (
+    <div className="note-block">
+      {parseReasoning(text).map((section, i) => (
+        <div key={i} className="note-section">
+          {section.title && <div className="note-title">{section.title}</div>}
+          {section.paragraphs.map((para, j) => (
+            <p key={j}>{para}</p>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 const Brain = () => <span style={{ fontSize: 14 }}>💭</span>;
 
 export function Exchange({ e, showNotes }: { e: GameEvent; showNotes?: boolean }) {
@@ -132,8 +148,13 @@ export function Exchange({ e, showNotes }: { e: GameEvent; showNotes?: boolean }
       <AnimatePresence>
         {open && (
           <motion.div className="note" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }}>
-            {thinking && <div>💭 {thinking.trim()}</div>}
-            {showNotes && note && <div style={{ marginTop: thinking ? 8 : 0 }}>📖 {note}</div>}
+            {thinking && <Reasoning text={thinking} />}
+            {showNotes && note && (
+              <div className="note-block">
+                <div className="note-label">📖 Answerer</div>
+                <p>{note}</p>
+              </div>
+            )}
           </motion.div>
         )}
       </AnimatePresence>
