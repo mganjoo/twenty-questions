@@ -1,0 +1,148 @@
+import type { Usage } from "./types";
+
+export interface ToolCall {
+  id: string;
+  type: "function";
+  function: { name: string; arguments: string };
+}
+
+export type Message =
+  | { role: "system" | "user"; content: string }
+  | {
+      role: "assistant";
+      content: string | null;
+      tool_calls?: ToolCall[];
+      reasoning?: string | null;
+      reasoning_details?: unknown[];
+    }
+  | { role: "tool"; tool_call_id: string; content: string };
+
+export interface Tool {
+  type: "function";
+  function: { name: string; description: string; parameters: Record<string, unknown> };
+}
+
+export interface ChatRequest {
+  model: string;
+  messages: Message[];
+  tools?: Tool[];
+  parallelToolCalls?: boolean;
+  provider?: { order?: string[]; allow_fallbacks?: boolean };
+}
+
+export interface ChatResponse {
+  message: Extract<Message, { role: "assistant" }>;
+  finishReason: string | null;
+  usage: Usage;
+}
+
+export interface ChatClient {
+  chat(req: ChatRequest, signal?: AbortSignal): Promise<ChatResponse>;
+}
+
+export class ModelError extends Error {}
+export class InfraError extends Error {}
+
+interface Options {
+  apiKey?: string;
+  baseUrl?: string;
+  fetch?: typeof fetch;
+  retries?: number;
+  timeoutMs?: number;
+  headers?: Record<string, string>;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export function toUsage(u: any): Usage {
+  return {
+    calls: 1,
+    promptTokens: u?.prompt_tokens ?? 0,
+    completionTokens: u?.completion_tokens ?? 0,
+    cachedTokens: u?.prompt_tokens_details?.cached_tokens ?? 0,
+    cost: u?.cost ?? 0,
+  };
+}
+
+export function buildBody(req: ChatRequest): Record<string, unknown> {
+  const body: Record<string, unknown> = { model: req.model, messages: req.messages };
+  if (req.tools) {
+    body.tools = req.tools;
+    body.tool_choice = "auto";
+    if (req.parallelToolCalls !== undefined) body.parallel_tool_calls = req.parallelToolCalls;
+  }
+  if (req.provider) body.provider = req.provider;
+  if (req.model.startsWith("anthropic/")) body.cache_control = { type: "ephemeral" };
+  return body;
+}
+
+export class OpenRouterClient implements ChatClient {
+  private readonly base: string;
+  private readonly fetchFn: typeof fetch;
+  private readonly retries: number;
+  private readonly timeoutMs: number;
+
+  constructor(private readonly opts: Options = {}) {
+    this.base = opts.baseUrl ?? "https://openrouter.ai/api/v1";
+    this.fetchFn = opts.fetch ?? globalThis.fetch.bind(globalThis);
+    this.retries = opts.retries ?? 4;
+    this.timeoutMs = opts.timeoutMs ?? 300_000;
+  }
+
+  async chat(req: ChatRequest, signal?: AbortSignal): Promise<ChatResponse> {
+    const headers: Record<string, string> = { "Content-Type": "application/json", ...this.opts.headers };
+    if (this.opts.apiKey) headers.Authorization = `Bearer ${this.opts.apiKey}`;
+    let lastError = "";
+    for (let attempt = 0; attempt <= this.retries; attempt++) {
+      if (attempt > 0) await sleep(Math.min(30_000, 1000 * 2 ** attempt));
+      let res: Response;
+      try {
+        const timeout = AbortSignal.timeout(this.timeoutMs);
+        res = await this.fetchFn(`${this.base}/chat/completions`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(buildBody(req)),
+          signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+        });
+      } catch (e) {
+        if (signal?.aborted) throw e;
+        lastError = `network: ${(e as Error).message}`;
+        continue;
+      }
+      const text = await res.text();
+      if (res.status === 429 || res.status >= 500) {
+        lastError = `${res.status}: ${text.slice(0, 300)}`;
+        continue;
+      }
+      if (!res.ok) throw new ModelError(`${res.status}: ${text.slice(0, 500)}`);
+      const data = JSON.parse(text);
+      if (data.error) {
+        const code = Number(data.error.code);
+        lastError = `provider error ${data.error.code}: ${data.error.message}`;
+        if (code === 429 || code >= 500 || !code) continue;
+        throw new ModelError(lastError);
+      }
+      const choice = data.choices?.[0];
+      if (!choice) {
+        lastError = "empty response";
+        continue;
+      }
+      if (choice.finish_reason === "content_filter" || choice.native_finish_reason === "refusal") {
+        throw new ModelError(`refused (${choice.native_finish_reason ?? choice.finish_reason})`);
+      }
+      const m = choice.message ?? {};
+      return {
+        message: {
+          role: "assistant",
+          content: m.content ?? null,
+          ...(m.tool_calls?.length ? { tool_calls: m.tool_calls } : {}),
+          ...(m.reasoning ? { reasoning: m.reasoning } : {}),
+          ...(m.reasoning_details?.length ? { reasoning_details: m.reasoning_details } : {}),
+        },
+        finishReason: choice.finish_reason ?? null,
+        usage: toUsage(data.usage),
+      };
+    }
+    throw new InfraError(`gave up after ${this.retries + 1} attempts: ${lastError}`);
+  }
+}

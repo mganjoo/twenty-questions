@@ -1,0 +1,116 @@
+import { MAX_NUDGES, MAX_TURNS } from "./rules";
+import { type ChatClient, type Message, ModelError, type Tool } from "./openrouter";
+import { emptyUsage, addUsage, type NudgeEvent } from "./types";
+
+export type GuesserAction =
+  | { kind: "question"; text: string; reasoning?: string }
+  | { kind: "guess"; text: string; reasoning?: string };
+
+export interface Guesser {
+  next(input: string, onNudge?: (e: NudgeEvent) => void): Promise<GuesserAction>;
+}
+
+export const GUESSER_SYSTEM = `You are playing 20 Questions as the guesser. The other player is thinking of something and you must identify it in at most ${MAX_TURNS} turns.
+
+Use exactly one tool per turn:
+- ask_question: ask a single yes/no question.
+- make_guess: name the specific thing you think it is.
+
+Both tools use a turn; a wrong guess costs a turn just like a question.
+The other player only ever answers Yes, No, Maybe, I don't know, or Invalid question, and may not always be right. A question that isn't a yes/no question gets "Invalid question" and still costs the turn.
+You have no access to search or external tools; rely on your own knowledge.`;
+
+const stringParam = (name: string) => ({
+  type: "object",
+  properties: { [name]: { type: "string" } },
+  required: [name],
+  additionalProperties: false,
+});
+
+export const GUESSER_TOOLS: Tool[] = [
+  {
+    type: "function",
+    function: {
+      name: "ask_question",
+      description: "Ask one yes/no question about the secret thing. Uses one turn.",
+      parameters: stringParam("question"),
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "make_guess",
+      description: "Guess what the secret thing is. Uses one turn; the game ends if correct.",
+      parameters: stringParam("guess"),
+    },
+  },
+];
+
+export function openingMessage(category: string | null): string {
+  const what = category ? `something in the category: ${category}` : "something";
+  return `I'm thinking of ${what}. Start asking. You have ${MAX_TURNS} turns.`;
+}
+
+export function remainingNote(turn: number): string {
+  const left = MAX_TURNS - turn;
+  if (left <= 0) return "";
+  if (left === 1) return " (1 turn left: this is your last chance to guess.)";
+  return ` (${left} turns left.)`;
+}
+
+function parseArgs(raw: string): Record<string, unknown> {
+  try {
+    return JSON.parse(raw || "{}");
+  } catch {
+    return {};
+  }
+}
+
+export class LlmGuesser implements Guesser {
+  readonly usage = emptyUsage();
+  readonly messages: Message[] = [{ role: "system", content: GUESSER_SYSTEM }];
+  private pendingCallId: string | null = null;
+
+  constructor(
+    private readonly client: ChatClient,
+    readonly model: string,
+    private readonly signal?: AbortSignal,
+  ) {}
+
+  async next(input: string, onNudge?: (e: NudgeEvent) => void): Promise<GuesserAction> {
+    if (this.pendingCallId) {
+      this.messages.push({ role: "tool", tool_call_id: this.pendingCallId, content: input });
+      this.pendingCallId = null;
+    } else {
+      this.messages.push({ role: "user", content: input });
+    }
+    for (let nudges = 0; ; nudges++) {
+      const res = await this.client.chat(
+        { model: this.model, messages: this.messages, tools: GUESSER_TOOLS, parallelToolCalls: false },
+        this.signal,
+      );
+      addUsage(this.usage, res.usage);
+      const calls = res.message.tool_calls ?? [];
+      const keep = calls.slice(0, 1);
+      this.messages.push({ ...res.message, ...(calls.length ? { tool_calls: keep } : {}) });
+      const call = keep[0];
+      const reasoning = res.message.reasoning ?? undefined;
+      if (call) {
+        const args = parseArgs(call.function.arguments);
+        this.pendingCallId = call.id;
+        if (call.function.name === "ask_question" && typeof args.question === "string") {
+          return { kind: "question", text: args.question, reasoning };
+        }
+        if (call.function.name === "make_guess" && typeof args.guess === "string") {
+          return { kind: "guess", text: args.guess, reasoning };
+        }
+        this.messages.push({ role: "tool", tool_call_id: call.id, content: "Malformed tool call. Try again." });
+        this.pendingCallId = null;
+      } else {
+        this.messages.push({ role: "user", content: "Please take your turn with ask_question or make_guess." });
+      }
+      onNudge?.({ type: "nudge", text: res.message.content ?? "" });
+      if (nudges + 1 >= MAX_NUDGES) throw new ModelError("guesser stopped calling its tools");
+    }
+  }
+}

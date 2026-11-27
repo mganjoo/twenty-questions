@@ -1,0 +1,96 @@
+import type { Answer } from "./rules";
+
+export const CATEGORIES = [
+  "real people",
+  "fictional characters",
+  "animals",
+  "countries",
+  "cities",
+  "natural landmarks",
+  "buildings & monuments",
+  "objects & inventions",
+  "foods & dishes",
+  "creative works",
+] as const;
+export type Category = (typeof CATEGORIES)[number];
+
+export interface Target {
+  id: string;
+  title: string;
+  category: Category;
+  revid?: number;
+  redirects: string[];
+  tier?: "easy" | "medium" | "hard";
+  annualViews?: number;
+}
+
+export interface Usage {
+  calls: number;
+  promptTokens: number;
+  completionTokens: number;
+  cachedTokens: number;
+  cost: number;
+}
+
+export const emptyUsage = (): Usage => ({ calls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0 });
+
+export function addUsage(into: Usage, u: Partial<Usage>): void {
+  into.calls += u.calls ?? 1;
+  into.promptTokens += u.promptTokens ?? 0;
+  into.completionTokens += u.completionTokens ?? 0;
+  into.cachedTokens += u.cachedTokens ?? 0;
+  into.cost += u.cost ?? 0;
+}
+
+export interface Command {
+  command: string;
+  output: string;
+}
+
+export interface QuestionEvent {
+  type: "question";
+  turn: number;
+  question: string;
+  answer: Answer;
+  reason: string;
+  rejectedReplies: string[];
+  commands: Command[];
+  cited: number[];
+  citedUnseen: number[];
+  guesserReasoning?: string;
+}
+
+export interface GuessEvent {
+  type: "guess";
+  turn: number;
+  guess: string;
+  correct: boolean;
+  method: "alias" | "jev";
+  probability?: number;
+  guesserReasoning?: string;
+}
+
+export interface NudgeEvent {
+  type: "nudge";
+  text: string;
+}
+
+export type GameEvent = QuestionEvent | GuessEvent | NudgeEvent;
+
+export type Side = "guesser" | "answerer";
+
+export interface GameResult {
+  id: string;
+  target: Pick<Target, "id" | "title" | "category" | "revid">;
+  guesser: string;
+  answerer: string;
+  revealCategory: boolean;
+  outcome: "won" | "lost" | "forfeit" | "error";
+  forfeitBy?: Side;
+  reason?: string;
+  turnsUsed: number;
+  events: GameEvent[];
+  usage: Record<Side | "judge", Usage>;
+  durationMs: number;
+  startedAt: string;
+}

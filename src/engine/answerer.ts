@@ -1,0 +1,157 @@
+import { Bash } from "just-bash";
+import { type Answer, MAX_ANSWER_TRIES, parseCitations, parseReply } from "./rules";
+import { type ChatClient, type Message, ModelError, type Tool } from "./openrouter";
+import { addUsage, emptyUsage, type Command, type Target } from "./types";
+
+export interface AnswerResult {
+  answer: Answer;
+  reason: string;
+  rejectedReplies: string[];
+  commands: Command[];
+  cited: number[];
+  citedUnseen: number[];
+}
+
+export interface Answerer {
+  answer(question: string): Promise<AnswerResult>;
+  noteWrongGuess(guess: string): void;
+}
+
+export class AnswerFormatError extends ModelError {}
+
+const MAX_OUTPUT_CHARS = 20_000;
+const COMMAND_TIMEOUT_MS = 10_000;
+
+export function answererSystem(target: Pick<Target, "title" | "category">, articleLines: number): string {
+  return `You are the answerer in a game of 20 Questions. The secret answer is:
+
+  ${target.title}  (category: ${target.category})
+
+The Wikipedia article about it is at /article.md (${articleLines} lines). You have a bash tool with the usual text tools (grep, sed, awk, head, cat -n, ...) if you want to look things up.
+
+The player will ask you yes/no questions, one per message. Answer the most natural reading of each question. Compound questions ("Is it associated with art, music, or literature?") are fine: an "or" question is true if any part is. Don't use Maybe to dodge a question that has a clear answer.
+
+Format every reply like this:
+- First line: exactly one of Yes, No, Maybe, I don't know, Invalid question.
+- After that: a sentence or two on why, citing the article lines it rests on, like [L14] or [L14-L16]. The player never sees this part.`;
+}
+
+export const CORRECTION =
+  "That reply isn't allowed. The first line must be exactly one of: Yes, No, Maybe, I don't know, Invalid question. Put any explanation on the lines after it.";
+
+const BASH_TOOL: Tool = {
+  type: "function",
+  function: {
+    name: "bash",
+    description: "Run a bash command in a sandbox containing /article.md. No network.",
+    parameters: {
+      type: "object",
+      properties: { command: { type: "string" } },
+      required: ["command"],
+      additionalProperties: false,
+    },
+  },
+};
+
+export function unseenCitations(cited: number[], articleLines: string[], outputs: string): number[] {
+  return cited.filter((n) => {
+    const text = articleLines[n - 1]?.trim();
+    return text ? !outputs.includes(text.slice(0, 200)) : false;
+  });
+}
+
+export class LlmAnswerer implements Answerer {
+  readonly usage = emptyUsage();
+  messages: Message[] = [];
+  private readonly system: string;
+  private readonly lines: string[];
+  private bash: Bash;
+  private seenOutputs = "";
+  private pending: string[] = [];
+
+  constructor(
+    private readonly client: ChatClient,
+    readonly model: string,
+    target: Pick<Target, "title" | "category">,
+    private readonly article: string,
+    private readonly keepHistory = true,
+    private readonly signal?: AbortSignal,
+  ) {
+    this.lines = article.split("\n");
+    this.system = answererSystem(target, this.lines.length);
+    this.bash = this.freshBash();
+  }
+
+  private freshBash(): Bash {
+    return new Bash({ files: { "/article.md": this.article.endsWith("\n") ? this.article : `${this.article}\n` }, cwd: "/" });
+  }
+
+  noteWrongGuess(guess: string): void {
+    if (this.keepHistory) this.pending.push(`(The player guessed ${JSON.stringify(guess)}; that was wrong.)`);
+  }
+
+  private async run(command: string): Promise<string> {
+    try {
+      const r = await this.bash.exec(command, { signal: AbortSignal.timeout(COMMAND_TIMEOUT_MS) });
+      let out = r.stdout + (r.stderr ? `\n[stderr]\n${r.stderr}` : "");
+      if (r.exitCode !== 0) out += `\n[exit ${r.exitCode}]`;
+      if (out.length > MAX_OUTPUT_CHARS) out = `${out.slice(0, MAX_OUTPUT_CHARS)}\n[output truncated]`;
+      return out || "(no output)";
+    } catch (e) {
+      return `[error] ${(e as Error).message}`;
+    }
+  }
+
+  private async reply(commands: Command[]): Promise<string> {
+    for (;;) {
+      const res = await this.client.chat(
+        { model: this.model, messages: [{ role: "system", content: this.system }, ...this.messages], tools: [BASH_TOOL] },
+        this.signal,
+      );
+      addUsage(this.usage, res.usage);
+      this.messages.push(res.message);
+      const calls = res.message.tool_calls ?? [];
+      if (!calls.length) return (res.message.content ?? "").trim();
+      for (const call of calls) {
+        let command = "";
+        try {
+          command = String(JSON.parse(call.function.arguments || "{}").command ?? "");
+        } catch {}
+        const output = command ? await this.run(command) : "[error] missing command";
+        commands.push({ command, output });
+        this.seenOutputs += `\n${output}`;
+        this.messages.push({ role: "tool", tool_call_id: call.id, content: output });
+      }
+    }
+  }
+
+  async answer(question: string): Promise<AnswerResult> {
+    if (!this.keepHistory) {
+      this.messages = [];
+      this.seenOutputs = "";
+      this.bash = this.freshBash();
+    }
+    this.messages.push({ role: "user", content: [...this.pending, question].join("\n") });
+    this.pending = [];
+    const commands: Command[] = [];
+    const attempts: string[] = [];
+    for (let i = 0; i < MAX_ANSWER_TRIES; i++) {
+      const text = await this.reply(commands);
+      attempts.push(text);
+      const { answer, reason } = parseReply(text);
+      if (answer) {
+        const cited = parseCitations(reason);
+        return {
+          answer,
+          reason,
+          rejectedReplies: attempts.slice(0, -1),
+          commands,
+          cited,
+          citedUnseen: unseenCitations(cited, this.lines, this.seenOutputs),
+        };
+      }
+      this.messages.push({ role: "user", content: CORRECTION });
+    }
+    throw new AnswerFormatError(`no valid answer after ${MAX_ANSWER_TRIES} tries: ${JSON.stringify(attempts).slice(0, 500)}`);
+  }
+}
