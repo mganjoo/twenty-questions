@@ -1,4 +1,5 @@
-import { OpenRouterClient } from "../../../src/engine/openrouter";
+import { OpenRouterClient, type ChatClient, type ChatRequest } from "../../../src/engine/openrouter";
+import { providerFor } from "../../../src/engine/providers";
 import { aliasMatch, type Judge, type Verdict } from "../../../src/engine/judge";
 import type { Category } from "../../../src/engine/types";
 
@@ -16,8 +17,9 @@ export const MODELS = [
 
 export const modelName = (id: string) => MODELS.find((m) => m.id === id)?.name ?? id.split("/").pop()!;
 
-export function userClient(apiKey: string) {
-  return new OpenRouterClient({ apiKey, headers: { "X-Title": "Twenty Questions" }, retries: 3 });
+export function userClient(apiKey: string): ChatClient {
+  const inner = new OpenRouterClient({ apiKey, headers: { "X-Title": "Twenty Questions" }, retries: 3 });
+  return { chat: (req: ChatRequest, signal?: AbortSignal) => inner.chat({ ...req, provider: req.provider ?? providerFor(req.model) }, signal) };
 }
 
 export async function freeStatus(): Promise<{ available: boolean; gamesLeft: number }> {

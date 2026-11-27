@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { InfraError, ModelError, OpenRouterClient, buildBody } from "../src/engine/openrouter";
+import { providerFor } from "../src/engine/providers";
 
 const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
 const completion = {
@@ -49,8 +50,22 @@ describe("OpenRouterClient", () => {
 });
 
 describe("buildBody", () => {
-  it("turns on prompt caching only for Anthropic models", () => {
+  it("caches Anthropic with a request-level marker and Gemini with a marker on the newest message", () => {
     expect(buildBody({ ...req, model: "anthropic/claude-opus-5.5" }).cache_control).toEqual({ type: "ephemeral" });
+    const gemini = buildBody({ ...req, model: "google/gemini-4-neon", messages: [{ role: "system", content: "s" }, { role: "tool", tool_call_id: "c1", content: "Yes." }] });
+    expect(gemini.messages).toEqual([
+      { role: "system", content: "s" },
+      { role: "tool", tool_call_id: "c1", content: [{ type: "text", text: "Yes.", cache_control: { type: "ephemeral" } }] },
+    ]);
     expect(buildBody(req).cache_control).toBeUndefined();
+    expect(buildBody(req).messages).toEqual(req.messages);
+  });
+});
+
+describe("providerFor", () => {
+  it("prefers the cheapest first-party tier and falls back only to the same provider", () => {
+    expect(providerFor("google/gemini-4-neon")).toEqual({ order: ["google-ai-studio/flex", "google-ai-studio"], allow_fallbacks: false });
+    expect(providerFor("openai/gpt-5.6-sol")).toEqual({ order: ["openai/flex", "openai"], allow_fallbacks: false });
+    expect(providerFor("anthropic/claude-opus-5.5")).toEqual({ order: ["anthropic"], allow_fallbacks: false });
   });
 });

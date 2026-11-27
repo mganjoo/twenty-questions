@@ -64,8 +64,15 @@ export function toUsage(u: any): Usage {
   };
 }
 
+export function withCacheMarker(model: string, messages: Message[]): unknown[] {
+  if (!model.startsWith("google/") || !messages.length) return messages;
+  const last = messages.at(-1)!;
+  if (typeof last.content !== "string" || !last.content) return messages;
+  return [...messages.slice(0, -1), { ...last, content: [{ type: "text", text: last.content, cache_control: { type: "ephemeral" } }] }];
+}
+
 export function buildBody(req: ChatRequest): Record<string, unknown> {
-  const body: Record<string, unknown> = { model: req.model, messages: req.messages };
+  const body: Record<string, unknown> = { model: req.model, messages: withCacheMarker(req.model, req.messages) };
   if (req.tools) {
     body.tools = req.tools;
     body.tool_choice = "auto";

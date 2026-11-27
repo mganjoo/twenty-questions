@@ -1,4 +1,6 @@
 import { GUESSER_SYSTEM, GUESSER_TOOLS } from "../engine/guesser";
+import { withCacheMarker } from "../engine/openrouter";
+import { providerFor } from "../engine/providers";
 
 export const FREE_MODEL = "google/gemini-3.8-flash";
 
@@ -117,11 +119,11 @@ export function sanitizeFreeRequest(body: any): { ok: true; body: Record<string,
     ok: true,
     body: {
       model: FREE_MODEL,
-      messages,
+      messages: withCacheMarker(FREE_MODEL, messages),
       tools: GUESSER_TOOLS,
       tool_choice: "auto",
       parallel_tool_calls: false,
-      provider: { order: ["google-ai-studio"], allow_fallbacks: false },
+      provider: providerFor(FREE_MODEL),
     },
   };
 }

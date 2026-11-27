@@ -15,16 +15,7 @@ export const GUESSERS = [
   "google/gemini-3.8-flash",
 ] as const;
 
-const PROVIDERS: Record<string, string> = {
-  anthropic: "anthropic",
-  openai: "openai",
-  google: "google-ai-studio",
-};
-
-export function providerFor(model: string) {
-  const slug = PROVIDERS[model.split("/")[0]!];
-  return slug ? { order: [slug], allow_fallbacks: false } : undefined;
-}
+export { providerFor } from "../engine/providers";
 
 export const paths = {
   publicTargets: join(ROOT, "benchmark/targets.json"),
