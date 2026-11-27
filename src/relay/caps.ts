@@ -11,6 +11,14 @@ export interface Limits {
 
 export const DEFAULT_LIMITS: Limits = { dailyBudget: 1, gamesPerVisitor: 5, callsPerGame: 45, judgeCallsPerVisitor: 400 };
 
+export interface CapsSnapshot {
+  today: string;
+  spent: number;
+  games: Array<[string, number]>;
+  judgeCalls: Array<[string, number]>;
+  tokens: Array<[string, { visitor: string; callsLeft: number; day: string }]>;
+}
+
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 export class Caps {
@@ -25,6 +33,26 @@ export class Caps {
     private readonly now: () => number = Date.now,
     private readonly newToken: () => string = () => crypto.randomUUID(),
   ) {}
+
+  snapshot(): CapsSnapshot {
+    return {
+      today: this.today,
+      spent: this.spent,
+      games: [...this.games],
+      judgeCalls: [...this.judgeCalls],
+      tokens: [...this.tokens],
+    };
+  }
+
+  restore(s: CapsSnapshot | undefined): this {
+    if (!s) return this;
+    this.today = s.today;
+    this.spent = s.spent;
+    this.games = new Map(s.games);
+    this.judgeCalls = new Map(s.judgeCalls);
+    this.tokens = new Map(s.tokens);
+    return this;
+  }
 
   private roll() {
     const d = day(this.now());

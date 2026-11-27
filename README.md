@@ -26,12 +26,16 @@ Public targets live in `benchmark/`. Private targets, their articles and their t
 
 ## Web app
 
+The site and its API run as one Cloudflare Worker (`cloudflare.config.ts`, deployed with the `cf` CLI). A Durable Object keeps the free-tier caps.
+
 ```sh
-pnpm relay    # free-tier relay on :8787 (needs both keys)
-pnpm dev      # http://localhost:5173
+pnpm dev      # cf dev on http://localhost:5173, reads secrets from .dev.vars
+pnpm deploy   # cf deploy --secrets-file <file with OPENROUTER_API_KEY and JEV_API_KEY>
 ```
 
-Signed-in players use their own OpenRouter account and the game runs entirely in their browser. Everyone else gets a few games a day on the relay, capped at $1/day overall.
+`.dev.vars` holds `OPENROUTER_API_KEY=...` and `JEV_API_KEY=...` and is gitignored.
+
+Signed-in players use their own OpenRouter account and the game runs entirely in their browser. Everyone else gets a few games a day on the free tier, capped at $1/day overall.
 
 ## License
 

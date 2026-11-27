@@ -16,7 +16,7 @@ export interface Article {
 type Fetch = typeof fetch;
 
 async function getJson(url: string, fetchFn: Fetch, attempts = 6): Promise<any> {
-  const isBrowser = typeof window !== "undefined";
+  const isBrowser = "document" in globalThis;
   for (let i = 0; ; i++) {
     const res = await fetchFn(url, { headers: isBrowser ? { "Api-User-Agent": AGENT } : { "User-Agent": AGENT } });
     if (res.ok) return res.json();
