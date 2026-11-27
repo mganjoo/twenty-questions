@@ -42,6 +42,11 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   return r.json();
 }
 
+export const validateQuestion = (question: string) => post<{ invalid: boolean; pInvalid: number }>("/api/validate", { question });
+
+export const classifyHits = (hits: Array<{ title: string; description: string }>) =>
+  post<{ categories: Array<Category | null> }>("/api/classify-hits", { hits }).then((r) => r.categories);
+
 export const classify = (title: string, summary: string) =>
   post<{ category: Category | null; confidence: number }>("/api/classify", { title, summary });
 

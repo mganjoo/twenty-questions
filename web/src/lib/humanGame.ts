@@ -5,7 +5,7 @@ import type { Answerer, AnswerResult } from "../../../src/engine/answerer";
 import type { ChatClient } from "../../../src/engine/openrouter";
 import type { Answer } from "../../../src/engine/rules";
 import type { Category, GameEvent, GameResult } from "../../../src/engine/types";
-import { RelayJudge } from "./clients";
+import { RelayJudge, validateQuestion } from "./clients";
 
 export interface Secret {
   title: string;
@@ -18,10 +18,13 @@ export interface Secret {
 class HumanAnswerer implements Answerer {
   resolve: ((a: Answer) => void) | null = null;
   constructor(private readonly onAsk: (q: string) => void) {}
-  answer(question: string): Promise<AnswerResult> {
+  async answer(question: string): Promise<AnswerResult> {
+    const result = (answer: Answer, reason = ""): AnswerResult => ({ answer, reason, rejectedReplies: [], commands: [], cited: [], citedUnseen: [] });
+    const check = await validateQuestion(question).catch(() => null);
+    if (check?.invalid) return result("invalid_question", `Jev: ${Math.round(check.pInvalid * 100)}% sure it isn't a yes/no question`);
     this.onAsk(question);
     return new Promise((res) => {
-      this.resolve = (answer) => res({ answer, reason: "", rejectedReplies: [], commands: [], cited: [], citedUnseen: [] });
+      this.resolve = (answer) => res(result(answer));
     });
   }
   noteWrongGuess() {}

@@ -29,15 +29,15 @@ export function answererSystem(target: Pick<Target, "title" | "category">, artic
 
 The Wikipedia article about it is at /article.md (${articleLines} lines). You have a bash tool with the usual text tools (grep, sed, awk, head, cat -n, ...) if you want to look things up.
 
-The player will ask you yes/no questions, one per message. Answer the most natural reading of each question. Compound questions ("Is it associated with art, music, or literature?") are fine: an "or" question is true if any part is. Don't use Maybe to dodge a question that has a clear answer.
+The player will ask you yes/no questions, one per message. Answer the most natural reading of each question. Compound questions ("Is it associated with art, music, or literature?") are fine: an "or" question is true if any part is. Don't say Not sure to dodge a question that has a clear answer.
 
 Format every reply like this:
-- First line: exactly one of Yes, No, Maybe, I don't know, Invalid question.
+- First line: exactly one of Yes, No, Not sure, Invalid question.
 - After that: a sentence or two on why, citing the article lines it rests on, like [L14] or [L14-L16]. The player never sees this part.`;
 }
 
 export const CORRECTION =
-  "That reply isn't allowed. The first line must be exactly one of: Yes, No, Maybe, I don't know, Invalid question. Put any explanation on the lines after it.";
+  "That reply isn't allowed. The first line must be exactly one of: Yes, No, Not sure, Invalid question. Put any explanation on the lines after it.";
 
 const BASH_TOOL: Tool = {
   type: "function",

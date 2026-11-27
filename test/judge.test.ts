@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { JevJudge, aliasMatch, classifyCategory } from "../src/engine/judge";
+import { JevJudge, aliasMatch, checkQuestion, classifyCategory, classifyMany } from "../src/engine/judge";
 import type { JevClient, JevQuestion } from "../src/engine/jev";
 import { emptyUsage } from "../src/engine/types";
 
@@ -36,6 +36,30 @@ describe("JevJudge", () => {
     const at = (p: number) => new JevJudge(fakeJev(() => ({ same: { type: "noul", noul: p } })).jev, target);
     expect(await at(0.79).judge("Abu Abdullah")).toMatchObject({ correct: false, probability: 0.79 });
     expect(await at(0.8).judge("Abu Abdullah")).toMatchObject({ correct: true, method: "jev" });
+  });
+});
+
+describe("checkQuestion", () => {
+  const withYes = (p: number) => fakeJev(() => ({ answerable: { type: "noul", noul: p } })).jev;
+
+  it("only flags a question invalid when Jev is at least 0.8 sure", async () => {
+    expect((await checkQuestion(withYes(0.1), "Which century?")).invalid).toBe(true);
+    expect((await checkQuestion(withYes(0.2), "Which century?")).invalid).toBe(true);
+    expect((await checkQuestion(withYes(0.3), "Is it old-ish?")).invalid).toBe(false);
+  });
+});
+
+describe("classifyMany", () => {
+  it("classifies a page of search hits in one Jev call, rejecting unsupported ones", async () => {
+    const { jev, calls } = fakeJev((q) =>
+      Object.fromEntries(Object.keys(q).map((k, i) => [k, { type: "choice", choice: ["cities", "unsupported"][i], confidence: 1, probabilities: {} }])),
+    );
+    const cats = await classifyMany(jev, [
+      { title: "Paris", description: "Capital of France" },
+      { title: "Paris syndrome", description: "Psychological condition" },
+    ]);
+    expect(cats).toEqual(["cities", null]);
+    expect(calls).toHaveLength(1);
   });
 });
 

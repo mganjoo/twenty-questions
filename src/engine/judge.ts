@@ -46,13 +46,60 @@ export class JevJudge implements Judge {
   }
 }
 
+export const INVALID_THRESHOLD = 0.8;
+
+export async function checkQuestion(jev: JevClient, question: string): Promise<{ invalid: boolean; pInvalid: number; usage: Usage }> {
+  const res = await jev.decide(
+    { game: "20 Questions", question },
+    {
+      answerable: {
+        type: "noul",
+        instructions:
+          "Can this question be answered with yes or no? Compound questions joined by 'or' or 'and' count as yes/no questions. Questions asking for open-ended information (which, what, when, how many) do not.",
+      },
+    },
+  );
+  const a = res.answers.answerable;
+  const pInvalid = a?.type === "noul" ? 1 - a.noul : 0;
+  const usage = emptyUsage();
+  addUsage(usage, res.usage);
+  return { invalid: pInvalid >= INVALID_THRESHOLD, pInvalid, usage };
+}
+
+const categoryCriteria = (): Record<string, string> => ({
+  ...Object.fromEntries(CATEGORIES.map((c) => [c, ""])),
+  unsupported: "None of the other categories fits well.",
+});
+
+export async function classifyMany(
+  jev: JevClient,
+  items: Array<{ title: string; description: string }>,
+): Promise<Array<Category | null>> {
+  if (!items.length) return [];
+  const questions = Object.fromEntries(
+    items.map((it, i) => [
+      `item${i}`,
+      {
+        type: "choice" as const,
+        instructions: `Which category does "${it.title}" (${it.description || "no description"}) belong to?`,
+        criteria: categoryCriteria(),
+      },
+    ]),
+  );
+  const res = await jev.decide({ items }, questions);
+  return items.map((_, i) => {
+    const a = res.answers[`item${i}`];
+    const c = a?.type === "choice" ? a.choice : "unsupported";
+    return (CATEGORIES as readonly string[]).includes(c) ? (c as Category) : null;
+  });
+}
+
 export async function classifyCategory(
   jev: JevClient,
   title: string,
   summary: string,
 ): Promise<{ category: Category | null; confidence: number; usage: Usage }> {
-  const criteria: Record<string, string> = Object.fromEntries(CATEGORIES.map((c) => [c, ""]));
-  criteria.unsupported = "None of the other categories fits well.";
+  const criteria = categoryCriteria();
   const res = await jev.decide(
     { title, summary },
     { category: { type: "choice", instructions: "Which category does the subject of this Wikipedia article belong to?", criteria } },

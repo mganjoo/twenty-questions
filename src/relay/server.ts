@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { TypeSafeJev } from "../engine/jev";
-import { JevJudge, classifyCategory } from "../engine/judge";
+import { JevJudge, checkQuestion, classifyCategory, classifyMany } from "../engine/judge";
 import { Caps, sanitizeFreeRequest } from "./caps";
 
 const OPENROUTER_KEY = process.env.OPENROUTER_API_KEY;
@@ -60,8 +60,19 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     return res.end(text);
   }
 
-  if (url.pathname === "/api/classify" || url.pathname === "/api/judge") {
+  if (["/api/classify", "/api/judge", "/api/validate", "/api/classify-hits"].includes(url.pathname)) {
     if (!caps.useJudge(visitor)) return send(res, 429, { error: "limit" });
+    if (url.pathname === "/api/validate") {
+      const { invalid, pInvalid } = await checkQuestion(jev, String(body.question ?? "").slice(0, 500));
+      return send(res, 200, { invalid, pInvalid });
+    }
+    if (url.pathname === "/api/classify-hits") {
+      const hits = (Array.isArray(body.hits) ? body.hits : []).slice(0, 8).map((h: any) => ({
+        title: String(h?.title ?? "").slice(0, 200),
+        description: String(h?.description ?? "").slice(0, 300),
+      }));
+      return send(res, 200, { categories: await classifyMany(jev, hits) });
+    }
     const title = String(body.title ?? "").slice(0, 300);
     const summary = String(body.summary ?? "").slice(0, 4000);
     if (url.pathname === "/api/classify") {

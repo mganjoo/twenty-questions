@@ -5,15 +5,14 @@ describe("parseReply", () => {
   it.each([
     ["Yes", "yes"],
     ["no.", "no"],
-    [" Maybe!\n", "maybe"],
-    ["I don't know", "i_dont_know"],
-    ["I do not know.", "i_dont_know"],
+    [" Not sure!\n", "not_sure"],
+    ["not sure.", "not_sure"],
     ["Invalid question.", "invalid_question"],
   ])("accepts %j", (text, answer) => {
     expect(parseReply(text).answer).toBe(answer);
   });
 
-  it.each(["No, but you're close!", "Probably yes", "14th century", "Invalid", ""])("rejects %j", (text) => {
+  it.each(["No, but you're close!", "Probably yes", "14th century", "Invalid", "Maybe", "I don't know", ""])("rejects %j", (text) => {
     expect(parseReply(text).answer).toBeNull();
   });
 

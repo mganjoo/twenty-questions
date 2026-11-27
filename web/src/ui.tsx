@@ -49,7 +49,7 @@ export const AnswerStamp = ({ a }: { a: Answer }) => (
     animate={{ scale: 1, opacity: 1, rotate: 0 }}
     transition={{ type: "spring", stiffness: 420, damping: 18 }}
   >
-    {ANSWER_TEXT[a]}
+    {ANSWER_TEXT[a] ?? a.replace(/_/g, " ")}
   </motion.div>
 );
 

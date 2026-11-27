@@ -6,9 +6,9 @@ Agreed 2026-11-26. The benchmark is the main purpose; the web app is secondary.
 
 - At most 20 turns. Every question and every guess, right or wrong, uses a turn.
 - The guesser acts only through two tools: `ask_question` (one yes/no question) and `make_guess`.
-- Answers: **Yes / No / Maybe / I don't know / Invalid question**. An invalid question uses a turn.
+- Answers: **Yes / No / Not sure / Invalid question**. Every answer uses a turn.
 - The answerer's reply starts with one of the five answers on its own line, then a private reason that cites article lines (`[L14]`). Any other first line is rejected: a correction is added to its conversation and it is asked again (up to 4 tries). The guesser only ever sees the answer.
-- Answering rules, and only these: answer the most natural reading; an "or" question is true if any part is; don't use Maybe to dodge a clear answer.
+- Answering rules, and only these: answer the most natural reading; an "or" question is true if any part is; don't say Not sure to dodge a clear answer.
 - Both sides see the full game history. The answerer plays one continuous conversation; wrong guesses are mentioned to it.
 - Revealing the category to the guesser is optional. The benchmark headline mode reveals it.
 - The answerer may read a pinned Wikipedia snapshot through an in-memory bash (just-bash) or answer from its own knowledge. Citations are checked against what its commands actually printed.
@@ -37,7 +37,7 @@ Agreed 2026-11-26. The benchmark is the main purpose; the web app is secondary.
 ## Web app
 
 - TypeScript, sharing the game engine with the benchmark.
-- First version: leaderboard + replays, and a mode where a person answers with buttons and a model guesses. The person picks something that has a Wikipedia article; its category is extracted by Jev (unsupported categories are rejected) and revealed by default (toggle to hide); guesses are judged automatically.
+- First version: leaderboard + replays, and a mode where a person answers with Yes / No / Not sure buttons and a model guesses. The person picks something that has a Wikipedia article: Jev classifies the search results and unsupported ones are grayed out and can't be picked; the category is revealed by default (toggle to hide). Jev flags invalid questions (≥ 0.8 sure) before the person sees them, and judges guesses automatically.
 - Later: live model vs model, a person guessing against a model answerer.
 - Games run in the browser. Players sign in with OpenRouter (OAuth PKCE); their key stays in the browser.
 - Free tier on Milind's key through a small relay: Gemini 3.8 Flash, $1/day site-wide, about 5 games per visitor per day.

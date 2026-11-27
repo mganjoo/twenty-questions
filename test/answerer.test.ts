@@ -64,7 +64,7 @@ describe("LlmAnswerer", () => {
   it("cannot reach the network or the host filesystem", async () => {
     const client = new ScriptedClient([
       reply(null, [toolCall("bash", { command: "curl https://example.com; cat /etc/passwd; ls /" })]),
-      reply("I don't know"),
+      reply("Not sure"),
     ]);
     const r = await new LlmAnswerer(client, "m", target, article).answer("?");
     const out = r.commands[0]!.output;

@@ -227,8 +227,7 @@ h1 { font-size: clamp(34px, 6vw, 52px); font-weight: 800; }
 }
 .a-yes { color: var(--yes); background: rgba(63, 224, 160, 0.1); }
 .a-no { color: var(--no); background: rgba(255, 92, 122, 0.1); }
-.a-maybe { color: var(--maybe); background: rgba(255, 198, 92, 0.1); }
-.a-i_dont_know { color: var(--idk); background: rgba(143, 163, 199, 0.1); }
+.a-not_sure, .a-maybe, .a-i_dont_know { color: var(--maybe); background: rgba(255, 198, 92, 0.1); }
 .a-invalid_question { color: var(--invalid); background: rgba(185, 140, 255, 0.1); }
 
 .note { margin: -4px 0 4px 38px; font-size: 13px; color: var(--muted); line-height: 1.5; white-space: pre-wrap; }
@@ -238,21 +237,18 @@ h1 { font-size: clamp(34px, 6vw, 52px); font-weight: 800; }
 .thinking { display: flex; gap: 6px; padding: 18px 22px; }
 .thinking span { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
 
-.answer-pad { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-top: 22px; }
+.answer-pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 22px; }
 .answer-pad button {
-  padding: 18px 6px;
-  border-radius: 18px;
+  padding: 22px 6px;
+  border-radius: 20px;
   font-family: var(--display);
   font-weight: 800;
-  font-size: 17px;
+  font-size: 20px;
   border: 2px solid currentColor;
   transition: transform 0.15s;
 }
 .answer-pad button:hover { transform: translateY(-3px); }
-@media (max-width: 640px) {
-  .answer-pad { grid-template-columns: repeat(2, 1fr); }
-  .answer-pad button:last-child { grid-column: span 2; }
-}
+.hit.off { cursor: default; filter: grayscale(1); }
 
 .ask-card {
   padding: 30px 26px;

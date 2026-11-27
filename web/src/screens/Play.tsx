@@ -1,22 +1,35 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ANSWERS, ANSWER_TEXT } from "../../../src/engine/rules";
+import { ANSWER_TEXT, type Answer } from "../../../src/engine/rules";
 import type { ChatClient } from "../../../src/engine/openrouter";
 import { fetchArticle, fetchRedirects, searchArticles, type SearchHit } from "../../../src/engine/wiki";
 import { useApiKey, signIn } from "../lib/auth";
-import { FREE_MODEL, MODELS, classify, freeClient, freeStatus, modelName, userClient } from "../lib/clients";
+import { FREE_MODEL, MODELS, classify, classifyHits, freeClient, freeStatus, modelName, userClient } from "../lib/clients";
 import { useHumanGame, type Secret } from "../lib/humanGame";
 import { Back, Confetti, Exchange, Thinking, TurnTrack } from "../ui";
+
+const HUMAN_ANSWERS: Answer[] = ["yes", "no", "not_sure"];
 
 function Pick({ onPick }: { onPick: (s: Secret) => void }) {
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
+  const [ok, setOk] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [nope, setNope] = useState<string | null>(null);
 
   useEffect(() => {
-    const t = setTimeout(() => searchArticles(q).then(setHits).catch(() => setHits([])), 220);
-    return () => clearTimeout(t);
+    let live = true;
+    const t = setTimeout(async () => {
+      const found = await searchArticles(q).catch(() => []);
+      if (!live) return;
+      setHits(found);
+      const cats = await classifyHits(found.map(({ title, description }) => ({ title, description }))).catch(() => null);
+      if (live && cats) setOk((prev) => ({ ...prev, ...Object.fromEntries(found.map((h, i) => [h.title, cats[i] !== null])) }));
+    }, 220);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
   }, [q]);
 
   async function choose(h: SearchHit) {
@@ -43,13 +56,13 @@ function Pick({ onPick }: { onPick: (s: Secret) => void }) {
           {hits.map((h, i) => (
             <motion.button
               key={h.title}
-              className="hit panel"
+              className={`hit panel ${ok[h.title] === false ? "off" : ""}`}
               initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: busy && busy !== h.title ? 0.4 : 1, y: 0, x: nope === h.title ? [0, -10, 10, -6, 6, 0] : 0 }}
+              animate={{ opacity: ok[h.title] === false || (busy && busy !== h.title) ? 0.35 : 1, y: 0, x: nope === h.title ? [0, -10, 10, -6, 6, 0] : 0 }}
               exit={{ opacity: 0 }}
               transition={{ delay: i * 0.03 }}
               onClick={() => choose(h)}
-              disabled={!!busy}
+              disabled={!!busy || ok[h.title] !== true}
             >
               <div className="thumb" style={h.thumbnail ? { backgroundImage: `url(${h.thumbnail})` } : undefined} />
               <div style={{ flex: 1 }}>
@@ -138,7 +151,7 @@ function Game({ secret, client, model, reveal, onAgain }: { secret: Secret; clie
 
   useEffect(() => {
     if (phase !== "asking") return;
-    const keys: Record<string, (typeof ANSWERS)[number]> = { y: "yes", n: "no", m: "maybe", d: "i_dont_know", i: "invalid_question" };
+    const keys: Record<string, Answer> = { y: "yes", n: "no", s: "not_sure" };
     const onKey = (e: KeyboardEvent) => keys[e.key] && answer(keys[e.key]!);
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
@@ -164,9 +177,9 @@ function Game({ secret, client, model, reveal, onAgain }: { secret: Secret; clie
               {question}
             </div>
             <div className="answer-pad">
-              {ANSWERS.map((a) => (
+              {HUMAN_ANSWERS.map((a) => (
                 <button key={a} className={`a-${a}`} onClick={() => answer(a)}>
-                  {a === "i_dont_know" ? "Don't know" : a === "invalid_question" ? "Invalid" : ANSWER_TEXT[a]}
+                  {ANSWER_TEXT[a]}
                 </button>
               ))}
             </div>

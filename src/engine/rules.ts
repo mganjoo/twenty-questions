@@ -3,23 +3,20 @@ export const MAX_ANSWER_TRIES = 4;
 export const MAX_NUDGES = 3;
 export const JUDGE_THRESHOLD = 0.8;
 
-export const ANSWERS = ["yes", "no", "maybe", "i_dont_know", "invalid_question"] as const;
+export const ANSWERS = ["yes", "no", "not_sure", "invalid_question"] as const;
 export type Answer = (typeof ANSWERS)[number];
 
 export const ANSWER_TEXT: Record<Answer, string> = {
   yes: "Yes",
   no: "No",
-  maybe: "Maybe",
-  i_dont_know: "I don't know",
+  not_sure: "Not sure",
   invalid_question: "Invalid question",
 };
 
 const ANSWER_KEYS: Record<string, Answer> = {
   yes: "yes",
   no: "no",
-  maybe: "maybe",
-  idontknow: "i_dont_know",
-  idonotknow: "i_dont_know",
+  notsure: "not_sure",
   invalidquestion: "invalid_question",
 };
 

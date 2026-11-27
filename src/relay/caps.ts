@@ -9,7 +9,7 @@ export interface Limits {
   judgeCallsPerVisitor: number;
 }
 
-export const DEFAULT_LIMITS: Limits = { dailyBudget: 1, gamesPerVisitor: 5, callsPerGame: 45, judgeCallsPerVisitor: 150 };
+export const DEFAULT_LIMITS: Limits = { dailyBudget: 1, gamesPerVisitor: 5, callsPerGame: 45, judgeCallsPerVisitor: 400 };
 
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
