@@ -1,0 +1,220 @@
+import { AnimatePresence, motion } from "motion/react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ANSWERS, ANSWER_TEXT } from "../../../src/engine/rules";
+import type { ChatClient } from "../../../src/engine/openrouter";
+import { fetchArticle, fetchRedirects, searchArticles, type SearchHit } from "../../../src/engine/wiki";
+import { useApiKey, signIn } from "../lib/auth";
+import { FREE_MODEL, MODELS, classify, freeClient, freeStatus, modelName, userClient } from "../lib/clients";
+import { useHumanGame, type Secret } from "../lib/humanGame";
+import { Back, Confetti, Exchange, Thinking, TurnTrack } from "../ui";
+
+function Pick({ onPick }: { onPick: (s: Secret) => void }) {
+  const [q, setQ] = useState("");
+  const [hits, setHits] = useState<SearchHit[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [nope, setNope] = useState<string | null>(null);
+
+  useEffect(() => {
+    const t = setTimeout(() => searchArticles(q).then(setHits).catch(() => setHits([])), 220);
+    return () => clearTimeout(t);
+  }, [q]);
+
+  async function choose(h: SearchHit) {
+    setBusy(h.title);
+    setNope(null);
+    try {
+      const article = await fetchArticle(h.title);
+      const [redirects, c] = await Promise.all([fetchRedirects(article.title), classify(article.title, article.summary)]);
+      if (!c.category) {
+        setNope(h.title);
+        return;
+      }
+      onPick({ title: article.title, summary: article.summary, thumbnail: h.thumbnail, redirects, category: c.category });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div>
+      <input className="search" autoFocus placeholder="Think of something…" value={q} onChange={(e) => setQ(e.target.value)} />
+      <div className="hits">
+        <AnimatePresence>
+          {hits.map((h, i) => (
+            <motion.button
+              key={h.title}
+              className="hit panel"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: busy && busy !== h.title ? 0.4 : 1, y: 0, x: nope === h.title ? [0, -10, 10, -6, 6, 0] : 0 }}
+              exit={{ opacity: 0 }}
+              transition={{ delay: i * 0.03 }}
+              onClick={() => choose(h)}
+              disabled={!!busy}
+            >
+              <div className="thumb" style={h.thumbnail ? { backgroundImage: `url(${h.thumbnail})` } : undefined} />
+              <div style={{ flex: 1 }}>
+                <div style={{ fontWeight: 600 }}>{h.title}</div>
+                <div className="muted" style={{ fontSize: 14 }}>
+                  {nope === h.title ? "Not a supported kind of thing" : h.description}
+                </div>
+              </div>
+              {busy === h.title && <Thinking />}
+            </motion.button>
+          ))}
+        </AnimatePresence>
+      </div>
+    </div>
+  );
+}
+
+function Setup({ secret, onStart, onBack }: { secret: Secret; onStart: (client: ChatClient, model: string, reveal: boolean) => void; onBack: () => void }) {
+  const key = useApiKey();
+  const [reveal, setReveal] = useState(true);
+  const [model, setModel] = useState(FREE_MODEL);
+  const [free, setFree] = useState<{ available: boolean; gamesLeft: number } | null>(null);
+  const [starting, setStarting] = useState(false);
+  useEffect(() => {
+    if (!key) freeStatus().then(setFree);
+  }, [key]);
+
+  async function start() {
+    setStarting(true);
+    const client = key ? userClient(key) : await freeClient();
+    setStarting(false);
+    if (client) onStart(client, key ? model : FREE_MODEL, reveal);
+    else setFree({ available: false, gamesLeft: 0 });
+  }
+
+  const canFree = !key && free && free.gamesLeft > 0;
+  return (
+    <motion.div className="secret panel" initial={{ opacity: 0, scale: 0.92 }} animate={{ opacity: 1, scale: 1 }}>
+      <div className="thumb" style={secret.thumbnail ? { backgroundImage: `url(${secret.thumbnail})` } : undefined} />
+      <div className="secret-title">{secret.title}</div>
+      <div className="chips">
+        <button className={`chip ${reveal ? "on" : ""}`} onClick={() => setReveal(!reveal)}>
+          {reveal ? "👁" : "🙈"} {secret.category}
+        </button>
+        {key ? (
+          <select className="chip" value={model} onChange={(e) => setModel(e.target.value)}>
+            {MODELS.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span className="chip">{modelName(FREE_MODEL)}</span>
+        )}
+      </div>
+      <div className="cta-row">
+        <button className="btn" onClick={onBack}>
+          ←
+        </button>
+        {key || canFree ? (
+          <button className="btn primary" onClick={start} disabled={starting}>
+            Start
+          </button>
+        ) : (
+          free && (
+            <button className="btn primary" onClick={signIn}>
+              Connect OpenRouter
+            </button>
+          )
+        )}
+      </div>
+      {canFree && <div className="muted" style={{ fontSize: 14 }}>{free!.gamesLeft} free today</div>}
+    </motion.div>
+  );
+}
+
+function Game({ secret, client, model, reveal, onAgain }: { secret: Secret; client: ChatClient; model: string; reveal: boolean; onAgain: () => void }) {
+  const { events, question, phase, result, answer } = useHumanGame(secret, client, model, reveal);
+  const bottom = useRef<HTMLDivElement>(null);
+  const shown = events.filter((e) => e.type !== "nudge");
+  const used = shown.length ? (shown.at(-1) as { turn: number }).turn : 0;
+  useEffect(() => bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" }), [shown.length, phase]);
+
+  useEffect(() => {
+    if (phase !== "asking") return;
+    const keys: Record<string, (typeof ANSWERS)[number]> = { y: "yes", n: "no", m: "maybe", d: "i_dont_know", i: "invalid_question" };
+    const onKey = (e: KeyboardEvent) => keys[e.key] && answer(keys[e.key]!);
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, [phase, answer]);
+
+  const won = result?.outcome === "won";
+  return (
+    <div>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+        <h2 style={{ fontSize: 26 }}>{modelName(model)}</h2>
+        <span className="chip">🤫 {secret.title}</span>
+      </div>
+      <TurnTrack used={used} won={won} />
+      <div className="feed">
+        {shown.map((e, i) => (
+          <Exchange key={i} e={e} />
+        ))}
+      </div>
+      <AnimatePresence mode="wait">
+        {phase === "asking" && question && (
+          <motion.div key={question} initial={{ opacity: 0, y: 30, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -20 }}>
+            <div className="ask-card panel" style={{ marginTop: 18 }}>
+              {question}
+            </div>
+            <div className="answer-pad">
+              {ANSWERS.map((a) => (
+                <button key={a} className={`a-${a}`} onClick={() => answer(a)}>
+                  {a === "i_dont_know" ? "Don't know" : a === "invalid_question" ? "Invalid" : ANSWER_TEXT[a]}
+                </button>
+              ))}
+            </div>
+          </motion.div>
+        )}
+        {phase === "judging" && question && (
+          <motion.div key="judging" className="ask-card panel" style={{ marginTop: 18 }} initial={{ rotateX: 90 }} animate={{ rotateX: 0 }}>
+            {question}?
+          </motion.div>
+        )}
+        {phase === "thinking" && <Thinking key="thinking" />}
+      </AnimatePresence>
+      {result && (
+        <motion.div className="result" initial={{ opacity: 0, scale: 0.7 }} animate={{ opacity: 1, scale: 1 }} transition={{ type: "spring", stiffness: 200, damping: 15 }}>
+          <div className={`big ${won ? "win" : "lose"}`}>{won ? `Got it in ${result.turnsUsed}` : result.outcome === "lost" ? "You win" : "Game over"}</div>
+          {result.outcome !== "won" && result.outcome !== "lost" && <div className="muted">{result.reason?.slice(0, 120)}</div>}
+          <button className="btn primary" onClick={onAgain}>
+            Again
+          </button>
+        </motion.div>
+      )}
+      {won && <Confetti />}
+      <div ref={bottom} />
+    </div>
+  );
+}
+
+export function Play() {
+  const [secret, setSecret] = useState<Secret | null>(null);
+  const [game, setGame] = useState<{ client: ChatClient; model: string; reveal: boolean; n: number } | null>(null);
+  const round = useMemo(() => game?.n ?? 0, [game]);
+
+  return (
+    <div>
+      {!game && <Back />}
+      {!secret && <Pick onPick={setSecret} />}
+      {secret && !game && <Setup secret={secret} onBack={() => setSecret(null)} onStart={(client, model, reveal) => setGame({ client, model, reveal, n: round + 1 })} />}
+      {secret && game && (
+        <Game
+          key={game.n}
+          secret={secret}
+          client={game.client}
+          model={game.model}
+          reveal={game.reveal}
+          onAgain={() => {
+            setGame(null);
+            setSecret(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}

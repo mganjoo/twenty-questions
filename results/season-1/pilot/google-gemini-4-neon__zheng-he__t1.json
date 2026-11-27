@@ -1,0 +1,226 @@
+{
+  "id": "google-gemini-4-neon__zheng-he__t1",
+  "target": {
+    "id": "zheng-he",
+    "title": "Zheng He",
+    "category": "real people",
+    "revid": 1387737549
+  },
+  "guesser": "google/gemini-4-neon",
+  "answerer": "anthropic/claude-opus-5.5",
+  "revealCategory": true,
+  "outcome": "won",
+  "turnsUsed": 13,
+  "events": [
+    {
+      "type": "question",
+      "turn": 1,
+      "question": "Is this person still alive?",
+      "answer": "no",
+      "reason": "This person lived from 1371 to about 1433–1435 and most likely died at sea on the treasure fleet's last voyage [L5, L44].",
+      "rejectedReplies": [
+        "No. Zheng He lived from 1371 to about 1433–1435, and he most likely died during the treasure fleet's last voyage and was buried at sea [L5, L44]."
+      ],
+      "commands": [
+        {
+          "command": "grep -n -i \"died\\|death\\|1433\\|1371\" /article.md | head",
+          "output": "5:Zheng He (Wade-Giles: Chêng Ho; 1371–1433/1435) was a Chinese admiral and diplomat from the early Ming dynasty. His extensive explorations along the Indian Ocean led to a major increase in China's political and commercial influence. He was born into a Muslim family as Ma He (马和) and later adopted the surname Zheng conferred onto him by the Yongle Emperor (r. 1402–1424). He is also widely known in Chinese culture by the alias San Bao (三宝/三保), also spelled Sam Po, which in names of Southeast Asian temples can refer either to him or to the Three Jewels of Buddhism.\n6:Between 1405 and 1433, Zheng commanded seven treasure voyages across Asia under the commission of the Yongle Emperor and the succeeding Xuande Emperor (r. 1425–1435). According to legend, Zheng's largest ships were almost twice as long as any wooden ship ever recorded, and carried hundreds of sailors on four decks. As emphasised by Tansen Sen, the powerful Ming navy brought a new militaristic presence to the Indian Ocean. It also encouraged state-controlled trade networks extending from China all the way to the Swahili coast of Africa.\n12:In the autumn of 1382, a Ming army invaded and conquered Yunnan, which was then ruled by the Mongol prince Basalawarmi, Prince of Liang. In 1381, Ma Hajji, Zheng He's father, died in the fighting between the Ming armies and Mongol forces. Dreyer states that Zheng He's father died at 39 while resisting the Ming conquest, while Levathes states that Zheng He's father died at 37, but it is unclear if he was helping the Mongol Army or was just caught in the onslaught of battle. Wenming, the oldest son, buried their father outside Kunming. In his capacity as Admiral, Zheng He had an epitaph engraved in honour of his father, composed by the Minister of Rites Li Zhigang on 1 June 1405, which was Duanwu Festival.\n23:The young eunuch eventually became a trusted adviser to the prince and assisted him when the Jianwen Emperor's hostility to his uncle's feudal bases prompted the 1399–1402 Jingnan Campaign, which ended with the emperor's apparent death and the ascension of Zhu Di, Prince of Yan, as the Yongle Emperor. In 1393, the Crown Prince had died, thus the deceased prince's son became the new heir apparent. By the time the emperor died (24 June 1398), the Prince of Qin and the Prince of Jin had perished, which left Zhu Di, the Prince of Yan, as the eldest surviving son of the emperor. However, Zhu Di's nephew succeeded the imperial throne as the Jianwen Emperor. In 1398, he issued a policy known as xuēfān (削藩), or \"reducing the feudatories\", which entailed eliminating all princes by stripping their power and military forces. In August 1399, Zhu Di openly rebelled against his nephew. In 1399, Ma He successfully defended Beiping's city reservoir, Zhenglunba, against the imperial armies. In January 1402, Zhu Di began with his military campaign to capture the imperial capital, Nanjing. Zheng He would be one of his commanders during that campaign.\n26:In 1424, Zheng He traveled to Palembang in Sumatra to confer an official seal and letter of appointment upon Shi Jisun, who was placed in the office of Pacification Commissioner. The Taizong Shilu 27 February 1424 entry reports that Shi Jisun had sent Qiu Yancheng as envoy to petition the approval of the succession from his father Shi Jinqing, who was the Pacification Commissioner of Palembang, and was given permission from the Yongle Emperor. When Zheng He returned from Palembang, he found that the Yongle Emperor had died during his absence. On 7 September 1424, Zhu Gaozhi had inherited the throne as the Hongxi Emperor after the death of the Yongle Emperor on 12 August 1424.\n33:The Yuan dynasty and the expanding Sino-Arab trade during the 14th century had gradually expanded Chinese knowledge of the world since \"universal\" maps previously displaying only China and its surrounding seas began to expand farther and farther southwest, with much more accurate depictions of the extent of Arabia and Africa. Between 1405 and 1433, the Ming government sponsored seven naval expeditions. The Yongle Emperor, disregarding the Hongwu Emperor's expressed wishes, designed them to establish a Chinese presence and impose imperial control over the Indian Ocean trade, impress foreign peoples in the Indian Ocean basin, and extend the empire's tributary system. It has also been inferred from passages in the History of Ming that the initial voyages were launched as part of the emperor's attempt to capture his escaped predecessor, which would have made the first voyage the \"largest-scale manhunt on water in the history of China.\"\n40:In 1424, the Yongle Emperor died. His successor, the Hongxi Emperor (r. 1424–1425), stopped the voyages during his short reign. Zheng He made one more voyage during the reign of Hongxi's son, the Xuande Emperor (r. 1426–1435) but, the voyages of the Chinese treasure ship fleets then ended. Xuande believed his father's decision to halt the voyages had been meritorious and thus \"there would be no need to make a detailed description of his grandfather's sending Zheng He to the Western Ocean.\" The voyages \"were contrary to the rules stipulated in the Huang Ming Zuxun\" (皇明祖訓), the dynastic foundation documents laid down by the Hongwu Emperor:\n43:They further violated longstanding Confucian principles. They were only made possible by (and therefore continued to represent) a triumph of the Ming's eunuch faction over the administration's scholar-bureaucrats. Upon Zheng He's death and his faction's fall from power, his successors sought to minimize him in official accounts, along with continuing attempts to destroy all records related to the Jianwen Emperor or the manhunt to find him.\n44:Although unmentioned in the official dynastic histories, Zheng He probably died during the treasure fleet's last voyage. Although he has a tomb in China, it is empty since he was buried at sea.\n65:On the ships were navigators, explorers, sailors, doctors, workers, and soldiers, along with the translator and diarist Gong Zhen. Six more expeditions took place from 1407 to 1433, with fleets thought to be of comparable size.\n"
+        }
+      ],
+      "cited": [
+        5,
+        44
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 2,
+      "question": "Was this person born after the year 1800?",
+      "answer": "no",
+      "reason": "This person was born in 1371, centuries before 1800 [L5].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 3,
+      "question": "Was this person born after the year 1500?",
+      "answer": "no",
+      "reason": "This person was born in 1371, before 1500 [L5].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 4,
+      "question": "Was this person born in the Common Era (AD / after 1 BCE)?",
+      "answer": "yes",
+      "reason": "This person was born in 1371 AD [L5].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 5,
+      "question": "Was this person born in Europe?",
+      "answer": "no",
+      "reason": "This person was born in Kunyang, Kunming, in Yunnan, which is in China, not Europe [L10].",
+      "rejectedReplies": [],
+      "commands": [
+        {
+          "command": "grep -n -i \"yunnan\\|born\" /article.md | head -5",
+          "output": "5:Zheng He (Wade-Giles: Chêng Ho; 1371–1433/1435) was a Chinese admiral and diplomat from the early Ming dynasty. His extensive explorations along the Indian Ocean led to a major increase in China's political and commercial influence. He was born into a Muslim family as Ma He (马和) and later adopted the surname Zheng conferred onto him by the Yongle Emperor (r. 1402–1424). He is also widely known in Chinese culture by the alias San Bao (三宝/三保), also spelled Sam Po, which in names of Southeast Asian temples can refer either to him or to the Three Jewels of Buddhism.\n10:Zheng was born Ma He (马和) to a Muslim (Hui) family of Kunyang, Kunming, Yunnan, then under the rule of the Principality of Liang loyal to the Northern Yuan dynasty. He had an older brother and four sisters. The Liujiagang and Changle inscriptions suggest that devotion to Tianfei, the patron goddess of sailors and seafarers, was the dominant faith to which he adhered, reflecting the goddess's central role to the treasure fleet. John Guy mentions, \"When Zheng He, the Muslim eunuch leader of the great expeditions to the 'Western Ocean' (Indian Ocean) in the early fifteenth century, embarked on his voyages, it was from the Divine Woman that he sought protection, as well as at the tombs of the Muslim saints on Lingshan Hill, above the city of Quanzhou.\"\n11:Zheng He was a great-great-great-grandson of Sayyid Ajjal Shams al-Din Omar, who served in the administration of the Mongol Empire and was the governor of Yunnan during the early Yuan dynasty. His great-grandfather Bayan may have been stationed at a Mongol garrison in Yunnan. Zheng He's grandfather carried the title hajji, and his father had the sinicized surname Ma and the title hajji, which suggests that they had made the pilgrimage to Mecca.\n12:In the autumn of 1382, a Ming army invaded and conquered Yunnan, which was then ruled by the Mongol prince Basalawarmi, Prince of Liang. In 1381, Ma Hajji, Zheng He's father, died in the fighting between the Ming armies and Mongol forces. Dreyer states that Zheng He's father died at 39 while resisting the Ming conquest, while Levathes states that Zheng He's father died at 37, but it is unclear if he was helping the Mongol Army or was just caught in the onslaught of battle. Wenming, the oldest son, buried their father outside Kunming. In his capacity as Admiral, Zheng He had an epitaph engraved in honour of his father, composed by the Minister of Rites Li Zhigang on 1 June 1405, which was Duanwu Festival.\n15:Zheng He was captured by the Ming armies in Yunnan in 1381. General Fu Youde saw Ma He on a road and approached him to inquire about the location of the Mongol pretender. Ma He responded defiantly by saying that the Mongol pretender had jumped into a lake. Then the general took him prisoner. He was castrated between the ages of 10 and 14, and placed in the service of the Prince of Yan.\n"
+        }
+      ],
+      "cited": [
+        10
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 6,
+      "question": "Was this person born in Asia (including the Middle East)?",
+      "answer": "yes",
+      "reason": "This person was born in Kunyang, Kunming, Yunnan, which is in China, in Asia [L10].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        10
+      ],
+      "citedUnseen": [],
+      "guesserReasoning": "**Identifying Key Figures**\n\nI'm currently focused on identifying famous individuals born between 1 CE and 1500 CE, specifically those outside of Europe. So far, I've compiled a list including figures like Genghis Khan, Kublai Khan, and Murasaki Shikibu. I'm prioritizing Asian figures for this phase. I'm aiming for a good representation of diverse individuals.\n\n\n"
+    },
+    {
+      "type": "question",
+      "turn": 7,
+      "question": "Was this person born in East Asia (such as China, Japan, Korea, or Mongolia)?",
+      "answer": "yes",
+      "reason": "This person was born in Yunnan, China, which counts as East Asia [L10].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        10
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 8,
+      "question": "Was this person born after the year 1000 CE?",
+      "answer": "yes",
+      "reason": "This person was born in 1371 [L5].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5
+      ],
+      "citedUnseen": [],
+      "guesserReasoning": "**Considering East Asia's History**\n\nI'm starting to build a mental timeline for East Asia, focusing on significant figures from 1 CE to 1500 CE. Mongolia's Genghis and Kublai Khan stand out, while China's Wu Zetian and Zhuge Liang provide crucial context. I will further analyze the importance of Zheng He, Cao Cao, Li Bai, and Du Fu.\n\n\n**Categorizing by Birthplace**\n\nI'm now sorting figures by their birthplace to establish clearer geographical categories. I am working on the initial list of people. I will then use the geographical categories to evaluate which figures are worth inclusion in the mental timeline.\n\n\n"
+    },
+    {
+      "type": "question",
+      "turn": 9,
+      "question": "Was this person a ruler (such as a khan, emperor, king, or shogun)?",
+      "answer": "no",
+      "reason": "This person was an admiral and diplomat, and a court eunuch who served the Yongle Emperor; he never ruled himself [L5, L15].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5,
+        15
+      ],
+      "citedUnseen": [],
+      "guesserReasoning": "**Identifying Historical Figures**\n\nI've narrowed down the potential subjects to individuals born in East Asia between 1001 and 1500 CE. Key contenders include Genghis Khan, Kublai Khan, Zheng He, Sejong the Great, and Minamoto no Yoritomo. I'm focusing on figures with significant historical impact within that timeframe and region.\n\n\n"
+    },
+    {
+      "type": "question",
+      "turn": 10,
+      "question": "Was this person Chinese?",
+      "answer": "yes",
+      "reason": "This person was a Chinese admiral and diplomat of the early Ming dynasty, born in Yunnan [L5, L10].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5,
+        10
+      ],
+      "citedUnseen": [],
+      "guesserReasoning": "**Exploring Historical Figures**\n\nI've narrowed down the historical figure to someone born in East Asia between 1001 and 1500 CE, and definitively, they were not a ruler. Zheng He, the Chinese mariner, explorer, and diplomat, born in 1371, is a promising candidate for consideration.\n\n\n**Considering Potential Candidates**\n\nI've expanded my list considerably. Zhu Xi, Su Shi, Shen Kuo, and Li Qingzhao are strong contenders from China. I'm also looking at figures from Japan, including Dogen, Honen, and Zeami Motokiyo. The list remains quite broad, and I am still determining the best fit.\n\n\n"
+    },
+    {
+      "type": "question",
+      "turn": 11,
+      "question": "Was this person born after the year 1300?",
+      "answer": "yes",
+      "reason": "This person was born in 1371 [L5].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5
+      ],
+      "citedUnseen": [],
+      "guesserReasoning": "**Identifying Non-Rulers**\n\nI'm now focusing on Chinese individuals born between 1001 and 1500 CE who weren't rulers. Zheng He, the explorer and admiral, is a standout example. His role as a diplomat and eunuch adds an interesting layer to his influence, making him worthy of further investigation. I'll need to explore others.\n\n\n**Expanding the List**\n\nI've been gathering more names of notable non-ruler Chinese figures between 1001 and 1500 CE. I'm building up a solid list that includes writers like Luo Guanzhong (Romance of the Three Kingdoms), and Wu Cheng'en (Journey to the West). Also, thinkers like Wang Yangming and artists such as Tang Yin, who present compelling cases. I'm now looking at the Yuan and Song Dynasties for further examples, including Rabban Bar Sauma.\n\n\n"
+    },
+    {
+      "type": "question",
+      "turn": 12,
+      "question": "Is this person best known as an explorer, mariner, or naval admiral?",
+      "answer": "yes",
+      "reason": "This person was a Chinese admiral who led seven treasure voyages across the Indian Ocean between 1405 and 1433 [L5-L6].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5,
+        6
+      ],
+      "citedUnseen": [],
+      "guesserReasoning": "**Identifying Historical Figures**\n\nI've narrowed down the search to Chinese individuals born between 1301 and 1500, excluding rulers. Zheng He, born in 1371, immediately stands out as the most prominent candidate, given his historical significance as an explorer, admiral, diplomat, and eunuch. He seems to be the clear frontrunner in this specific historical context.\n\n\n"
+    },
+    {
+      "type": "guess",
+      "turn": 13,
+      "guess": "Zheng He",
+      "correct": true,
+      "method": "alias"
+    }
+  ],
+  "usage": {
+    "guesser": {
+      "calls": 13,
+      "promptTokens": 23854,
+      "completionTokens": 4200,
+      "cachedTokens": 5105,
+      "cost": 0.12001275000000003
+    },
+    "answerer": {
+      "calls": 15,
+      "promptTokens": 57944,
+      "completionTokens": 657,
+      "cachedTokens": 52944,
+      "cost": 0.0486728
+    },
+    "judge": {
+      "calls": 0,
+      "promptTokens": 0,
+      "completionTokens": 0,
+      "cachedTokens": 0,
+      "cost": 0
+    }
+  },
+  "durationMs": 102144,
+  "startedAt": "2026-11-27T07:37:20.877Z"
+}

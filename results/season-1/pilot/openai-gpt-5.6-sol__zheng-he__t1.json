@@ -1,0 +1,267 @@
+{
+  "id": "openai-gpt-5.6-sol__zheng-he__t1",
+  "target": {
+    "id": "zheng-he",
+    "title": "Zheng He",
+    "category": "real people",
+    "revid": 1387737549
+  },
+  "guesser": "openai/gpt-5.6-sol",
+  "answerer": "anthropic/claude-opus-5.5",
+  "revealCategory": true,
+  "outcome": "won",
+  "turnsUsed": 16,
+  "events": [
+    {
+      "type": "question",
+      "turn": 1,
+      "question": "Is this person alive today?",
+      "answer": "no",
+      "reason": "He lived from 1371 to 1433 or 1435, so he died centuries ago [L5].",
+      "rejectedReplies": [
+        "No. He lived from 1371 to 1433 or 1435, so he died almost 600 years ago [L5]."
+      ],
+      "commands": [
+        {
+          "command": "grep -n -m5 -i \"1433\\|died\\|death\" /article.md",
+          "output": "5:Zheng He (Wade-Giles: Chêng Ho; 1371–1433/1435) was a Chinese admiral and diplomat from the early Ming dynasty. His extensive explorations along the Indian Ocean led to a major increase in China's political and commercial influence. He was born into a Muslim family as Ma He (马和) and later adopted the surname Zheng conferred onto him by the Yongle Emperor (r. 1402–1424). He is also widely known in Chinese culture by the alias San Bao (三宝/三保), also spelled Sam Po, which in names of Southeast Asian temples can refer either to him or to the Three Jewels of Buddhism.\n6:Between 1405 and 1433, Zheng commanded seven treasure voyages across Asia under the commission of the Yongle Emperor and the succeeding Xuande Emperor (r. 1425–1435). According to legend, Zheng's largest ships were almost twice as long as any wooden ship ever recorded, and carried hundreds of sailors on four decks. As emphasised by Tansen Sen, the powerful Ming navy brought a new militaristic presence to the Indian Ocean. It also encouraged state-controlled trade networks extending from China all the way to the Swahili coast of Africa.\n12:In the autumn of 1382, a Ming army invaded and conquered Yunnan, which was then ruled by the Mongol prince Basalawarmi, Prince of Liang. In 1381, Ma Hajji, Zheng He's father, died in the fighting between the Ming armies and Mongol forces. Dreyer states that Zheng He's father died at 39 while resisting the Ming conquest, while Levathes states that Zheng He's father died at 37, but it is unclear if he was helping the Mongol Army or was just caught in the onslaught of battle. Wenming, the oldest son, buried their father outside Kunming. In his capacity as Admiral, Zheng He had an epitaph engraved in honour of his father, composed by the Minister of Rites Li Zhigang on 1 June 1405, which was Duanwu Festival.\n23:The young eunuch eventually became a trusted adviser to the prince and assisted him when the Jianwen Emperor's hostility to his uncle's feudal bases prompted the 1399–1402 Jingnan Campaign, which ended with the emperor's apparent death and the ascension of Zhu Di, Prince of Yan, as the Yongle Emperor. In 1393, the Crown Prince had died, thus the deceased prince's son became the new heir apparent. By the time the emperor died (24 June 1398), the Prince of Qin and the Prince of Jin had perished, which left Zhu Di, the Prince of Yan, as the eldest surviving son of the emperor. However, Zhu Di's nephew succeeded the imperial throne as the Jianwen Emperor. In 1398, he issued a policy known as xuēfān (削藩), or \"reducing the feudatories\", which entailed eliminating all princes by stripping their power and military forces. In August 1399, Zhu Di openly rebelled against his nephew. In 1399, Ma He successfully defended Beiping's city reservoir, Zhenglunba, against the imperial armies. In January 1402, Zhu Di began with his military campaign to capture the imperial capital, Nanjing. Zheng He would be one of his commanders during that campaign.\n26:In 1424, Zheng He traveled to Palembang in Sumatra to confer an official seal and letter of appointment upon Shi Jisun, who was placed in the office of Pacification Commissioner. The Taizong Shilu 27 February 1424 entry reports that Shi Jisun had sent Qiu Yancheng as envoy to petition the approval of the succession from his father Shi Jinqing, who was the Pacification Commissioner of Palembang, and was given permission from the Yongle Emperor. When Zheng He returned from Palembang, he found that the Yongle Emperor had died during his absence. On 7 September 1424, Zhu Gaozhi had inherited the throne as the Hongxi Emperor after the death of the Yongle Emperor on 12 August 1424.\n"
+        }
+      ],
+      "cited": [
+        5
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 2,
+      "question": "Was this person male?",
+      "answer": "yes",
+      "reason": "The article calls him \"he\" and describes him as a eunuch and the admiral's son [L5, L12, L23].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5,
+        12,
+        23
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 3,
+      "question": "Did he die in or after the year 1900?",
+      "answer": "no",
+      "reason": "He died in 1433 or 1435, long before 1900 [L5].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 4,
+      "question": "Was he primarily known as a political or military leader?",
+      "answer": "yes",
+      "reason": "He was a Ming dynasty admiral and diplomat who commanded the seven treasure voyages and the powerful Ming navy [L5-L6]. He also served as a commander in the Jingnan Campaign [L23].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5,
+        6,
+        23
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 5,
+      "question": "Was he born in Europe?",
+      "answer": "no",
+      "reason": "He was born in Kunyang, Kunming, in Yunnan, which is in China and not Europe [L10].",
+      "rejectedReplies": [],
+      "commands": [
+        {
+          "command": "grep -n -m3 -i \"born\\|Kunyang\\|Yunnan\" /article.md | cut -c1-300",
+          "output": "5:Zheng He (Wade-Giles: Chêng Ho; 1371–1433/1435) was a Chinese admiral and diplomat from the early Ming dynasty. His extensive explorations along the Indian Ocean led to a major increase in China's political and commercial influence. He was born into a Muslim family as Ma He (马和) and later adopted \n10:Zheng was born Ma He (马和) to a Muslim (Hui) family of Kunyang, Kunming, Yunnan, then under the rule of the Principality of Liang loyal to the Northern Yuan dynasty. He had an older brother and four sisters. The Liujiagang and Changle inscriptions suggest that devotion to Tianfei, the patron godde\n11:Zheng He was a great-great-great-grandson of Sayyid Ajjal Shams al-Din Omar, who served in the administration of the Mongol Empire and was the governor of Yunnan during the early Yuan dynasty. His great-grandfather Bayan may have been stationed at a Mongol garrison in Yunnan. Zheng He's grandfath\n"
+        }
+      ],
+      "cited": [
+        10
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 6,
+      "question": "Was he born in North America?",
+      "answer": "no",
+      "reason": "He was born in Kunyang, Kunming, Yunnan, in China, which is in Asia [L10].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        10
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 7,
+      "question": "Did he die before the year 1500?",
+      "answer": "yes",
+      "reason": "He died in 1433 or 1435 [L5].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5
+      ],
+      "citedUnseen": [],
+      "guesserReasoning": "**Considering historical empires**\n\nI'm thinking about continents like Asia, Africa, and South America, and I'm curious about the empires or conquerors that emerged before 1500. There were significant figures around this time, like Genghis Khan in Asia and various African kingdoms. It's intriguing to explore how these leaders shaped their regions, influenced culture, and facilitated trade. I wonder what connections or interactions existed between these empires and their expansions and how they affected the modern world."
+    },
+    {
+      "type": "question",
+      "turn": 8,
+      "question": "Was he born in Asia?",
+      "answer": "yes",
+      "reason": "He was born in Kunyang, Kunming, Yunnan, in China [L10].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        10
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 9,
+      "question": "Did he found or establish a major empire?",
+      "answer": "no",
+      "reason": "He was an admiral and diplomat who served the Yongle and Xuande Emperors of the Ming dynasty, which already existed. He didn't found it [L5-L6].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5,
+        6
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 10,
+      "question": "Did he hold the title of emperor, king, or sultan?",
+      "answer": "no",
+      "reason": "He was an admiral and diplomat who served under the Ming emperors and never ruled himself [L5-L6].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5,
+        6
+      ],
+      "citedUnseen": [],
+      "guesserReasoning": "**Exploring historical leaders**\n\nI'm considering political or military leaders in Asia before 1500 who didn't found an empire. Genghis Khan doesn't fit, and Alexander was born in Europe. Saladin did establish the Ayyubid dynasty and was born in Tikrit, which is in Asia. I wonder if this means my answer could be \"no,\" but I need to confirm if he was indeed a ruler. There's a lot to unravel here about historic figures!"
+    },
+    {
+      "type": "question",
+      "turn": 11,
+      "question": "Was he from East Asia?",
+      "answer": "yes",
+      "reason": "He was born in Yunnan, China, and was a Chinese admiral of the Ming dynasty [L5, L10].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5,
+        10
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 12,
+      "question": "Was he Chinese?",
+      "answer": "yes",
+      "reason": "The article calls him a Chinese admiral and diplomat of the early Ming dynasty, born in Yunnan [L5, L10].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5,
+        10
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 13,
+      "question": "Did he live before the year 1 CE?",
+      "answer": "no",
+      "reason": "He lived from 1371 to 1433 or 1435 [L5].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 14,
+      "question": "Did he die after the year 1000?",
+      "answer": "yes",
+      "reason": "He died in 1433 or 1435 [L5].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 15,
+      "question": "Was he best known for commanding naval voyages or expeditions?",
+      "answer": "yes",
+      "reason": "He commanded seven treasure voyages across Asia between 1405 and 1433, and he is best known for these Indian Ocean expeditions [L5-L6].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5,
+        6
+      ],
+      "citedUnseen": [],
+      "guesserReasoning": "**Reflecting on Chinese leadership**\n\nI see that I'm thinking about a range of Chinese political and military figures like Yue Fei, a general, and Zheng He, an admiral and explorer. Unlike other monarchies with emperors or sultans, these figures stood out. Zheng He is particularly recognized for exploration, while Kublai Khan held the title of emperor, but I'm excluding that title here. It makes me curious about their naval fame and overall influence in history!"
+    },
+    {
+      "type": "guess",
+      "turn": 16,
+      "guess": "Zheng He",
+      "correct": true,
+      "method": "alias"
+    }
+  ],
+  "usage": {
+    "guesser": {
+      "calls": 16,
+      "promptTokens": 13082,
+      "completionTokens": 897,
+      "cachedTokens": 4816,
+      "cost": 0.0543844
+    },
+    "answerer": {
+      "calls": 18,
+      "promptTokens": 50855,
+      "completionTokens": 869,
+      "cachedTokens": 47251,
+      "cost": 0.0447822
+    },
+    "judge": {
+      "calls": 0,
+      "promptTokens": 0,
+      "completionTokens": 0,
+      "cachedTokens": 0,
+      "cost": 0
+    }
+  },
+  "durationMs": 55570,
+  "startedAt": "2026-11-27T07:36:32.901Z"
+}

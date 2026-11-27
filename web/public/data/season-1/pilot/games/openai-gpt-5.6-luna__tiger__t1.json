@@ -1,0 +1,192 @@
+{
+  "id": "openai-gpt-5.6-luna__tiger__t1",
+  "target": {
+    "id": "tiger",
+    "title": "Tiger",
+    "category": "animals",
+    "revid": 1387278078
+  },
+  "guesser": "openai/gpt-5.6-luna",
+  "answerer": "anthropic/claude-opus-5.5",
+  "revealCategory": true,
+  "outcome": "won",
+  "turnsUsed": 10,
+  "events": [
+    {
+      "type": "question",
+      "turn": 1,
+      "question": "Is it a mammal?",
+      "answer": "yes",
+      "reason": "The article says the tiger is a large cat in the genus Panthera [L5], and that females give birth to cubs [L6]. Cats are mammals.",
+      "rejectedReplies": [],
+      "commands": [
+        {
+          "command": "grep -n -i \"mammal\\|felid\\|cat\" /article.md | head -10",
+          "output": "5:The tiger (Panthera tigris) is a large cat and a member of the genus Panthera native to Asia. It has a powerful, muscular body with a large head and paws, a long tail and orange fur that fades to white in parts, with black, mostly vertical stripes. It is traditionally classified into nine subspecies, though some recognise only two subspecies, the mainland Asian tiger and the Sunda Islands tiger.\n6:Throughout its range, it inhabits mainly forests, from coniferous and temperate broadleaf and mixed forests in the Russian Far East and Northeast China to tropical and subtropical moist broadleaf forests on the Indian subcontinent and Southeast Asia. The tiger is an apex predator and preys mainly on hooved mammals, which it takes by ambush. It lives a mostly solitary life and defends its home range from individuals of the same sex. The range of a male tiger overlaps with that of multiple females with whom he mates. Females give birth to usually two or three cubs that stay with their mother for about two years. When becoming independent, they leave their mother's home range and establish their own.\n15:In 1758, Carl Linnaeus described the tiger in his work Systema Naturae and gave it the scientific name Felis tigris, as the genus Felis was being used for all cats at the time. His scientific description was based on descriptions by earlier naturalists such as Conrad Gessner and Ulisse Aldrovandi. In 1929, Reginald Innes Pocock placed the species in the genus Panthera using the scientific name Panthera tigris.\n21:In 2017, the Cat Classification Task Force of the IUCN Cat Specialist Group revised felid taxonomy in accordance with the 2015 two-subspecies proposal and recognised only P. t. tigris and P. t. sondaica. Results of a 2018 whole-genome sequencing study of 32 samples from the six living putative subspecies—the Bengal, Malayan, Indochinese, South China, Siberian and Sumatran tiger—found them to be distinct and separate evolutionary branches. These results were corroborated in 2021 and 2023. A 2023 study found validity for all nine recent subspecies. The Cat Specialist Group states that \"Given the varied interpretations of data, the [subspecific] taxonomy of this species is currently under review by the IUCN SSC Cat Specialist Group.\"\n22:The following tables are based on the classification of the tiger as of 2005, and also reflect the classification recognised by the Cat Classification Task Force in 2017.\n26:The tiger shares the genus Panthera with the lion, leopard, jaguar and snow leopard. Results of genetic analyses indicate that the tiger and snow leopard are sister species whose lineages split from each other between 2.70 and 3.70 million years ago. The tiger's whole genome sequencing shows repeated sequences that parallel those in other cat genomes.\n28:Middle to late Pleistocene tiger fossils have been found throughout China, Sumatra and Java. Prehistoric subspecies include Panthera tigris acutidens, P. t. lui and P. t. palaeobeijingensis from China, and P. t. trinilensis and P. t. soloensis from Java and Sumatra; late Pleistocene and early Holocene tiger fossils have also been found in Borneo and Palawan, Philippines. Putative tiger fossils reported from the late Pleistocene in Japan represent the cave lion Panthera spelaea, as indicated by mitochondrial and nuclear genome analysis.\n29:Results of a phylogeographic study indicate that all living tigers have a common ancestor that lived between 108,000 and 72,000 years ago. Genetic studies suggest that the tiger population contracted around 115,000 years ago due to glaciation. Modern tiger populations originated from a refugium in Indochina and spread across Asia after the Last Glacial Maximum. As they colonised northeastern China, the ancestors of the South China tiger intermixed with a relict tiger population.\n33:Tigers can interbreed with other Panthera cats and have done so in captivity. The liger is the offspring of a female tiger and a male lion and the tigon the offspring of a male tiger and a female lion. The lion sire passes on a growth-promoting gene, but the corresponding growth-inhibiting gene from the female tiger is absent, so that ligers grow far larger than either parent species. By contrast, the male tiger does not pass on a growth-promoting gene while the lioness passes on a growth inhibiting gene; hence, tigons are around the same size as their parents. Since they often develop life-threatening birth defects and can easily become obese, breeding these hybrids is regarded as unethical.\n37:The tiger has a typical felid morphology, with a muscular body, shortened legs, strong forelimbs with wide front paws, a large head and a tail that is about half the length of the rest of its body. It has five digits, including a dewclaw, on the front feet and four on the back, all of which have retractile claws that are compact and curved, and can reach 10 cm (3.9 in) long. The ears are rounded and the eyes have a round pupil. The snout ends in a triangular, pink tip with small black dots, the number of which increase with age.\n"
+        }
+      ],
+      "cited": [
+        5,
+        6
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 2,
+      "question": "Is it commonly kept as a domesticated animal by humans?",
+      "answer": "no",
+      "reason": "Tigers are kept in captivity, and more of them live in captivity than in the wild [L8, L180]. They have also been kept as exotic pets [L182]. But they are wild animals that were never domesticated, and the article describes them as solitary apex predators [L6]. The US banned private ownership in 2022 [L182].",
+      "rejectedReplies": [],
+      "commands": [
+        {
+          "command": "grep -n -i \"captiv\\|pet\\|domestic\" /article.md | head -10",
+          "output": "8:The tiger is among the most popular of the world's charismatic megafauna. It has been kept in captivity since ancient times and has been trained to perform in circuses and other entertainment shows. The tiger featured prominently in the ancient mythology and folklore of cultures throughout its historic range and has continued to appear in culture worldwide.\n33:Tigers can interbreed with other Panthera cats and have done so in captivity. The liger is the offspring of a female tiger and a male lion and the tigon the offspring of a male tiger and a female lion. The lion sire passes on a growth-promoting gene, but the corresponding growth-inhibiting gene from the female tiger is absent, so that ligers grow far larger than either parent species. By contrast, the male tiger does not pass on a growth-promoting gene while the lioness passes on a growth inhibiting gene; hence, tigons are around the same size as their parents. Since they often develop life-threatening birth defects and can easily become obese, breeding these hybrids is regarded as unethical.\n49:The three colour variants of Bengal tigers – nearly stripeless snow-white, white and golden – are now virtually non-existent in the wild due to the reduction of wild tiger populations, but continue in captive populations. The white tiger has a white background colour with sepia-brown stripes. The golden tiger is pale golden with reddish-brown stripes. The snow-white tiger is a morph with extremely faint stripes and a pale sepia-brown ringed tail. White and golden morphs are the result of an autosomal recessive trait with a white locus and a wideband locus, respectively. The snow-white variation is caused by polygenes with both white and wideband loci. The breeding of white tigers is controversial, as they have no use for conservation. Only 0.001% of wild tigers have the genes for this colour morph and the overrepresentation of white tigers in captivity is the result of inbreeding. Hence, their continued breeding will risk both inbreeding depression and loss of genetic variability in captive tigers.\n77:Male tigers are generally less tolerant of other males within their home ranges than females are of other females. Disputes are usually solved by intimidation rather than fighting. Once dominance has been established, a male may tolerate a subordinate within his range, as long as they do not come near him. The most serious disputes tend to occur between two males competing for a female in oestrus. Though tigers mostly live alone, relationships between individuals can be complex. Tigers are particularly social at kills and a male tiger will sometimes share a carcass with the females and cubs within this home range and unlike male lions, will allow them to feed on the kill before he is finished with it. However, a female is more tense when encountering another female at a kill.\n93:### Competitors\n108:Wild Bengal tigers live 12–15 years. Data from the International Tiger Studbook 1938–2018 indicate that captive tigers lived up to 19 years.\n129:During the years 2000–2022, at least 3,377 tigers were confiscated in 2,205 seizures in 28 countries; seizures encompassed 665 live and 654 dead individuals, 1,313 whole tiger skins, 16,214 body parts like bones, teeth, paws, claws, whiskers and 1.1 t (1.1 long tons; 1.2 short tons) of meat; 759 seizures in India encompassed body parts of 893 tigers; and 403 seizures in Thailand involved mostly captive-bred tigers. Seizures between January 2020 and June 2025 comprised 573 tigers in 765 seizure incidents, including 313 tigers in India and 127 tigers in Indonesia.\n178:### Captivity\n180:Tigers have been kept in captivity since ancient times. In ancient Rome, tigers were displayed in amphitheatres; they were slaughtered in hunts and used to kill criminals. The Mongol ruler Kublai Khan is reported to have kept tigers in the 13th century. Starting in the Middle Ages, tigers were being kept in European menageries. Tigers and other exotic animals were mainly used for the entertainment of elites, and from the 19th century onward, they were exhibited more to the public. Tigers have been particularly popular attractions, and their captive population have soared. In 2020, there were over 8,000 captive tigers in Asia, over 5,000 in the US and at least 850 in Europe. There are more tigers in captivity than in the wild. Captive tigers may display abnormal behaviours such as pacing or inactivity. Modern zoos are able to reduce such behaviours with exhibits designed so the animals can move between separate but connected enclosures. Enrichment items are also important for the cat's welfare and the stimulation of its natural behaviours.\n182:Tigers have become popular in the exotic pet trade, particularly in the United States where only 6% of the captive tiger population in 2020 were being housed in zoos and other facilities approved by the Association of Zoos and Aquariums. Private collectors are thought to be ill-equipped to provide proper care for tigers, which compromises their welfare. They can also threaten public safety by allowing people to interact with them. The keeping of tigers and other big cats by private people was banned in the US in 2022. Most countries in the European Union have banned breeding and keeping tigers outside of licensed zoos and rescue centres, but some still allow private holdings.\n"
+        }
+      ],
+      "cited": [
+        6,
+        8,
+        180,
+        182
+      ],
+      "citedUnseen": [],
+      "guesserReasoning": "**Considering mammal classifications**\n\nI’m thinking about how to categorize mammals as either wild or domestic. It really makes me wonder what criteria distinguish domestic mammals from their wild counterparts. Is it merely their living environment, or are there behavioral traits involved? I feel like there’s a lot to explore here, such as how domestication impacts their characteristics. Each group seems to have unique traits to consider!"
+    },
+    {
+      "type": "question",
+      "turn": 3,
+      "question": "Does it primarily live on land?",
+      "answer": "yes",
+      "reason": "The article says the tiger mainly lives in forests, from Russian Far East coniferous forests to tropical moist forests in South and Southeast Asia [L6]. It is a land predator that ambushes hooved mammals [L6].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        6
+      ],
+      "citedUnseen": [],
+      "guesserReasoning": "**Considering mammal characteristics**\n\nI’m thinking about the possibility of a wild mammal. I wonder what size it might be and if it could be aquatic. There’s a lot to consider with mammals, especially those that live in water. Size can greatly affect their habitat and behavior. Let’s explore more about these characteristics and find specific examples that might fit this description! It’s interesting to analyze different types of wild mammals and their environments."
+    },
+    {
+      "type": "question",
+      "turn": 4,
+      "question": "Is it primarily a carnivore?",
+      "answer": "yes",
+      "reason": "The article calls the tiger an apex predator that mainly preys on hooved mammals, which it catches by ambush [L6]. That makes it mainly a meat-eater.",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        6
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 5,
+      "question": "Is it larger than an adult human?",
+      "answer": "yes",
+      "reason": "The tiger's body is 1.4–2.8 m long, not counting the tail [L38]. Male Bengal tigers weigh 200–260 kg and females 100–160 kg [L38]. That is well above a typical adult human.",
+      "rejectedReplies": [],
+      "commands": [
+        {
+          "command": "grep -n -i \" kg\\|weigh\" /article.md | head -5",
+          "output": "38:The tiger has a head-body length of 1.4–2.8 m (4 ft 7 in – 9 ft 2 in) with a 0.6–1.1 m (2 ft 0 in – 3 ft 7 in) tail and stands 0.8–1.1 m (2 ft 7 in – 3 ft 7 in) at the shoulder. The Siberian and Bengal tigers are the largest. Male Bengal tigers weigh 200–260 kg (440–570 lb), and females weigh 100–160 kg (220–350 lb); island tigers are the smallest, likely due to insular dwarfism. Male Sumatran tigers weigh 100–140 kg (220–310 lb), and females weigh 75–110 kg (165–243 lb). The tiger is popularly thought to be the largest living felid species; but since individuals of the different subspecies and populations vary greatly in size and weight, the tiger's average size may be less than the lion's, while the largest tigers are bigger than their lion counterparts.\n85:The tiger is a carnivore and an apex predator. Abundance and body weight of prey species are assumed to be the main criteria for the tiger's prey selection, both inside and outside protected areas. It feeds mainly on large and medium-sized hooved mammals such as sambar deer, Manchurian wapiti, barasingha, gaur and wild boar. It also preys opportunistically on smaller species like monkeys, peafowl and other ground-based birds, porcupines and fish. Occasional attacks on Asian elephants and Indian rhinoceroses have also been reported.\n91:Tigers typically move kills to a private, usually vegetated spot no further than 183 m (600 ft), though they have been recorded dragging them 549 m (1,801 ft). They are strong enough to drag the carcass of a fully grown buffalo for some distance. They rest for a while before eating and can consume as much as 50 kg (110 lb) of meat in one session, but feed on a carcass for several days, leaving little for scavengers.\n95:In much of their range, tigers share habitat with leopards and dholes. They typically dominate both of them, though with dholes it depends on their pack size. Interactions between the three predators involve chasing, stealing kills and direct killing. Large dhole packs may kill tigers. Tigers, leopards and dholes coexist by hunting different sized prey. In Nagarhole National Park, the average weight for tiger kills was found to be 91.5 kg (202 lb), compared to 37.6 kg (83 lb) for leopards and 43.4 kg (96 lb) for dholes. In Kui Buri National Park, following a reduction in prey numbers, tigers continued to kill favoured prey while leopards and dholes increased their consumption of small prey.\n101:A tigress gives birth in a secluded location, be it in dense vegetation, in a cave or under a rocky shelter. Litters consist of as many as seven cubs, but two or three are more typical. Newborn cubs weigh 785–1,610 g (27.7–56.8 oz) and are blind and underdeveloped (altricial). The mother licks and cleans her cubs, suckles them and viciously defends them from any potential threat. Cubs open their eyes at the age of three to 14 days and their vision becomes clear after a few more weeks. They can leave the denning site after two months and around the same time they start eating meat. The mother only leaves them alone to hunt and even then she does not travel far. When she suspects an area is no longer safe, she moves her cubs to a new spot, transporting them one by one by grabbing them by the scruff of the neck with her mouth.\n"
+        }
+      ],
+      "cited": [
+        38
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 6,
+      "question": "Does it naturally live in Africa?",
+      "answer": "no",
+      "reason": "The article says the tiger is native to Asia [L5]. Its range runs from the Russian Far East and Northeast China to the Indian subcontinent and Southeast Asia, which doesn't include Africa [L6].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5,
+        6
+      ],
+      "citedUnseen": [],
+      "guesserReasoning": "**Identifying large carnivores**\n\nI'm thinking about large terrestrial carnivores, like polar bears, brown bears, tigers, and lions. I wonder if walruses count, even though they're not primarily on land. But I need to consider if they live in Africa, which is an interesting thought. While lions definitely do, polar bears and such are more associated with their specific habitats like the Arctic. There’s quite a variety!"
+    },
+    {
+      "type": "question",
+      "turn": 7,
+      "question": "Is it a bear?",
+      "answer": "no",
+      "reason": "It's a large cat in the genus Panthera, not a bear [L5].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 8,
+      "question": "Is it a member of the cat family (a felid)?",
+      "answer": "yes",
+      "reason": "The article says the tiger is a large cat in the genus Panthera [L5] and has a typical felid body shape [L37].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5,
+        37
+      ],
+      "citedUnseen": [],
+      "guesserReasoning": "**Considering big cats' sizes**\n\nI'm thinking about big cats and their sizes compared to humans. Tigers are definitely larger than humans, while lions, like the Asiatic lion, might also be considerable. Snow leopards, on the other hand, aren’t larger than humans, and I'm unsure about jaguars—maybe they're not that big either. Hyenas and wolves don’t typically surpass human size, but I wonder if they count as feline. It's an interesting question!"
+    },
+    {
+      "type": "question",
+      "turn": 9,
+      "question": "Does it have a striped coat?",
+      "answer": "yes",
+      "reason": "The article says the tiger has orange fur with black, mostly vertical stripes [L5].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5
+      ],
+      "citedUnseen": [],
+      "guesserReasoning": "**Distinguishing tigers from lions**\n\nI think the user might be interested in knowing more about tigers and lions, especially how to tell them apart. It’s interesting to note that tigers are typically associated with stripes, while lions have manes and a different body structure. For example, Asiatic lions are native to Asia and can be larger than an adult human! Really makes me wonder how these two magnificent creatures evolved their distinct features. Let's delve deeper!"
+    },
+    {
+      "type": "guess",
+      "turn": 10,
+      "guess": "A tiger",
+      "correct": true,
+      "method": "alias",
+      "guesserReasoning": "**Considering possibilities**\n\nI’m considering what the user might be referring to — perhaps it's related to a tiger. My guess is they’re thinking about something associated with tigers, like their characteristics or maybe even a specific question about them. I wonder what the user really wants to know. I want to be helpful, so maybe I should refine my guess and ask for more details to ensure I understand accurately!"
+    }
+  ],
+  "usage": {
+    "guesser": {
+      "calls": 10,
+      "promptTokens": 5984,
+      "completionTokens": 459,
+      "cachedTokens": 0,
+      "cost": 0.0017476
+    },
+    "answerer": {
+      "calls": 12,
+      "promptTokens": 54931,
+      "completionTokens": 809,
+      "cachedTokens": 48601,
+      "cost": 0.05750819999999999
+    },
+    "judge": {
+      "calls": 0,
+      "promptTokens": 0,
+      "completionTokens": 0,
+      "cachedTokens": 0,
+      "cost": 0
+    }
+  },
+  "durationMs": 32374,
+  "startedAt": "2026-11-27T07:35:13.841Z"
+}

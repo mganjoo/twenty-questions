@@ -1,0 +1,210 @@
+{
+  "id": "openai-gpt-5.6-sol__tiger__t1",
+  "target": {
+    "id": "tiger",
+    "title": "Tiger",
+    "category": "animals",
+    "revid": 1387278078
+  },
+  "guesser": "openai/gpt-5.6-sol",
+  "answerer": "anthropic/claude-opus-5.5",
+  "revealCategory": true,
+  "outcome": "won",
+  "turnsUsed": 11,
+  "events": [
+    {
+      "type": "question",
+      "turn": 1,
+      "question": "Is it a mammal?",
+      "answer": "yes",
+      "reason": "It's a cat species [L44], and cats are mammals. The article also says females give birth to cubs that stay with their mother for about two years [L6].",
+      "rejectedReplies": [],
+      "commands": [
+        {
+          "command": "grep -n -i \"mammal\\|felidae\\|cat species\" /article.md | head",
+          "output": "6:Throughout its range, it inhabits mainly forests, from coniferous and temperate broadleaf and mixed forests in the Russian Far East and Northeast China to tropical and subtropical moist broadleaf forests on the Indian subcontinent and Southeast Asia. The tiger is an apex predator and preys mainly on hooved mammals, which it takes by ambush. It lives a mostly solitary life and defends its home range from individuals of the same sex. The range of a male tiger overlaps with that of multiple females with whom he mates. Females give birth to usually two or three cubs that stay with their mother for about two years. When becoming independent, they leave their mother's home range and establish their own.\n44:The tiger is one of only a few striped cat species. Stripes are advantageous for camouflage in vegetation with vertical patterns of light and shade, such as trees, reeds and tall grass. This is supported by a Fourier analysis study showing that the striping patterns line up with their environment.\n85:The tiger is a carnivore and an apex predator. Abundance and body weight of prey species are assumed to be the main criteria for the tiger's prey selection, both inside and outside protected areas. It feeds mainly on large and medium-sized hooved mammals such as sambar deer, Manchurian wapiti, barasingha, gaur and wild boar. It also preys opportunistically on smaller species like monkeys, peafowl and other ground-based birds, porcupines and fish. Occasional attacks on Asian elephants and Indian rhinoceroses have also been reported.\n"
+        }
+      ],
+      "cited": [
+        6,
+        44
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 2,
+      "question": "Is it commonly kept by humans as a household pet?",
+      "answer": "no",
+      "reason": "It isn't a common household pet. Tigers are kept in captivity, but mostly in zoos and menageries [L180]. There is an exotic pet trade, but private keeping was banned in the US in 2022 and most EU countries restrict it to licensed zoos and rescue centres [L182].",
+      "rejectedReplies": [],
+      "commands": [
+        {
+          "command": "grep -n -i \"pet\\|captiv\\|domestic\" /article.md | head",
+          "output": "8:The tiger is among the most popular of the world's charismatic megafauna. It has been kept in captivity since ancient times and has been trained to perform in circuses and other entertainment shows. The tiger featured prominently in the ancient mythology and folklore of cultures throughout its historic range and has continued to appear in culture worldwide.\n33:Tigers can interbreed with other Panthera cats and have done so in captivity. The liger is the offspring of a female tiger and a male lion and the tigon the offspring of a male tiger and a female lion. The lion sire passes on a growth-promoting gene, but the corresponding growth-inhibiting gene from the female tiger is absent, so that ligers grow far larger than either parent species. By contrast, the male tiger does not pass on a growth-promoting gene while the lioness passes on a growth inhibiting gene; hence, tigons are around the same size as their parents. Since they often develop life-threatening birth defects and can easily become obese, breeding these hybrids is regarded as unethical.\n49:The three colour variants of Bengal tigers – nearly stripeless snow-white, white and golden – are now virtually non-existent in the wild due to the reduction of wild tiger populations, but continue in captive populations. The white tiger has a white background colour with sepia-brown stripes. The golden tiger is pale golden with reddish-brown stripes. The snow-white tiger is a morph with extremely faint stripes and a pale sepia-brown ringed tail. White and golden morphs are the result of an autosomal recessive trait with a white locus and a wideband locus, respectively. The snow-white variation is caused by polygenes with both white and wideband loci. The breeding of white tigers is controversial, as they have no use for conservation. Only 0.001% of wild tigers have the genes for this colour morph and the overrepresentation of white tigers in captivity is the result of inbreeding. Hence, their continued breeding will risk both inbreeding depression and loss of genetic variability in captive tigers.\n77:Male tigers are generally less tolerant of other males within their home ranges than females are of other females. Disputes are usually solved by intimidation rather than fighting. Once dominance has been established, a male may tolerate a subordinate within his range, as long as they do not come near him. The most serious disputes tend to occur between two males competing for a female in oestrus. Though tigers mostly live alone, relationships between individuals can be complex. Tigers are particularly social at kills and a male tiger will sometimes share a carcass with the females and cubs within this home range and unlike male lions, will allow them to feed on the kill before he is finished with it. However, a female is more tense when encountering another female at a kill.\n93:### Competitors\n108:Wild Bengal tigers live 12–15 years. Data from the International Tiger Studbook 1938–2018 indicate that captive tigers lived up to 19 years.\n129:During the years 2000–2022, at least 3,377 tigers were confiscated in 2,205 seizures in 28 countries; seizures encompassed 665 live and 654 dead individuals, 1,313 whole tiger skins, 16,214 body parts like bones, teeth, paws, claws, whiskers and 1.1 t (1.1 long tons; 1.2 short tons) of meat; 759 seizures in India encompassed body parts of 893 tigers; and 403 seizures in Thailand involved mostly captive-bred tigers. Seizures between January 2020 and June 2025 comprised 573 tigers in 765 seizure incidents, including 313 tigers in India and 127 tigers in Indonesia.\n178:### Captivity\n180:Tigers have been kept in captivity since ancient times. In ancient Rome, tigers were displayed in amphitheatres; they were slaughtered in hunts and used to kill criminals. The Mongol ruler Kublai Khan is reported to have kept tigers in the 13th century. Starting in the Middle Ages, tigers were being kept in European menageries. Tigers and other exotic animals were mainly used for the entertainment of elites, and from the 19th century onward, they were exhibited more to the public. Tigers have been particularly popular attractions, and their captive population have soared. In 2020, there were over 8,000 captive tigers in Asia, over 5,000 in the US and at least 850 in Europe. There are more tigers in captivity than in the wild. Captive tigers may display abnormal behaviours such as pacing or inactivity. Modern zoos are able to reduce such behaviours with exhibits designed so the animals can move between separate but connected enclosures. Enrichment items are also important for the cat's welfare and the stimulation of its natural behaviours.\n182:Tigers have become popular in the exotic pet trade, particularly in the United States where only 6% of the captive tiger population in 2020 were being housed in zoos and other facilities approved by the Association of Zoos and Aquariums. Private collectors are thought to be ill-equipped to provide proper care for tigers, which compromises their welfare. They can also threaten public safety by allowing people to interact with them. The keeping of tigers and other big cats by private people was banned in the US in 2022. Most countries in the European Union have banned breeding and keeping tigers outside of licensed zoos and rescue centres, but some still allow private holdings.\n"
+        }
+      ],
+      "cited": [
+        180,
+        182
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 3,
+      "question": "Does it primarily live on land?",
+      "answer": "yes",
+      "reason": "It lives mainly in forests, from coniferous forests in the Russian Far East to tropical moist forests in South and Southeast Asia [L6]. It's a land predator that ambushes hooved mammals [L6, L85].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        6,
+        85
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 4,
+      "question": "Is it native to Africa?",
+      "answer": "no",
+      "reason": "The article says it's native to Asia [L5]. Its range runs from the Russian Far East and China to the Indian subcontinent and Southeast Asia [L6], and nothing in the article mentions Africa.",
+      "rejectedReplies": [],
+      "commands": [
+        {
+          "command": "grep -n -i \"africa\\|native\\|range\" /article.md | head -5",
+          "output": "5:The tiger (Panthera tigris) is a large cat and a member of the genus Panthera native to Asia. It has a powerful, muscular body with a large head and paws, a long tail and orange fur that fades to white in parts, with black, mostly vertical stripes. It is traditionally classified into nine subspecies, though some recognise only two subspecies, the mainland Asian tiger and the Sunda Islands tiger.\n6:Throughout its range, it inhabits mainly forests, from coniferous and temperate broadleaf and mixed forests in the Russian Far East and Northeast China to tropical and subtropical moist broadleaf forests on the Indian subcontinent and Southeast Asia. The tiger is an apex predator and preys mainly on hooved mammals, which it takes by ambush. It lives a mostly solitary life and defends its home range from individuals of the same sex. The range of a male tiger overlaps with that of multiple females with whom he mates. Females give birth to usually two or three cubs that stay with their mother for about two years. When becoming independent, they leave their mother's home range and establish their own.\n7:Since the early 20th century, tiger populations have lost at least 93% of their historic range and are locally extinct in West and Central Asia, in large areas of China and on the islands of Java and Bali. Today, the tiger's range is severely fragmented. It is listed as Endangered on the IUCN Red List, as its range is thought to have declined by 53% to 68% since the late 1990s. Major threats to tigers are habitat destruction and fragmentation due to deforestation, poaching for fur and the illegal trade of body parts for medicinal purposes. Tigers are also victims of human–wildlife conflict as they attack and prey on livestock in areas where natural prey is scarce. The tiger is legally protected in all range countries. National conservation measures consist of action plans, anti-poaching patrols and schemes for monitoring tiger populations. In several range countries, wildlife corridors have been established and tiger reintroduction is planned.\n8:The tiger is among the most popular of the world's charismatic megafauna. It has been kept in captivity since ancient times and has been trained to perform in circuses and other entertainment shows. The tiger featured prominently in the ancient mythology and folklore of cultures throughout its historic range and has continued to appear in culture worldwide.\n27:The fossil species Panthera palaeosinensis of early Pleistocene northern China was described as a possible tiger ancestor when it was discovered in 1924, but modern cladistics places it as basal to modern Panthera. Panthera zdanskyi lived around the same time and place and was suggested to be a sister species of the modern tiger when it was examined in 2014. However, as of 2023, at least two subsequent studies considered P. zdanskyi likely to be a synonym of P. palaeosinensis, noting that its proposed differences from that species fell within the range of individual variation. The earliest appearance of the modern tiger species in the fossil record is represented by the fourth premolar tooth from Lantian County in China, dated to the Early Pleistocene, approximately 1.3 million years ago.\n"
+        }
+      ],
+      "cited": [
+        5,
+        6
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 5,
+      "question": "Is it a carnivore?",
+      "answer": "yes",
+      "reason": "The article calls it \"a carnivore and an apex predator\" that feeds mainly on large and medium-sized hooved mammals [L85].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        85
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 6,
+      "question": "Is it native to North America?",
+      "answer": "no",
+      "reason": "The article says it's native to Asia [L5], with a range from the Russian Far East to South and Southeast Asia [L6]. The only North American link is captive tigers in the US [L180, L182], and those aren't a native population.",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5,
+        6,
+        180,
+        182
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 7,
+      "question": "Is it native to Asia?",
+      "answer": "yes",
+      "reason": "The article describes it as \"a member of the genus Panthera native to Asia\" [L5], ranging from the Russian Far East to the Indian subcontinent and Southeast Asia [L6].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5,
+        6
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 8,
+      "question": "Does it belong to the cat family?",
+      "answer": "yes",
+      "reason": "It's described as \"a large cat and a member of the genus Panthera\" [L5] and as \"one of only a few striped cat species\" [L44].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5,
+        44
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 9,
+      "question": "Is it larger than an average adult human?",
+      "answer": "yes",
+      "reason": "It's 1.4–2.8 m long in head and body, plus a tail of up to 1.1 m [L38]. Male Bengal tigers weigh 200–260 kg, and even the smaller island tigers weigh 75–140 kg [L38]. That's generally heavier than an average adult human.",
+      "rejectedReplies": [],
+      "commands": [
+        {
+          "command": "grep -n -i \"kg\\|weigh\\|length\" /article.md | head -5",
+          "output": "19:Nine recent (Holocene) tiger subspecies have been proposed between the early 19th and early 21st centuries, namely the Bengal, Malayan, Indochinese, South China, Siberian, Caspian, Javan, Bali and Sumatran tigers. The validity of several tiger subspecies was questioned in 1999 as most putative subspecies were distinguished on the basis of fur length and colouration, striping patterns and body size of specimens in natural history museum collections that are not necessarily representative for the entire population. It was proposed to recognise only two tiger subspecies as valid, namely P. t. tigris in mainland Asia and the smaller P. t. sondaica in the Greater Sunda Islands.\n37:The tiger has a typical felid morphology, with a muscular body, shortened legs, strong forelimbs with wide front paws, a large head and a tail that is about half the length of the rest of its body. It has five digits, including a dewclaw, on the front feet and four on the back, all of which have retractile claws that are compact and curved, and can reach 10 cm (3.9 in) long. The ears are rounded and the eyes have a round pupil. The snout ends in a triangular, pink tip with small black dots, the number of which increase with age.\n38:The tiger has a head-body length of 1.4–2.8 m (4 ft 7 in – 9 ft 2 in) with a 0.6–1.1 m (2 ft 0 in – 3 ft 7 in) tail and stands 0.8–1.1 m (2 ft 7 in – 3 ft 7 in) at the shoulder. The Siberian and Bengal tigers are the largest. Male Bengal tigers weigh 200–260 kg (440–570 lb), and females weigh 100–160 kg (220–350 lb); island tigers are the smallest, likely due to insular dwarfism. Male Sumatran tigers weigh 100–140 kg (220–310 lb), and females weigh 75–110 kg (165–243 lb). The tiger is popularly thought to be the largest living felid species; but since individuals of the different subspecies and populations vary greatly in size and weight, the tiger's average size may be less than the lion's, while the largest tigers are bigger than their lion counterparts.\n39:The tiger's skull has a constricted front region, proportionally small, elliptical orbits, long nasal bones and a lengthened cranium with a large sagittal crest. It has 30 robust teeth, and its somewhat curved canine teeth are the longest in the cat family at 6.4–7.6 cm (2.5–3.0 in). The mean greatest skulls of adult males are 335.4 ± 2.26 mm (13.205 ± 0.089 in) and of females 282.9 ± 1.86 mm (11.138 ± 0.073 in).\n49:The three colour variants of Bengal tigers – nearly stripeless snow-white, white and golden – are now virtually non-existent in the wild due to the reduction of wild tiger populations, but continue in captive populations. The white tiger has a white background colour with sepia-brown stripes. The golden tiger is pale golden with reddish-brown stripes. The snow-white tiger is a morph with extremely faint stripes and a pale sepia-brown ringed tail. White and golden morphs are the result of an autosomal recessive trait with a white locus and a wideband locus, respectively. The snow-white variation is caused by polygenes with both white and wideband loci. The breeding of white tigers is controversial, as they have no use for conservation. Only 0.001% of wild tigers have the genes for this colour morph and the overrepresentation of white tigers in captivity is the result of inbreeding. Hence, their continued breeding will risk both inbreeding depression and loss of genetic variability in captive tigers.\n"
+        }
+      ],
+      "cited": [
+        38
+      ],
+      "citedUnseen": [],
+      "guesserReasoning": "**Clarifying big cat origins**\n\nI'm thinking about Asian felids, not ones from Africa or North America. Notably, there's the tiger, snow leopard, and clouded leopard. The leopard is native to Africa too, so if the question is about being \"native to Africa?\" then the answer would be yes. Also, historically, the Asiatic lion is from Africa. It seems I should clarify which big cats might fit into this discussion."
+    },
+    {
+      "type": "question",
+      "turn": 10,
+      "question": "Does it typically have dark vertical stripes on its coat?",
+      "answer": "yes",
+      "reason": "It has orange fur \"with black, mostly vertical stripes\" [L5] and is \"one of only a few striped cat species\" [L44].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5,
+        44
+      ],
+      "citedUnseen": [],
+      "guesserReasoning": "**Considering big cat sizes**\n\nI'm thinking about tigers and snow leopards and how they generally weigh less than humans but can be longer in length. I should mention that there's some ambiguity when it comes to size comparisons. Also, I wonder how much their stripes or markings might play a role in perception of their size. There’s definitely a lot to unpack when it comes to these big cats! Let's explore that further."
+    },
+    {
+      "type": "guess",
+      "turn": 11,
+      "guess": "Tiger",
+      "correct": true,
+      "method": "alias"
+    }
+  ],
+  "usage": {
+    "guesser": {
+      "calls": 11,
+      "promptTokens": 6313,
+      "completionTokens": 393,
+      "cachedTokens": 0,
+      "cost": 0.033111999999999996
+    },
+    "answerer": {
+      "calls": 14,
+      "promptTokens": 54586,
+      "completionTokens": 1054,
+      "cachedTokens": 48134,
+      "cost": 0.0629188
+    },
+    "judge": {
+      "calls": 0,
+      "promptTokens": 0,
+      "completionTokens": 0,
+      "cachedTokens": 0,
+      "cost": 0
+    }
+  },
+  "durationMs": 33418,
+  "startedAt": "2026-11-27T07:35:13.840Z"
+}

@@ -1,0 +1,287 @@
+{
+  "id": "anthropic-claude-haiku-5.5__zheng-he__t1",
+  "target": {
+    "id": "zheng-he",
+    "title": "Zheng He",
+    "category": "real people",
+    "revid": 1387737549
+  },
+  "guesser": "anthropic/claude-haiku-5.5",
+  "answerer": "anthropic/claude-opus-5.5",
+  "revealCategory": true,
+  "outcome": "won",
+  "turnsUsed": 17,
+  "events": [
+    {
+      "type": "question",
+      "turn": 1,
+      "question": "Is the person still alive?",
+      "answer": "no",
+      "reason": "He lived from 1371 to about 1433–1435, so he is long dead [L5]. He probably died during the fleet's last voyage and was buried at sea [L44].",
+      "rejectedReplies": [
+        "No, he isn't alive. He lived from 1371 to about 1433–1435 [L5], and he probably died on his fleet's last voyage, so he was buried at sea [L44]."
+      ],
+      "commands": [
+        {
+          "command": "grep -n -i \"died\\|1433\\|death\" /article.md | head",
+          "output": "5:Zheng He (Wade-Giles: Chêng Ho; 1371–1433/1435) was a Chinese admiral and diplomat from the early Ming dynasty. His extensive explorations along the Indian Ocean led to a major increase in China's political and commercial influence. He was born into a Muslim family as Ma He (马和) and later adopted the surname Zheng conferred onto him by the Yongle Emperor (r. 1402–1424). He is also widely known in Chinese culture by the alias San Bao (三宝/三保), also spelled Sam Po, which in names of Southeast Asian temples can refer either to him or to the Three Jewels of Buddhism.\n6:Between 1405 and 1433, Zheng commanded seven treasure voyages across Asia under the commission of the Yongle Emperor and the succeeding Xuande Emperor (r. 1425–1435). According to legend, Zheng's largest ships were almost twice as long as any wooden ship ever recorded, and carried hundreds of sailors on four decks. As emphasised by Tansen Sen, the powerful Ming navy brought a new militaristic presence to the Indian Ocean. It also encouraged state-controlled trade networks extending from China all the way to the Swahili coast of Africa.\n12:In the autumn of 1382, a Ming army invaded and conquered Yunnan, which was then ruled by the Mongol prince Basalawarmi, Prince of Liang. In 1381, Ma Hajji, Zheng He's father, died in the fighting between the Ming armies and Mongol forces. Dreyer states that Zheng He's father died at 39 while resisting the Ming conquest, while Levathes states that Zheng He's father died at 37, but it is unclear if he was helping the Mongol Army or was just caught in the onslaught of battle. Wenming, the oldest son, buried their father outside Kunming. In his capacity as Admiral, Zheng He had an epitaph engraved in honour of his father, composed by the Minister of Rites Li Zhigang on 1 June 1405, which was Duanwu Festival.\n23:The young eunuch eventually became a trusted adviser to the prince and assisted him when the Jianwen Emperor's hostility to his uncle's feudal bases prompted the 1399–1402 Jingnan Campaign, which ended with the emperor's apparent death and the ascension of Zhu Di, Prince of Yan, as the Yongle Emperor. In 1393, the Crown Prince had died, thus the deceased prince's son became the new heir apparent. By the time the emperor died (24 June 1398), the Prince of Qin and the Prince of Jin had perished, which left Zhu Di, the Prince of Yan, as the eldest surviving son of the emperor. However, Zhu Di's nephew succeeded the imperial throne as the Jianwen Emperor. In 1398, he issued a policy known as xuēfān (削藩), or \"reducing the feudatories\", which entailed eliminating all princes by stripping their power and military forces. In August 1399, Zhu Di openly rebelled against his nephew. In 1399, Ma He successfully defended Beiping's city reservoir, Zhenglunba, against the imperial armies. In January 1402, Zhu Di began with his military campaign to capture the imperial capital, Nanjing. Zheng He would be one of his commanders during that campaign.\n26:In 1424, Zheng He traveled to Palembang in Sumatra to confer an official seal and letter of appointment upon Shi Jisun, who was placed in the office of Pacification Commissioner. The Taizong Shilu 27 February 1424 entry reports that Shi Jisun had sent Qiu Yancheng as envoy to petition the approval of the succession from his father Shi Jinqing, who was the Pacification Commissioner of Palembang, and was given permission from the Yongle Emperor. When Zheng He returned from Palembang, he found that the Yongle Emperor had died during his absence. On 7 September 1424, Zhu Gaozhi had inherited the throne as the Hongxi Emperor after the death of the Yongle Emperor on 12 August 1424.\n33:The Yuan dynasty and the expanding Sino-Arab trade during the 14th century had gradually expanded Chinese knowledge of the world since \"universal\" maps previously displaying only China and its surrounding seas began to expand farther and farther southwest, with much more accurate depictions of the extent of Arabia and Africa. Between 1405 and 1433, the Ming government sponsored seven naval expeditions. The Yongle Emperor, disregarding the Hongwu Emperor's expressed wishes, designed them to establish a Chinese presence and impose imperial control over the Indian Ocean trade, impress foreign peoples in the Indian Ocean basin, and extend the empire's tributary system. It has also been inferred from passages in the History of Ming that the initial voyages were launched as part of the emperor's attempt to capture his escaped predecessor, which would have made the first voyage the \"largest-scale manhunt on water in the history of China.\"\n40:In 1424, the Yongle Emperor died. His successor, the Hongxi Emperor (r. 1424–1425), stopped the voyages during his short reign. Zheng He made one more voyage during the reign of Hongxi's son, the Xuande Emperor (r. 1426–1435) but, the voyages of the Chinese treasure ship fleets then ended. Xuande believed his father's decision to halt the voyages had been meritorious and thus \"there would be no need to make a detailed description of his grandfather's sending Zheng He to the Western Ocean.\" The voyages \"were contrary to the rules stipulated in the Huang Ming Zuxun\" (皇明祖訓), the dynastic foundation documents laid down by the Hongwu Emperor:\n43:They further violated longstanding Confucian principles. They were only made possible by (and therefore continued to represent) a triumph of the Ming's eunuch faction over the administration's scholar-bureaucrats. Upon Zheng He's death and his faction's fall from power, his successors sought to minimize him in official accounts, along with continuing attempts to destroy all records related to the Jianwen Emperor or the manhunt to find him.\n44:Although unmentioned in the official dynastic histories, Zheng He probably died during the treasure fleet's last voyage. Although he has a tomb in China, it is empty since he was buried at sea.\n65:On the ships were navigators, explorers, sailors, doctors, workers, and soldiers, along with the translator and diarist Gong Zhen. Six more expeditions took place from 1407 to 1433, with fleets thought to be of comparable size.\n"
+        }
+      ],
+      "cited": [
+        5,
+        44
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 2,
+      "question": "Were they primarily known for politics or government?",
+      "answer": "no",
+      "reason": "He is mainly known as an admiral and explorer who led the seven treasure voyages [L5-L6]. He was also a diplomat and court eunuch serving the state, but he is remembered for the naval expeditions rather than for politics or governing [L5].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5,
+        6
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 3,
+      "question": "Were they known primarily as an entertainer (actor, musician, comedian, etc.)?",
+      "answer": "no",
+      "reason": "He is known as a Chinese admiral and diplomat who led seven treasure voyages, not as an entertainer [L5-L6].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5,
+        6
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 4,
+      "question": "Were they a scientist, inventor, or other kind of scholar/thinker?",
+      "answer": "no",
+      "reason": "He was an admiral, diplomat and explorer, not a scientist, inventor or scholar [L5-L6].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5,
+        6
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 5,
+      "question": "Were they an athlete or sports figure?",
+      "answer": "no",
+      "reason": "He was a Ming dynasty admiral and diplomat, not an athlete [L5].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 6,
+      "question": "Were they a military leader or soldier?",
+      "answer": "yes",
+      "reason": "He was an admiral who commanded the Ming treasure fleets [L5-L6], and he served as one of Zhu Di's commanders in the Jingnan Campaign [L23].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5,
+        6,
+        23
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 7,
+      "question": "Were they a general or commander who lived before the 20th century?",
+      "answer": "yes",
+      "reason": "He was a commander and admiral who lived from 1371 to about 1433–1435, long before the 20th century [L5-L6, L23].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5,
+        6,
+        23
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 8,
+      "question": "Were they associated with Europe?",
+      "answer": "no",
+      "reason": "He was Chinese and served the Ming dynasty, and his voyages covered Asia, the Indian Ocean and the coast of Africa, not Europe [L5-L6].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5,
+        6
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 9,
+      "question": "Were they associated with Asia?",
+      "answer": "yes",
+      "reason": "He was a Chinese admiral of the Ming dynasty, and his seven treasure voyages crossed Asia [L5-L6].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5,
+        6
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 10,
+      "question": "Were they Chinese?",
+      "answer": "yes",
+      "reason": "The article calls him a Chinese admiral and diplomat of the early Ming dynasty [L5].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 11,
+      "question": "Did they live before the year 1000 AD?",
+      "answer": "no",
+      "reason": "He was born in 1371 and died around 1433–1435 [L5].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 12,
+      "question": "Did they live during the Qing dynasty (1644-1912)?",
+      "answer": "no",
+      "reason": "He lived from 1371 to about 1433–1435, in the early Ming dynasty, long before the Qing [L5].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 13,
+      "question": "Did they live during the Ming dynasty (1368-1644)?",
+      "answer": "yes",
+      "reason": "The article describes him as an admiral and diplomat of the early Ming dynasty, living from 1371 to about 1433–1435 [L5].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 14,
+      "question": "Is the person Qi Jiguang?",
+      "answer": "no",
+      "reason": "The person is a Ming admiral from the early part of the dynasty (1371–1433/1435) [L5]. Qi Jiguang was a 16th-century general.",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 15,
+      "question": "Is the person known for fighting Japanese pirates (wokou) or Mongols?",
+      "answer": "no",
+      "reason": "He is known for the treasure voyages, not for fighting wokou or Mongols [L5-L6]. As a young soldier he did take part in Zhu Di's campaigns against the Mongols [L16], and he crushed pirates such as Chen Zuyi (Chinese pirates, not Japanese wokou) [L39], but that is not what made him famous.",
+      "rejectedReplies": [],
+      "commands": [
+        {
+          "command": "grep -n -i \"pirat\\|wokou\\|japan\\|mongol\" /article.md | cut -c1-300",
+          "output": "11:Zheng He was a great-great-great-grandson of Sayyid Ajjal Shams al-Din Omar, who served in the administration of the Mongol Empire and was the governor of Yunnan during the early Yuan dynasty. His great-grandfather Bayan may have been stationed at a Mongol garrison in Yunnan. Zheng He's grandfath\n12:In the autumn of 1382, a Ming army invaded and conquered Yunnan, which was then ruled by the Mongol prince Basalawarmi, Prince of Liang. In 1381, Ma Hajji, Zheng He's father, died in the fighting between the Ming armies and Mongol forces. Dreyer states that Zheng He's father died at 39 while resi\n15:Zheng He was captured by the Ming armies in Yunnan in 1381. General Fu Youde saw Ma He on a road and approached him to inquire about the location of the Mongol pretender. Ma He responded defiantly by saying that the Mongol pretender had jumped into a lake. Then the general took him prisoner. He w\n16:Ma He was sent to serve in the household of Zhu Di, the Prince of Yan, who later became the Yongle Emperor. Zhu Di was 11 years older than Ma. Enslaved as a eunuch servant, Ma He eventually gained the confidence of Zhu Di, who, as his benefactor, gained the allegiance and loyalty of the young eun\n39:The fleet included troops, their purpose was to demonstrate the Middle Kingdom's strength. However, a contemporary reported that Zheng He \"walked like a tiger\" and did not shrink from violence when he considered it necessary to impress foreign peoples with China's military might. He ruthlessly su\n90:State-sponsored Ming naval efforts declined dramatically after Zheng's voyages. Starting in the early 15th century, China experienced increasing pressure from the surviving Yuan Mongols from the north. The relocation of the capital to Beijing in the north exacerbated this threat dramatically. At \n112:In the 1950s, historians such as John Fairbank and Joseph Needham popularized the idea that after Zheng He's voyages China turned away from the seas due to the Haijin edict and was isolated from European technological advancements. Modern historians point out that Chinese maritime commerce did n\n"
+        },
+        {
+          "command": "sed -n 16p /article.md; sed -n 39p /article.md",
+          "output": "Ma He was sent to serve in the household of Zhu Di, the Prince of Yan, who later became the Yongle Emperor. Zhu Di was 11 years older than Ma. Enslaved as a eunuch servant, Ma He eventually gained the confidence of Zhu Di, who, as his benefactor, gained the allegiance and loyalty of the young eunuch. The prince had been governing Beiping (modern Beijing) since 1380. It was near the northern frontier with hostile Mongol tribes. Ma spent his early life as a soldier on the northern frontier and often participated in Zhu Di's military campaigns against the Mongols. On 2 March 1390, Ma accompanied the prince when he commanded his first expedition, which was a great victory, as the Mongol commander Naghachu surrendered as soon as he realized he had fallen into a trap.\nThe fleet included troops, their purpose was to demonstrate the Middle Kingdom's strength. However, a contemporary reported that Zheng He \"walked like a tiger\" and did not shrink from violence when he considered it necessary to impress foreign peoples with China's military might. He ruthlessly suppressed pirates, who had long plagued Chinese and Southeast Asian waters. For example, he defeated Chen Zuyi, one of the most feared and respected pirate captains, and returned him to China for execution. After this, the Ming established Old Port Pacification Superintendency at Palembang, appointing prominent local Shi Jinqing as its superintendent. He later waged a land war against the Kingdom of Kotte on Ceylon, and he made displays of military force when local officials threatened his fleet in Arabia and East Africa. From his fourth voyage, he brought envoys from 30 states, who traveled to China and paid their respects at the Ming court.\n"
+        }
+      ],
+      "cited": [
+        5,
+        6,
+        16,
+        39
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 16,
+      "question": "Is the person Zheng He, the eunuch admiral and navigator?",
+      "answer": "yes",
+      "reason": "The person is Zheng He, the eunuch admiral and diplomat of the early Ming dynasty who led seven treasure voyages [L5-L6, L16].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5,
+        6,
+        16
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "guess",
+      "turn": 17,
+      "guess": "Zheng He",
+      "correct": true,
+      "method": "alias"
+    }
+  ],
+  "usage": {
+    "guesser": {
+      "calls": 17,
+      "promptTokens": 25749,
+      "completionTokens": 1528,
+      "cachedTokens": 23232,
+      "cost": 0.001310045
+    },
+    "answerer": {
+      "calls": 20,
+      "promptTokens": 77996,
+      "completionTokens": 1591,
+      "cachedTokens": 71703,
+      "cost": 0.0775516
+    },
+    "judge": {
+      "calls": 0,
+      "promptTokens": 0,
+      "completionTokens": 0,
+      "cachedTokens": 0,
+      "cost": 0
+    }
+  },
+  "durationMs": 58347,
+  "startedAt": "2026-11-27T07:36:22.524Z"
+}

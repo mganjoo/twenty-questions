@@ -1,0 +1,249 @@
+{
+  "id": "google-gemini-3.8-flash__zheng-he__t1",
+  "target": {
+    "id": "zheng-he",
+    "title": "Zheng He",
+    "category": "real people",
+    "revid": 1387737549
+  },
+  "guesser": "google/gemini-3.8-flash",
+  "answerer": "anthropic/claude-opus-5.5",
+  "revealCategory": true,
+  "outcome": "won",
+  "turnsUsed": 15,
+  "events": [
+    {
+      "type": "question",
+      "turn": 1,
+      "question": "Is this person currently alive?",
+      "answer": "no",
+      "reason": "He lived from 1371 to 1433 or 1435, so he died almost 600 years ago [L5].",
+      "rejectedReplies": [],
+      "commands": [
+        {
+          "command": "grep -n -m5 -i \"1433\\|died\\|death\" /article.md",
+          "output": "5:Zheng He (Wade-Giles: Chêng Ho; 1371–1433/1435) was a Chinese admiral and diplomat from the early Ming dynasty. His extensive explorations along the Indian Ocean led to a major increase in China's political and commercial influence. He was born into a Muslim family as Ma He (马和) and later adopted the surname Zheng conferred onto him by the Yongle Emperor (r. 1402–1424). He is also widely known in Chinese culture by the alias San Bao (三宝/三保), also spelled Sam Po, which in names of Southeast Asian temples can refer either to him or to the Three Jewels of Buddhism.\n6:Between 1405 and 1433, Zheng commanded seven treasure voyages across Asia under the commission of the Yongle Emperor and the succeeding Xuande Emperor (r. 1425–1435). According to legend, Zheng's largest ships were almost twice as long as any wooden ship ever recorded, and carried hundreds of sailors on four decks. As emphasised by Tansen Sen, the powerful Ming navy brought a new militaristic presence to the Indian Ocean. It also encouraged state-controlled trade networks extending from China all the way to the Swahili coast of Africa.\n12:In the autumn of 1382, a Ming army invaded and conquered Yunnan, which was then ruled by the Mongol prince Basalawarmi, Prince of Liang. In 1381, Ma Hajji, Zheng He's father, died in the fighting between the Ming armies and Mongol forces. Dreyer states that Zheng He's father died at 39 while resisting the Ming conquest, while Levathes states that Zheng He's father died at 37, but it is unclear if he was helping the Mongol Army or was just caught in the onslaught of battle. Wenming, the oldest son, buried their father outside Kunming. In his capacity as Admiral, Zheng He had an epitaph engraved in honour of his father, composed by the Minister of Rites Li Zhigang on 1 June 1405, which was Duanwu Festival.\n23:The young eunuch eventually became a trusted adviser to the prince and assisted him when the Jianwen Emperor's hostility to his uncle's feudal bases prompted the 1399–1402 Jingnan Campaign, which ended with the emperor's apparent death and the ascension of Zhu Di, Prince of Yan, as the Yongle Emperor. In 1393, the Crown Prince had died, thus the deceased prince's son became the new heir apparent. By the time the emperor died (24 June 1398), the Prince of Qin and the Prince of Jin had perished, which left Zhu Di, the Prince of Yan, as the eldest surviving son of the emperor. However, Zhu Di's nephew succeeded the imperial throne as the Jianwen Emperor. In 1398, he issued a policy known as xuēfān (削藩), or \"reducing the feudatories\", which entailed eliminating all princes by stripping their power and military forces. In August 1399, Zhu Di openly rebelled against his nephew. In 1399, Ma He successfully defended Beiping's city reservoir, Zhenglunba, against the imperial armies. In January 1402, Zhu Di began with his military campaign to capture the imperial capital, Nanjing. Zheng He would be one of his commanders during that campaign.\n26:In 1424, Zheng He traveled to Palembang in Sumatra to confer an official seal and letter of appointment upon Shi Jisun, who was placed in the office of Pacification Commissioner. The Taizong Shilu 27 February 1424 entry reports that Shi Jisun had sent Qiu Yancheng as envoy to petition the approval of the succession from his father Shi Jinqing, who was the Pacification Commissioner of Palembang, and was given permission from the Yongle Emperor. When Zheng He returned from Palembang, he found that the Yongle Emperor had died during his absence. On 7 September 1424, Zhu Gaozhi had inherited the throne as the Hongxi Emperor after the death of the Yongle Emperor on 12 August 1424.\n"
+        }
+      ],
+      "cited": [
+        5
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 2,
+      "question": "Did this person die in or after the year 1900?",
+      "answer": "no",
+      "reason": "He died in 1433 or 1435, centuries before 1900 [L5].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 3,
+      "question": "Did this person live during or after the year 1500 AD?",
+      "answer": "no",
+      "reason": "His life ran from 1371 to 1433 or 1435, so he was dead well before 1500 [L5].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 4,
+      "question": "Did this person live during the Common Era (AD/CE)?",
+      "answer": "yes",
+      "reason": "He lived from 1371 to 1433 or 1435 AD, which is in the Common Era [L5].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 5,
+      "question": "Was this person primarily associated with or did they live in Europe?",
+      "answer": "no",
+      "reason": "He was a Chinese admiral and diplomat of the Ming dynasty. His voyages covered Asia, the Indian Ocean and the coast of Africa, not Europe [L5-L6].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5,
+        6
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 6,
+      "question": "Was this person primarily associated with Asia or the Middle East?",
+      "answer": "yes",
+      "reason": "He was a Chinese admiral of the early Ming dynasty who led voyages across Asia [L5-L6].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5,
+        6
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 7,
+      "question": "Was this person primarily associated with the Middle East?",
+      "answer": "no",
+      "reason": "He is mainly linked to China. He was a Ming dynasty admiral whose voyages crossed Asia and the Indian Ocean [L5-L6].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5,
+        6
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 8,
+      "question": "Was this person primarily associated with China?",
+      "answer": "yes",
+      "reason": "He was a Chinese admiral and diplomat from the early Ming dynasty [L5].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 9,
+      "question": "Was this person a monarch or ruler, such as an emperor?",
+      "answer": "no",
+      "reason": "He was an admiral and diplomat who served under the Yongle and Xuande Emperors. He was never a ruler himself [L5-L6].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5,
+        6
+      ],
+      "citedUnseen": [],
+      "guesserReasoning": "**Exploring Chinese History**\n\nI'm currently focused on identifying famous Chinese historical figures, specifically those who lived between 1 CE and 1500 CE. I've started by examining the Three Kingdoms period and have identified key figures like Cao Cao, Liu Bei, and Zhuge Liang. Now, I'm shifting my attention to the Tang Dynasty to expand the list.\n\n\n"
+    },
+    {
+      "type": "question",
+      "turn": 10,
+      "question": "Was this person primarily known as a military leader, general, or commander?",
+      "answer": "yes",
+      "reason": "He was a Chinese admiral who commanded seven treasure voyages with the powerful Ming navy, and he also served as a commander in the Jingnan Campaign [L5-L6, L23].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5,
+        6,
+        23
+      ],
+      "citedUnseen": [],
+      "guesserReasoning": "**Identifying Key Figures**\n\nI've been focusing on prominent non-ruling figures in China from 1 to 1500 CE. My initial thoughts zeroed in on military leaders and strategists like Zhuge Liang, Guan Yu, Yue Fei, and Zheng He. Then, I considered influential writers and poets, specifically Li Bai, Du Fu, Bai Juyi, and Su Shi. I'm now also thinking about explorers and travelers, and what they can tell us.\n\n\n"
+    },
+    {
+      "type": "question",
+      "turn": 11,
+      "question": "Did this person live before the year 600 AD (such as during the Han dynasty or Three Kingdoms period)?",
+      "answer": "no",
+      "reason": "He lived from 1371 to 1433 or 1435, during the early Ming dynasty, which is long after 600 AD [L5].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5
+      ],
+      "citedUnseen": [],
+      "guesserReasoning": "**Identifying Military Figures**\n\nI've started identifying key Chinese military figures from 1 CE to 1500 CE. So far, Guan Yu and Zhuge Liang stand out. They're both from the Three Kingdoms period and are well-known, even outside China. Now, I'm going to dig deeper and look for others of similar stature, focusing on generals and commanders, excluding emperors for now.\n\n\n"
+    },
+    {
+      "type": "question",
+      "turn": 12,
+      "question": "Did this person live during the Song dynasty?",
+      "answer": "no",
+      "reason": "He lived from 1371 to 1433 or 1435, during the early Ming dynasty. That was after the Song dynasty had ended [L5].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5
+      ],
+      "citedUnseen": [],
+      "guesserReasoning": "**Identifying Key Commanders**\n\nI've narrowed down the timeframe to between 600 and 1500 AD. Now, I'm focusing on identifying prominent Chinese military commanders from this period. So far, two major candidates stand out: Zheng He, the well-known Ming admiral and explorer, and Yue Fei, a figure of the Song Dynasty. I'm aiming to find more key figures in order to compare.\n\n\n"
+    },
+    {
+      "type": "question",
+      "turn": 13,
+      "question": "Did this person live during the Ming dynasty?",
+      "answer": "yes",
+      "reason": "He was an admiral and diplomat from the early Ming dynasty and served the Yongle and Xuande Emperors [L5-L6].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5,
+        6
+      ],
+      "citedUnseen": [],
+      "guesserReasoning": "**Narrowing the Focus**\n\nOkay, I've eliminated the Song Dynasty and its associated figures, Yue Fei and Wen Tianxiang. Now the focus is between 600 AD and 1500 AD. I'm considering the Tang Dynasty, the Five Dynasties and Ten Kingdoms period, and the Liao Dynasty as potential contenders. I'll need to dig deeper into the historical figures of each.\n\n\n"
+    },
+    {
+      "type": "question",
+      "turn": 14,
+      "question": "Was this person known for leading maritime expeditions or as a naval commander?",
+      "answer": "yes",
+      "reason": "As an admiral, he led seven treasure voyages across Asia and the Indian Ocean between 1405 and 1433 [L5-L6].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5,
+        6
+      ],
+      "citedUnseen": [],
+      "guesserReasoning": "**Considering Early Ming Figures**\n\nI'm focusing on early Ming dynasty military commanders, before 1500. Zheng He's fame is undeniable, but I'm now contemplating Xu Da, another prominent figure from that era. Is Xu Da a strong contender? I'm assessing their respective significance.\n\n\n"
+    },
+    {
+      "type": "guess",
+      "turn": 15,
+      "guess": "Zheng He",
+      "correct": true,
+      "method": "alias"
+    }
+  ],
+  "usage": {
+    "guesser": {
+      "calls": 15,
+      "promptTokens": 18453,
+      "completionTokens": 2318,
+      "cachedTokens": 1307,
+      "cost": 0.021650025
+    },
+    "answerer": {
+      "calls": 15,
+      "promptTokens": 37247,
+      "completionTokens": 799,
+      "cachedTokens": 36241,
+      "cost": 0.028200199999999995
+    },
+    "judge": {
+      "calls": 0,
+      "promptTokens": 0,
+      "completionTokens": 0,
+      "cachedTokens": 0,
+      "cost": 0
+    }
+  },
+  "durationMs": 59671,
+  "startedAt": "2026-11-27T07:37:28.477Z"
+}

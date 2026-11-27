@@ -1,0 +1,183 @@
+{
+  "id": "google-gemini-3.8-flash__tiger__t1",
+  "target": {
+    "id": "tiger",
+    "title": "Tiger",
+    "category": "animals",
+    "revid": 1387278078
+  },
+  "guesser": "google/gemini-3.8-flash",
+  "answerer": "anthropic/claude-opus-5.5",
+  "revealCategory": true,
+  "outcome": "won",
+  "turnsUsed": 9,
+  "events": [
+    {
+      "type": "question",
+      "turn": 1,
+      "question": "Is it a mammal?",
+      "answer": "yes",
+      "reason": "The tiger is a cat species, so it's a mammal. The article calls it \"one of only a few striped cat species\" [L44], and its females give birth to live cubs [L6].",
+      "rejectedReplies": [],
+      "commands": [
+        {
+          "command": "grep -n -i \"mammal\\|felidae\\|cat species\" /article.md | head",
+          "output": "6:Throughout its range, it inhabits mainly forests, from coniferous and temperate broadleaf and mixed forests in the Russian Far East and Northeast China to tropical and subtropical moist broadleaf forests on the Indian subcontinent and Southeast Asia. The tiger is an apex predator and preys mainly on hooved mammals, which it takes by ambush. It lives a mostly solitary life and defends its home range from individuals of the same sex. The range of a male tiger overlaps with that of multiple females with whom he mates. Females give birth to usually two or three cubs that stay with their mother for about two years. When becoming independent, they leave their mother's home range and establish their own.\n44:The tiger is one of only a few striped cat species. Stripes are advantageous for camouflage in vegetation with vertical patterns of light and shade, such as trees, reeds and tall grass. This is supported by a Fourier analysis study showing that the striping patterns line up with their environment.\n85:The tiger is a carnivore and an apex predator. Abundance and body weight of prey species are assumed to be the main criteria for the tiger's prey selection, both inside and outside protected areas. It feeds mainly on large and medium-sized hooved mammals such as sambar deer, Manchurian wapiti, barasingha, gaur and wild boar. It also preys opportunistically on smaller species like monkeys, peafowl and other ground-based birds, porcupines and fish. Occasional attacks on Asian elephants and Indian rhinoceroses have also been reported.\n"
+        }
+      ],
+      "cited": [
+        6,
+        44
+      ],
+      "citedUnseen": []
+    },
+    {
+      "type": "question",
+      "turn": 2,
+      "question": "Is it a domesticated animal?",
+      "answer": "no",
+      "reason": "It's a wild apex predator that lives in forests [L6, L85]. Some are kept in captivity [L8], but that doesn't make it a domesticated animal.",
+      "rejectedReplies": [],
+      "commands": [
+        {
+          "command": "grep -n -i \"wild\\|captiv\" /article.md | head",
+          "output": "7:Since the early 20th century, tiger populations have lost at least 93% of their historic range and are locally extinct in West and Central Asia, in large areas of China and on the islands of Java and Bali. Today, the tiger's range is severely fragmented. It is listed as Endangered on the IUCN Red List, as its range is thought to have declined by 53% to 68% since the late 1990s. Major threats to tigers are habitat destruction and fragmentation due to deforestation, poaching for fur and the illegal trade of body parts for medicinal purposes. Tigers are also victims of human–wildlife conflict as they attack and prey on livestock in areas where natural prey is scarce. The tiger is legally protected in all range countries. National conservation measures consist of action plans, anti-poaching patrols and schemes for monitoring tiger populations. In several range countries, wildlife corridors have been established and tiger reintroduction is planned.\n8:The tiger is among the most popular of the world's charismatic megafauna. It has been kept in captivity since ancient times and has been trained to perform in circuses and other entertainment shows. The tiger featured prominently in the ancient mythology and folklore of cultures throughout its historic range and has continued to appear in culture worldwide.\n33:Tigers can interbreed with other Panthera cats and have done so in captivity. The liger is the offspring of a female tiger and a male lion and the tigon the offspring of a male tiger and a female lion. The lion sire passes on a growth-promoting gene, but the corresponding growth-inhibiting gene from the female tiger is absent, so that ligers grow far larger than either parent species. By contrast, the male tiger does not pass on a growth-promoting gene while the lioness passes on a growth inhibiting gene; hence, tigons are around the same size as their parents. Since they often develop life-threatening birth defects and can easily become obese, breeding these hybrids is regarded as unethical.\n49:The three colour variants of Bengal tigers – nearly stripeless snow-white, white and golden – are now virtually non-existent in the wild due to the reduction of wild tiger populations, but continue in captive populations. The white tiger has a white background colour with sepia-brown stripes. The golden tiger is pale golden with reddish-brown stripes. The snow-white tiger is a morph with extremely faint stripes and a pale sepia-brown ringed tail. White and golden morphs are the result of an autosomal recessive trait with a white locus and a wideband locus, respectively. The snow-white variation is caused by polygenes with both white and wideband loci. The breeding of white tigers is controversial, as they have no use for conservation. Only 0.001% of wild tigers have the genes for this colour morph and the overrepresentation of white tigers in captivity is the result of inbreeding. Hence, their continued breeding will risk both inbreeding depression and loss of genetic variability in captive tigers.\n60:Population density in mixed deciduous and semi-evergreen forests of Thailand's Huai Kha Khaeng Wildlife Sanctuary was estimated at 2.01 tigers per 100 km2 (39 sq mi); during the 1970s and 1980s, logging and poaching had occurred in the adjacent Mae Wong and Khlong Lan National Parks, where population density was much lower, estimated at only 0.359 tigers per 100 km2 (39 sq mi) as of 2016.\n85:The tiger is a carnivore and an apex predator. Abundance and body weight of prey species are assumed to be the main criteria for the tiger's prey selection, both inside and outside protected areas. It feeds mainly on large and medium-sized hooved mammals such as sambar deer, Manchurian wapiti, barasingha, gaur and wild boar. It also preys opportunistically on smaller species like monkeys, peafowl and other ground-based birds, porcupines and fish. Occasional attacks on Asian elephants and Indian rhinoceroses have also been reported.\n108:Wild Bengal tigers live 12–15 years. Data from the International Tiger Studbook 1938–2018 indicate that captive tigers lived up to 19 years.\n128:Body parts of 207 tigers were detected during 21 surveys in 1991–2014 in two wildlife markets in Myanmar catering to customers in Thailand and China.\n129:During the years 2000–2022, at least 3,377 tigers were confiscated in 2,205 seizures in 28 countries; seizures encompassed 665 live and 654 dead individuals, 1,313 whole tiger skins, 16,214 body parts like bones, teeth, paws, claws, whiskers and 1.1 t (1.1 long tons; 1.2 short tons) of meat; 759 seizures in India encompassed body parts of 893 tigers; and 403 seizures in Thailand involved mostly captive-bred tigers. Seizures between January 2020 and June 2025 comprised 573 tigers in 765 seizure incidents, including 313 tigers in India and 127 tigers in Indonesia.\n135:Tiger bone glue is the prevailing tiger product purchased for medicinal purposes in Hanoi and Ho Chi Minh City. \"Tiger farm\" facilities in China and Southeast Asia breed tigers for their parts, but these appear to make the threat to wild populations worse by increasing the demand for tiger products.\n"
+        }
+      ],
+      "cited": [
+        6,
+        8,
+        85
+      ],
+      "citedUnseen": [],
+      "guesserReasoning": "**Defining the Mammal**\n\nI've established it's a mammal and it turned left 19 times. Now, I'm focusing on key differentiators. I'm exploring whether it's domesticated, a carnivore or herbivore, and whether it's marine or terrestrial. Most mammals are land-based, so I'm honing in on terrestrial vs. aquatic habitats.\n\n\n"
+    },
+    {
+      "type": "question",
+      "turn": 3,
+      "question": "Is it primarily a carnivore?",
+      "answer": "yes",
+      "reason": "The article says plainly: \"The tiger is a carnivore and an apex predator,\" and it mainly eats hooved mammals [L85].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        85
+      ],
+      "citedUnseen": [],
+      "guesserReasoning": "**Analyzing Mammal Characteristics**\n\nI'm now focusing on distinguishing the wild mammal based on size, diet, and habitat. Specifically, I'm considering whether an adult is larger than a human (over 100 kg), if it's primarily a carnivore, and if it is native to this environment. The turn count is 18.\n\n\n"
+    },
+    {
+      "type": "question",
+      "turn": 4,
+      "question": "Does it live primarily on land?",
+      "answer": "yes",
+      "reason": "It mostly lives in forests, from coniferous forests in the Russian Far East to tropical moist forests in South and Southeast Asia [L6]. It also hunts by ambush on land [L6].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        6
+      ],
+      "citedUnseen": [],
+      "guesserReasoning": "**Considering Carnivores**\n\nI'm currently focused on expanding my list of carnivorous mammals. I've added canines and felines, specifying some example species within each family. I'm also considering bears, noting the polar bear's carnivorous diet, and moving on to aquatic and marine carnivores like killer whales.\n\n\n"
+    },
+    {
+      "type": "question",
+      "turn": 5,
+      "question": "Is it a member of the cat family (Felidae)?",
+      "answer": "yes",
+      "reason": "The article calls it \"one of only a few striped cat species\" [L44] and says it can interbreed with other Panthera cats [L33].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        33,
+        44
+      ],
+      "citedUnseen": [],
+      "guesserReasoning": "**Categorizing Terrestrial Carnivores**\n\nI'm currently focused on organizing my understanding of wild, carnivorous, terrestrial mammals. I've begun to categorize them into main groups. So far, I've identified Felidae, Canidae, and Ursidae. I'm noting the specific species within each family, like lions, tigers, and wolves. I paused when I encountered the hyena - had to check its classification!\n\n\n"
+    },
+    {
+      "type": "question",
+      "turn": 6,
+      "question": "Is it native to Africa?",
+      "answer": "no",
+      "reason": "The article says it's \"native to Asia\" [L5], and its range runs from the Russian Far East and China to the Indian subcontinent and Southeast Asia [L6-L7]. Africa doesn't come up anywhere in the article.",
+      "rejectedReplies": [],
+      "commands": [
+        {
+          "command": "grep -n -i \"africa\" /article.md | head; sed -n 1,5p /article.md | cut -c1-600",
+          "output": "# Tiger\n\nSource: https://en.wikipedia.org/w/index.php?title=Tiger&oldid=1387278078\n\nThe tiger (Panthera tigris) is a large cat and a member of the genus Panthera native to Asia. It has a powerful, muscular body with a large head and paws, a long tail and orange fur that fades to white in parts, with black, mostly vertical stripes. It is traditionally classified into nine subspecies, though some recognise only two subspecies, the mainland Asian tiger and the Sunda Islands tiger.\n"
+        }
+      ],
+      "cited": [
+        5,
+        6,
+        7
+      ],
+      "citedUnseen": [],
+      "guesserReasoning": "**Identifying the Family**\n\nI've narrowed it down significantly, confirming the subject belongs to the Felidae family. The progress is good, with fifteen turns remaining to arrive at the solution.\n\n\n**Refining the Question**\n\nI'm refining my questioning strategy. Instead of focusing on \"big cat\" status, which seems subjective, I'm now honing in on geographical range. Specifically, I plan to ask if the animal is native to Africa. That narrows it considerably. I've also identified a good follow-up question: \"Does it have spots or rosettes on its coat?\" That should give a clear split between several species.\n\n\n"
+    },
+    {
+      "type": "question",
+      "turn": 7,
+      "question": "Is it native to the Americas?",
+      "answer": "no",
+      "reason": "It's \"native to Asia\" [L5]. Its range covers the Russian Far East, China, the Indian subcontinent and Southeast Asia, with none of it in the Americas [L6-L7].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5,
+        6,
+        7
+      ],
+      "citedUnseen": [],
+      "guesserReasoning": "**Eliminating African Origins**\n\nI've made a key deduction: the animal in question isn't native to Africa. This eliminates the lion, cheetah, and other typical African suspects. I'm focusing on animals found elsewhere, though, I should remember that leopards also exist outside of Africa.\n\n\n"
+    },
+    {
+      "type": "question",
+      "turn": 8,
+      "question": "Does it have stripes?",
+      "answer": "yes",
+      "reason": "It has orange fur with \"black, mostly vertical stripes\" [L5] and is \"one of only a few striped cat species\" [L44].",
+      "rejectedReplies": [],
+      "commands": [],
+      "cited": [
+        5,
+        44
+      ],
+      "citedUnseen": [],
+      "guesserReasoning": "**Identifying Geographic Origins**\n\nI've narrowed down the animal's origin, excluding Africa and the Americas. My current focus is Asia and Europe, leading me to consider several candidates. The Tiger is primarily Asian, alongside other possibilities such as the Snow Leopard, Eurasian Lynx, Clouded Leopard, Pallas's Cat, and Fishing Cat. Further refinement will be key.\n\n\n"
+    },
+    {
+      "type": "guess",
+      "turn": 9,
+      "guess": "Tiger",
+      "correct": true,
+      "method": "alias"
+    }
+  ],
+  "usage": {
+    "guesser": {
+      "calls": 9,
+      "promptTokens": 10727,
+      "completionTokens": 1867,
+      "cachedTokens": 0,
+      "cost": 0.015046499999999999
+    },
+    "answerer": {
+      "calls": 11,
+      "promptTokens": 31964,
+      "completionTokens": 768,
+      "cachedTokens": 28600,
+      "cost": 0.03786199999999999
+    },
+    "judge": {
+      "calls": 0,
+      "promptTokens": 0,
+      "completionTokens": 0,
+      "cachedTokens": 0,
+      "cost": 0
+    }
+  },
+  "durationMs": 46679,
+  "startedAt": "2026-11-27T07:35:46.216Z"
+}

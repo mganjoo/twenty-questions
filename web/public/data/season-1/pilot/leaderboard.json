@@ -1,0 +1,285 @@
+{
+  "season": "season-1",
+  "run": "pilot",
+  "generatedAt": "2026-11-27T07:40:05.229Z",
+  "answerer": "anthropic/claude-opus-5.5",
+  "games": 14,
+  "rows": [
+    {
+      "guesser": "google/gemini-4-neon",
+      "games": 2,
+      "wins": 2,
+      "winRate": 1,
+      "avgTurnsOnWins": 10.5,
+      "score": 0.8899999999999999,
+      "forfeits": 0,
+      "errors": 0,
+      "costPerGame": 0.14928112500000001,
+      "tokensPerGame": 25492.5,
+      "secondsPerGame": 92.9605,
+      "invalidPerGame": 0,
+      "wrongGuessesPerGame": 0
+    },
+    {
+      "guesser": "anthropic/claude-opus-5.5",
+      "games": 2,
+      "wins": 2,
+      "winRate": 1,
+      "avgTurnsOnWins": 11,
+      "score": 0.88,
+      "forfeits": 0,
+      "errors": 0,
+      "costPerGame": 0.0754941,
+      "tokensPerGame": 13318.5,
+      "secondsPerGame": 38.077,
+      "invalidPerGame": 0,
+      "wrongGuessesPerGame": 0
+    },
+    {
+      "guesser": "google/gemini-3.8-flash",
+      "games": 2,
+      "wins": 2,
+      "winRate": 1,
+      "avgTurnsOnWins": 12,
+      "score": 0.8600000000000001,
+      "forfeits": 0,
+      "errors": 0,
+      "costPerGame": 0.0513793625,
+      "tokensPerGame": 16682.5,
+      "secondsPerGame": 53.175,
+      "invalidPerGame": 0,
+      "wrongGuessesPerGame": 0
+    },
+    {
+      "guesser": "google/gemini-4-hydrogen",
+      "games": 2,
+      "wins": 2,
+      "winRate": 1,
+      "avgTurnsOnWins": 12,
+      "score": 0.8600000000000001,
+      "forfeits": 0,
+      "errors": 0,
+      "costPerGame": 0.07505755,
+      "tokensPerGame": 15296.5,
+      "secondsPerGame": 44.516,
+      "invalidPerGame": 0,
+      "wrongGuessesPerGame": 0
+    },
+    {
+      "guesser": "openai/gpt-5.6-sol",
+      "games": 2,
+      "wins": 2,
+      "winRate": 1,
+      "avgTurnsOnWins": 13.5,
+      "score": 0.8300000000000001,
+      "forfeits": 0,
+      "errors": 0,
+      "costPerGame": 0.0975987,
+      "tokensPerGame": 10342.5,
+      "secondsPerGame": 44.494,
+      "invalidPerGame": 0,
+      "wrongGuessesPerGame": 0
+    },
+    {
+      "guesser": "anthropic/claude-haiku-5.5",
+      "games": 2,
+      "wins": 2,
+      "winRate": 1,
+      "avgTurnsOnWins": 14.5,
+      "score": 0.81,
+      "forfeits": 0,
+      "errors": 0,
+      "costPerGame": 0.06609936749999999,
+      "tokensPerGame": 21009,
+      "secondsPerGame": 42.789500000000004,
+      "invalidPerGame": 0,
+      "wrongGuessesPerGame": 0
+    },
+    {
+      "guesser": "openai/gpt-5.6-luna",
+      "games": 2,
+      "wins": 2,
+      "winRate": 1,
+      "avgTurnsOnWins": 15,
+      "score": 0.8,
+      "forfeits": 0,
+      "errors": 0,
+      "costPerGame": 0.06403731,
+      "tokensPerGame": 12997,
+      "secondsPerGame": 47.6405,
+      "invalidPerGame": 0,
+      "wrongGuessesPerGame": 0
+    }
+  ],
+  "replays": [
+    {
+      "id": "anthropic-claude-haiku-5.5__tiger__t1",
+      "guesser": "anthropic/claude-haiku-5.5",
+      "target": {
+        "id": "tiger",
+        "title": "Tiger",
+        "category": "animals",
+        "revid": 1387278078
+      },
+      "outcome": "won",
+      "turnsUsed": 12
+    },
+    {
+      "id": "anthropic-claude-haiku-5.5__zheng-he__t1",
+      "guesser": "anthropic/claude-haiku-5.5",
+      "target": {
+        "id": "zheng-he",
+        "title": "Zheng He",
+        "category": "real people",
+        "revid": 1387737549
+      },
+      "outcome": "won",
+      "turnsUsed": 17
+    },
+    {
+      "id": "anthropic-claude-opus-5.5__tiger__t1",
+      "guesser": "anthropic/claude-opus-5.5",
+      "target": {
+        "id": "tiger",
+        "title": "Tiger",
+        "category": "animals",
+        "revid": 1387278078
+      },
+      "outcome": "won",
+      "turnsUsed": 9
+    },
+    {
+      "id": "anthropic-claude-opus-5.5__zheng-he__t1",
+      "guesser": "anthropic/claude-opus-5.5",
+      "target": {
+        "id": "zheng-he",
+        "title": "Zheng He",
+        "category": "real people",
+        "revid": 1387737549
+      },
+      "outcome": "won",
+      "turnsUsed": 13
+    },
+    {
+      "id": "google-gemini-3.8-flash__tiger__t1",
+      "guesser": "google/gemini-3.8-flash",
+      "target": {
+        "id": "tiger",
+        "title": "Tiger",
+        "category": "animals",
+        "revid": 1387278078
+      },
+      "outcome": "won",
+      "turnsUsed": 9
+    },
+    {
+      "id": "google-gemini-3.8-flash__zheng-he__t1",
+      "guesser": "google/gemini-3.8-flash",
+      "target": {
+        "id": "zheng-he",
+        "title": "Zheng He",
+        "category": "real people",
+        "revid": 1387737549
+      },
+      "outcome": "won",
+      "turnsUsed": 15
+    },
+    {
+      "id": "google-gemini-4-hydrogen__tiger__t1",
+      "guesser": "google/gemini-4-hydrogen",
+      "target": {
+        "id": "tiger",
+        "title": "Tiger",
+        "category": "animals",
+        "revid": 1387278078
+      },
+      "outcome": "won",
+      "turnsUsed": 10
+    },
+    {
+      "id": "google-gemini-4-hydrogen__zheng-he__t1",
+      "guesser": "google/gemini-4-hydrogen",
+      "target": {
+        "id": "zheng-he",
+        "title": "Zheng He",
+        "category": "real people",
+        "revid": 1387737549
+      },
+      "outcome": "won",
+      "turnsUsed": 14
+    },
+    {
+      "id": "google-gemini-4-neon__tiger__t1",
+      "guesser": "google/gemini-4-neon",
+      "target": {
+        "id": "tiger",
+        "title": "Tiger",
+        "category": "animals",
+        "revid": 1387278078
+      },
+      "outcome": "won",
+      "turnsUsed": 8
+    },
+    {
+      "id": "google-gemini-4-neon__zheng-he__t1",
+      "guesser": "google/gemini-4-neon",
+      "target": {
+        "id": "zheng-he",
+        "title": "Zheng He",
+        "category": "real people",
+        "revid": 1387737549
+      },
+      "outcome": "won",
+      "turnsUsed": 13
+    },
+    {
+      "id": "openai-gpt-5.6-luna__tiger__t1",
+      "guesser": "openai/gpt-5.6-luna",
+      "target": {
+        "id": "tiger",
+        "title": "Tiger",
+        "category": "animals",
+        "revid": 1387278078
+      },
+      "outcome": "won",
+      "turnsUsed": 10
+    },
+    {
+      "id": "openai-gpt-5.6-luna__zheng-he__t1",
+      "guesser": "openai/gpt-5.6-luna",
+      "target": {
+        "id": "zheng-he",
+        "title": "Zheng He",
+        "category": "real people",
+        "revid": 1387737549
+      },
+      "outcome": "won",
+      "turnsUsed": 20
+    },
+    {
+      "id": "openai-gpt-5.6-sol__tiger__t1",
+      "guesser": "openai/gpt-5.6-sol",
+      "target": {
+        "id": "tiger",
+        "title": "Tiger",
+        "category": "animals",
+        "revid": 1387278078
+      },
+      "outcome": "won",
+      "turnsUsed": 11
+    },
+    {
+      "id": "openai-gpt-5.6-sol__zheng-he__t1",
+      "guesser": "openai/gpt-5.6-sol",
+      "target": {
+        "id": "zheng-he",
+        "title": "Zheng He",
+        "category": "real people",
+        "revid": 1387737549
+      },
+      "outcome": "won",
+      "turnsUsed": 16
+    }
+  ],
+  "privateTargets": 15
+}
