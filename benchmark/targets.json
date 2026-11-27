@@ -104,11 +104,11 @@
     ],
     "id": "sherlock-holmes",
     "title": "Sherlock Holmes",
-    "category": "fictional person",
+    "category": "fictional character",
     "tier": "easy",
     "revid": 1385460278,
     "annualViews": 1252872,
-    "jevCategory": "fictional person",
+    "jevCategory": "fictional character",
     "jevConfidence": 1
   },
   {
@@ -118,11 +118,11 @@
     ],
     "id": "ishmael-moby-dick",
     "title": "Ishmael (Moby-Dick)",
-    "category": "fictional person",
+    "category": "fictional character",
     "tier": "hard",
     "revid": 1386585045,
     "annualViews": 138174,
-    "jevCategory": "fictional person",
+    "jevCategory": "fictional character",
     "jevConfidence": 1
   },
   {

@@ -5,7 +5,7 @@ import type { Category, GameEvent } from "../../src/engine/types";
 
 export const CATEGORY_COLORS: Record<Category, string> = {
   "person": "#ff8bd0",
-  "fictional person": "#b98cff",
+  "fictional character": "#b98cff",
   animal: "#3fe0a0",
   country: "#1fb6ff",
   city: "#8ea2ff",
@@ -18,7 +18,7 @@ export const CATEGORY_COLORS: Record<Category, string> = {
 
 const LEGACY_NAMES: Record<string, Category> = {
   "real people": "person",
-  "fictional characters": "fictional person",
+  "fictional characters": "fictional character",
   "animals": "animal",
   "countries": "country",
   "cities": "city",
