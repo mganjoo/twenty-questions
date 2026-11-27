@@ -1,8 +1,8 @@
 import { annualViews } from "../engine/wiki";
 
 const CANDIDATES: Record<string, string[]> = {
-  "real people": ["Albert Einstein", "Napoleon", "Marie Curie", "Nikola Tesla", "Ibn Battuta", "Hypatia", "Zheng He", "Mansa Musa", "Ada Lovelace", "Hildegard of Bingen"],
-  "fictional characters": ["Sherlock Holmes", "Harry Potter (character)", "Pikachu", "Hercule Poirot", "Gollum", "Captain Nemo", "Fitzwilliam Darcy", "Ishmael (Moby-Dick)", "Baba Yaga"],
+  "person": ["Albert Einstein", "Napoleon", "Marie Curie", "Nikola Tesla", "Ibn Battuta", "Hypatia", "Zheng He", "Mansa Musa", "Ada Lovelace", "Hildegard of Bingen"],
+  "fictional person": ["Sherlock Holmes", "Harry Potter (character)", "Pikachu", "Hercule Poirot", "Gollum", "Captain Nemo", "Fitzwilliam Darcy", "Ishmael (Moby-Dick)", "Baba Yaga"],
   animals: ["Tiger", "Lion", "Axolotl", "Platypus", "Okapi", "Aye-aye", "Pangolin", "Narwhal", "Shoebill", "Saola"],
   countries: ["Japan", "Brazil", "Iceland", "Bhutan", "Mongolia", "Eritrea", "Tuvalu", "Burkina Faso", "Suriname"],
   cities: ["Paris", "Tokyo", "Istanbul", "Timbuktu", "Samarkand", "Valparaíso", "Hobart", "Ulaanbaatar", "Luang Prabang"],

@@ -248,14 +248,12 @@ h1 { font-size: clamp(34px, 6vw, 52px); font-weight: 800; }
   transition: transform 0.15s;
 }
 .answer-pad button:hover { transform: translateY(-3px); }
-.hit { cursor: default; }
-.hit.pickable { cursor: pointer; }
 .hit-text { flex: 1; min-width: 0; }
+.hit:disabled { cursor: default; }
 .hit.off .thumb, .hit.off .hit-text { opacity: 0.35; filter: grayscale(1); }
 .hit.off:hover { background: var(--panel); }
 
 .cat-pill {
-  position: relative;
   flex-shrink: 0;
   padding: 5px 11px;
   border-radius: 999px;
@@ -265,25 +263,7 @@ h1 { font-size: clamp(34px, 6vw, 52px); font-weight: 800; }
   white-space: nowrap;
 }
 .cat-pill.loading { width: 74px; height: 24px; border-color: var(--line); background: var(--panel-strong); }
-.cat-pill.unsupported { color: var(--muted); border-color: var(--line); background: rgba(255, 255, 255, 0.04); cursor: help; }
-.tooltip {
-  position: absolute;
-  right: 0;
-  bottom: calc(100% + 8px);
-  padding: 8px 12px;
-  border-radius: 10px;
-  background: #1d2050;
-  border: 1px solid var(--line);
-  color: var(--text);
-  font-weight: 500;
-  white-space: nowrap;
-  opacity: 0;
-  transform: translateY(4px);
-  transition: opacity 0.15s, transform 0.15s;
-  pointer-events: none;
-  z-index: 5;
-}
-.cat-pill.unsupported:hover .tooltip, .cat-pill.unsupported:focus .tooltip { opacity: 1; transform: translateY(0); }
+.cat-pill.unsupported { color: var(--muted); border-color: var(--line); background: rgba(255, 255, 255, 0.04); }
 @media (max-width: 640px) { .hit .cat-pill:not(.unsupported) { font-size: 11px; } }
 
 .ask-card {

@@ -6,7 +6,7 @@ import type { Judge, Verdict } from "../src/engine/judge";
 import { InfraError, ModelError } from "../src/engine/openrouter";
 import type { Answer } from "../src/engine/rules";
 
-const target = { id: "t", title: "Ibn Battuta", category: "real people" as const };
+const target = { id: "t", title: "Ibn Battuta", category: "person" as const };
 
 class FakeGuesser implements Guesser {
   readonly inputs: string[] = [];
@@ -87,8 +87,8 @@ describe("play", () => {
     const hidden = new FakeGuesser([g("Ibn Battuta")]);
     await run(shown);
     await run(hidden, undefined, undefined, false);
-    expect(shown.inputs[0]).toContain("real people");
-    expect(hidden.inputs[0]).not.toContain("real people");
+    expect(shown.inputs[0]).toContain("person");
+    expect(hidden.inputs[0]).not.toContain("person");
   });
 
   it("charges a model failure to the side that caused it", async () => {

@@ -80,7 +80,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       return send(res, 200, { category, confidence });
     }
     const redirects = Array.isArray(body.redirects) ? body.redirects.slice(0, 500).map(String) : [];
-    const judge = new JevJudge(jev, { title, redirects, category: "real people" }, summary);
+    const judge = new JevJudge(jev, { title, redirects, category: "person" }, summary);
     return send(res, 200, await judge.judge(String(body.guess ?? "").slice(0, 300)));
   }
 

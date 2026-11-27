@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import type { GameResult } from "../../../src/engine/types";
 import { modelName } from "../lib/clients";
-import { Back, Confetti, Exchange, Thinking, TurnTrack } from "../ui";
+import { Back, Confetti, Exchange, Thinking, TurnTrack, categoryLabel } from "../ui";
 
 const SPEEDS = [1, 2, 4];
 
@@ -42,7 +42,7 @@ export function Replay({ path }: { path: string }) {
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 12, flexWrap: "wrap" }}>
         <h1>{modelName(game.guesser)}</h1>
         <div className="chips">
-          <span className="chip">{game.target.category}</span>
+          <span className="chip">{categoryLabel(game.target.category)}</span>
           <AnimatePresence>
             {done && (
               <motion.span className="chip on" initial={{ scale: 0 }} animate={{ scale: 1 }}>

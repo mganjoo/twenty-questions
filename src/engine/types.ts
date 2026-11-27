@@ -1,8 +1,8 @@
 import type { Answer } from "./rules";
 
 export const CATEGORIES = [
-  "real people",
-  "fictional characters",
+  "person",
+  "fictional person",
   "animals",
   "countries",
   "cities",

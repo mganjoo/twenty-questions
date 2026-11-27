@@ -4,8 +4,8 @@ import { ANSWER_TEXT, MAX_TURNS, type Answer } from "../../src/engine/rules";
 import type { Category, GameEvent } from "../../src/engine/types";
 
 export const CATEGORY_COLORS: Record<Category, string> = {
-  "real people": "#ff8bd0",
-  "fictional characters": "#b98cff",
+  "person": "#ff8bd0",
+  "fictional person": "#b98cff",
   animals: "#3fe0a0",
   countries: "#1fb6ff",
   cities: "#8ea2ff",
@@ -16,17 +16,13 @@ export const CATEGORY_COLORS: Record<Category, string> = {
   "creative works": "#a3e635",
 };
 
+const LEGACY_NAMES: Record<string, Category> = { "real people": "person", "fictional characters": "fictional person" };
+
+export const categoryLabel = (c: string): Category => LEGACY_NAMES[c] ?? (c as Category);
+
 export function CategoryPill({ category }: { category: Category | null | undefined }) {
   if (category === undefined) return <motion.span className="cat-pill loading" animate={{ opacity: [0.3, 0.7, 0.3] }} transition={{ duration: 1.2, repeat: Infinity }} />;
-  if (category === null)
-    return (
-      <span className="cat-pill unsupported" tabIndex={0}>
-        unsupported
-        <span className="tooltip" role="tooltip">
-          Not a valid 20 Questions category
-        </span>
-      </span>
-    );
+  if (category === null) return <span className="cat-pill unsupported">unsupported</span>;
   const c = CATEGORY_COLORS[category];
   return (
     <motion.span className="cat-pill" style={{ color: c, borderColor: `${c}66`, background: `${c}1a` }} initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}>

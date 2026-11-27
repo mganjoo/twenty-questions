@@ -29,11 +29,11 @@
     ],
     "id": "albert-einstein",
     "title": "Albert Einstein",
-    "category": "real people",
+    "category": "person",
     "tier": "easy",
     "revid": 1387775702,
     "annualViews": 4481718,
-    "jevCategory": "real people",
+    "jevCategory": "person",
     "jevConfidence": 1
   },
   {
@@ -71,11 +71,11 @@
     ],
     "id": "zheng-he",
     "title": "Zheng He",
-    "category": "real people",
+    "category": "person",
     "tier": "hard",
     "revid": 1387737549,
     "annualViews": 324714,
-    "jevCategory": "real people",
+    "jevCategory": "person",
     "jevConfidence": 1
   },
   {
@@ -104,11 +104,11 @@
     ],
     "id": "sherlock-holmes",
     "title": "Sherlock Holmes",
-    "category": "fictional characters",
+    "category": "fictional person",
     "tier": "easy",
     "revid": 1385460278,
     "annualViews": 1252872,
-    "jevCategory": "fictional characters",
+    "jevCategory": "fictional person",
     "jevConfidence": 1
   },
   {
@@ -118,11 +118,11 @@
     ],
     "id": "ishmael-moby-dick",
     "title": "Ishmael (Moby-Dick)",
-    "category": "fictional characters",
+    "category": "fictional person",
     "tier": "hard",
     "revid": 1386585045,
     "annualViews": 138174,
-    "jevCategory": "fictional characters",
+    "jevCategory": "fictional person",
     "jevConfidence": 1
   },
   {

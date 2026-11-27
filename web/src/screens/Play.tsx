@@ -57,18 +57,15 @@ function Pick({ onPick }: { onPick: (s: Secret) => void }) {
       <div className="hits">
         <AnimatePresence>
           {hits.map((h, i) => (
-            <motion.div
+            <motion.button
               key={h.title}
-              role="button"
-              tabIndex={cats[h.title] ? 0 : -1}
-              aria-disabled={!cats[h.title]}
-              className={`hit panel ${cats[h.title] === null ? "off" : ""} ${cats[h.title] ? "pickable" : ""}`}
+              className={`hit panel ${cats[h.title] === null ? "off" : ""}`}
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: busy && busy !== h.title ? 0.35 : 1, y: 0, x: nope === h.title ? [0, -10, 10, -6, 6, 0] : 0 }}
               exit={{ opacity: 0 }}
               transition={{ delay: i * 0.03 }}
               onClick={() => choose(h)}
-              onKeyDown={(e) => e.key === "Enter" && choose(h)}
+              disabled={!!busy || !cats[h.title]}
             >
               <div className="thumb" style={h.thumbnail ? { backgroundImage: `url(${h.thumbnail})` } : undefined} />
               <div className="hit-text">
@@ -78,7 +75,7 @@ function Pick({ onPick }: { onPick: (s: Secret) => void }) {
                 </div>
               </div>
               {busy === h.title ? <Thinking /> : <CategoryPill category={cats[h.title]} />}
-            </motion.div>
+            </motion.button>
           ))}
         </AnimatePresence>
       </div>

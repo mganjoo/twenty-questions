@@ -3,7 +3,7 @@ import { AnswerFormatError, CORRECTION, LlmAnswerer } from "../src/engine/answer
 import { ScriptedClient, reply, toolCall } from "./helpers";
 
 const article = ["# Ibn Battuta", "", "Ibn Battuta was a Maghrebi traveller from Tangier.", "He visited China in 1345."].join("\n");
-const target = { title: "Ibn Battuta", category: "real people" as const };
+const target = { title: "Ibn Battuta", category: "person" as const };
 
 describe("LlmAnswerer", () => {
   it("runs bash commands against the article and returns only a valid answer", async () => {

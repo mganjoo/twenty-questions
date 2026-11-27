@@ -3,7 +3,7 @@ import { JevJudge, aliasMatch, checkQuestion, classifyCategory, classifyMany } f
 import type { JevClient, JevQuestion } from "../src/engine/jev";
 import { emptyUsage } from "../src/engine/types";
 
-const target = { title: "Ibn Battuta", redirects: ["Ibn Battutah", "Ibn Batuta"], category: "real people" as const };
+const target = { title: "Ibn Battuta", redirects: ["Ibn Battutah", "Ibn Batuta"], category: "person" as const };
 
 const fakeJev = (answer: (q: Record<string, JevQuestion>) => any) => {
   const calls: unknown[] = [];
