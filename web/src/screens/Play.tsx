@@ -6,14 +6,15 @@ import { fetchArticle, fetchRedirects, searchArticles, type SearchHit } from "..
 import { useApiKey, signIn } from "../lib/auth";
 import { FREE_MODEL, MODELS, classify, classifyHits, freeClient, freeStatus, modelName, userClient } from "../lib/clients";
 import { useHumanGame, type Secret } from "../lib/humanGame";
-import { Back, Confetti, Exchange, Thinking, TurnTrack } from "../ui";
+import { Back, CATEGORY_COLORS, CategoryPill, Confetti, Exchange, Thinking, TurnTrack } from "../ui";
+import type { Category } from "../../../src/engine/types";
 
 const HUMAN_ANSWERS: Answer[] = ["yes", "no", "not_sure"];
 
 function Pick({ onPick }: { onPick: (s: Secret) => void }) {
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
-  const [ok, setOk] = useState<Record<string, boolean>>({});
+  const [cats, setCats] = useState<Record<string, Category | null>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [nope, setNope] = useState<string | null>(null);
 
@@ -24,7 +25,7 @@ function Pick({ onPick }: { onPick: (s: Secret) => void }) {
       if (!live) return;
       setHits(found);
       const cats = await classifyHits(found.map(({ title, description }) => ({ title, description }))).catch(() => null);
-      if (live && cats) setOk((prev) => ({ ...prev, ...Object.fromEntries(found.map((h, i) => [h.title, cats[i] !== null])) }));
+      if (live && cats) setCats((prev) => ({ ...prev, ...Object.fromEntries(found.map((h, i) => [h.title, cats[i] ?? null])) }));
     }, 220);
     return () => {
       live = false;
@@ -33,6 +34,7 @@ function Pick({ onPick }: { onPick: (s: Secret) => void }) {
   }, [q]);
 
   async function choose(h: SearchHit) {
+    if (busy || !cats[h.title]) return;
     setBusy(h.title);
     setNope(null);
     try {
@@ -40,6 +42,7 @@ function Pick({ onPick }: { onPick: (s: Secret) => void }) {
       const [redirects, c] = await Promise.all([fetchRedirects(article.title), classify(article.title, article.summary)]);
       if (!c.category) {
         setNope(h.title);
+        setCats((prev) => ({ ...prev, [h.title]: null }));
         return;
       }
       onPick({ title: article.title, summary: article.summary, thumbnail: h.thumbnail, redirects, category: c.category });
@@ -54,25 +57,28 @@ function Pick({ onPick }: { onPick: (s: Secret) => void }) {
       <div className="hits">
         <AnimatePresence>
           {hits.map((h, i) => (
-            <motion.button
+            <motion.div
               key={h.title}
-              className={`hit panel ${ok[h.title] === false ? "off" : ""}`}
+              role="button"
+              tabIndex={cats[h.title] ? 0 : -1}
+              aria-disabled={!cats[h.title]}
+              className={`hit panel ${cats[h.title] === null ? "off" : ""} ${cats[h.title] ? "pickable" : ""}`}
               initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: ok[h.title] === false || (busy && busy !== h.title) ? 0.35 : 1, y: 0, x: nope === h.title ? [0, -10, 10, -6, 6, 0] : 0 }}
+              animate={{ opacity: busy && busy !== h.title ? 0.35 : 1, y: 0, x: nope === h.title ? [0, -10, 10, -6, 6, 0] : 0 }}
               exit={{ opacity: 0 }}
               transition={{ delay: i * 0.03 }}
               onClick={() => choose(h)}
-              disabled={!!busy || ok[h.title] !== true}
+              onKeyDown={(e) => e.key === "Enter" && choose(h)}
             >
               <div className="thumb" style={h.thumbnail ? { backgroundImage: `url(${h.thumbnail})` } : undefined} />
-              <div style={{ flex: 1 }}>
+              <div className="hit-text">
                 <div style={{ fontWeight: 600 }}>{h.title}</div>
                 <div className="muted" style={{ fontSize: 14 }}>
-                  {nope === h.title ? "Can't play this one" : h.description}
+                  {h.description}
                 </div>
               </div>
-              {busy === h.title && <Thinking />}
-            </motion.button>
+              {busy === h.title ? <Thinking /> : <CategoryPill category={cats[h.title]} />}
+            </motion.div>
           ))}
         </AnimatePresence>
       </div>
@@ -104,7 +110,11 @@ function Setup({ secret, onStart, onBack }: { secret: Secret; onStart: (client: 
       <div className="thumb" style={secret.thumbnail ? { backgroundImage: `url(${secret.thumbnail})` } : undefined} />
       <div className="secret-title">{secret.title}</div>
       <div className="chips">
-        <button className={`chip ${reveal ? "on" : ""}`} onClick={() => setReveal(!reveal)}>
+        <button
+          className="chip"
+          style={reveal ? { color: CATEGORY_COLORS[secret.category], borderColor: CATEGORY_COLORS[secret.category], background: `${CATEGORY_COLORS[secret.category]}1a` } : { opacity: 0.6 }}
+          onClick={() => setReveal(!reveal)}
+        >
           {reveal ? "👁" : "🙈"} {secret.category}
         </button>
         {key ? (

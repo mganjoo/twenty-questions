@@ -1,7 +1,39 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useMemo, useState } from "react";
 import { ANSWER_TEXT, MAX_TURNS, type Answer } from "../../src/engine/rules";
-import type { GameEvent } from "../../src/engine/types";
+import type { Category, GameEvent } from "../../src/engine/types";
+
+export const CATEGORY_COLORS: Record<Category, string> = {
+  "real people": "#ff8bd0",
+  "fictional characters": "#b98cff",
+  animals: "#3fe0a0",
+  countries: "#1fb6ff",
+  cities: "#8ea2ff",
+  "natural landmarks": "#2dd4bf",
+  "buildings & monuments": "#ffc65c",
+  "objects & inventions": "#ff9f5c",
+  "foods & dishes": "#ff6b6b",
+  "creative works": "#a3e635",
+};
+
+export function CategoryPill({ category }: { category: Category | null | undefined }) {
+  if (category === undefined) return <motion.span className="cat-pill loading" animate={{ opacity: [0.3, 0.7, 0.3] }} transition={{ duration: 1.2, repeat: Infinity }} />;
+  if (category === null)
+    return (
+      <span className="cat-pill unsupported" tabIndex={0}>
+        unsupported
+        <span className="tooltip" role="tooltip">
+          Not a valid 20 Questions category
+        </span>
+      </span>
+    );
+  const c = CATEGORY_COLORS[category];
+  return (
+    <motion.span className="cat-pill" style={{ color: c, borderColor: `${c}66`, background: `${c}1a` }} initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}>
+      {category}
+    </motion.span>
+  );
+}
 
 export function Sky() {
   const blobs = [
