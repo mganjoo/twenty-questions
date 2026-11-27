@@ -1,0 +1,116 @@
+{
+  "target": "ibn-battuta",
+  "guesser": "anthropic:claude-opus-5-5@medium",
+  "answerer": "anthropic:claude-opus-5-5@medium",
+  "reveal_category": true,
+  "answerer_history": true,
+  "won": true,
+  "turns_used": 11,
+  "transcript": [
+    {
+      "type": "question",
+      "turn": 1,
+      "question": "Is the person alive today?",
+      "valid": true,
+      "answer": "no",
+      "rationale": "Ibn Battuta lived from 1304 to about 1368/69 or 1377, so he is not alive today."
+    },
+    {
+      "type": "question",
+      "turn": 2,
+      "question": "Did the person live mostly in the 20th century or later?",
+      "valid": true,
+      "answer": "no",
+      "rationale": "Ibn Battuta lived in the 14th century (1304 to c.1368/69), long before the 20th century."
+    },
+    {
+      "type": "question",
+      "turn": 3,
+      "question": "Did the person live before the year 1500 AD?",
+      "valid": true,
+      "answer": "yes",
+      "rationale": "Ibn Battuta lived from 1304 to about 1368/69, well before 1500 AD."
+    },
+    {
+      "type": "question",
+      "turn": 4,
+      "question": "Did the person live before 1 AD?",
+      "valid": true,
+      "answer": "no",
+      "rationale": "Ibn Battuta lived in the 14th century (1304 to c.1368/69 AD), long after 1 AD."
+    },
+    {
+      "type": "question",
+      "turn": 5,
+      "question": "Is the person primarily known as a religious figure?",
+      "valid": true,
+      "answer": "no",
+      "rationale": "Ibn Battuta is primarily known as a traveller and explorer, not as a religious figure. He was a devout Muslim and an Islamic judge, but that is not his main claim to fame."
+    },
+    {
+      "type": "question",
+      "turn": 6,
+      "question": "Was the person primarily a ruler or military leader?",
+      "valid": true,
+      "answer": "no",
+      "rationale": "Ibn Battuta was a traveller, jurist and author, not a ruler or military leader; the fact sheet says 'No' for royalty and 'Mostly no' for military."
+    },
+    {
+      "type": "question",
+      "turn": 7,
+      "question": "Was the person European?",
+      "valid": true,
+      "answer": "no",
+      "rationale": "Ibn Battuta was a Moroccan (North African) Berber. He visited the edges of Europe but was not European, as the fact sheet states."
+    },
+    {
+      "type": "question",
+      "turn": 8,
+      "question": "Was the person from East Asia (China, Japan, Korea)?",
+      "valid": true,
+      "answer": "no",
+      "rationale": "Ibn Battuta was from Tangier, Morocco, in North Africa. He visited China but was not from East Asia."
+    },
+    {
+      "type": "question",
+      "turn": 9,
+      "question": "Was the person from the Middle East, Persia, or North Africa?",
+      "valid": true,
+      "answer": "yes",
+      "rationale": "Ibn Battuta was born in Tangier, Morocco, which is in North Africa, so the 'or' question is true."
+    },
+    {
+      "type": "question",
+      "turn": 10,
+      "question": "Was the person primarily known as a traveler or explorer?",
+      "valid": true,
+      "answer": "yes",
+      "rationale": "Ibn Battuta is famous primarily as a traveler/explorer; the fact sheet calls exploration/travel a clear yes and says this is his main claim to fame."
+    },
+    {
+      "type": "guess",
+      "turn": 11,
+      "guess": "Ibn Battuta",
+      "correct": true,
+      "rationale": "exact alias match"
+    }
+  ],
+  "usage": {
+    "guesser": {
+      "calls": 11,
+      "input_tokens": 12592,
+      "output_tokens": 796
+    },
+    "answerer": {
+      "calls": 10,
+      "input_tokens": 61886,
+      "output_tokens": 734
+    },
+    "judge": {
+      "calls": 0,
+      "input_tokens": 0,
+      "output_tokens": 0
+    }
+  },
+  "error": null
+}

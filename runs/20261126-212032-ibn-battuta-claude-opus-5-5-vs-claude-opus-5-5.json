@@ -1,0 +1,127 @@
+{
+  "target": "ibn-battuta",
+  "guesser": "anthropic:claude-opus-5-5@medium",
+  "answerer": "anthropic:claude-opus-5-5@medium",
+  "category": "famous people",
+  "reveal_category": true,
+  "answerer_history": true,
+  "won": true,
+  "turns_used": 11,
+  "transcript": [
+    {
+      "type": "question",
+      "turn": 1,
+      "question": "Is the person alive today?",
+      "answer": "no",
+      "reason": "Ibn Battuta was a 14th-century Moroccan traveler. He died around 1368\u20131369.",
+      "rejected_replies": [],
+      "lookups": []
+    },
+    {
+      "type": "question",
+      "turn": 2,
+      "question": "Did the person die after 1900?",
+      "answer": "no",
+      "reason": "Ibn Battuta died in the 14th century, around 1368\u20131369, which is long before 1900.",
+      "rejected_replies": [],
+      "lookups": []
+    },
+    {
+      "type": "question",
+      "turn": 3,
+      "question": "Did the person live mostly before 1 AD (BC era)?",
+      "answer": "no",
+      "reason": "Ibn Battuta lived from 1304 to about 1368\u20131369, so his whole life was in the AD era.",
+      "rejected_replies": [],
+      "lookups": []
+    },
+    {
+      "type": "question",
+      "turn": 4,
+      "question": "Did the person die after 1700?",
+      "answer": "no",
+      "reason": "Ibn Battuta died around 1368\u20131369, well before 1700.",
+      "rejected_replies": [],
+      "lookups": []
+    },
+    {
+      "type": "question",
+      "turn": 5,
+      "question": "Did the person die after 1400?",
+      "answer": "no",
+      "reason": "Ibn Battuta died around 1368\u20131369, which is before 1400.",
+      "rejected_replies": [],
+      "lookups": []
+    },
+    {
+      "type": "question",
+      "turn": 6,
+      "question": "Is the person primarily known as a religious figure?",
+      "answer": "no",
+      "reason": "Ibn Battuta is known mainly as a traveler and explorer. He was trained as an Islamic scholar and worked as a qadi (judge), but that isn't what he's famous for.",
+      "rejected_replies": [],
+      "lookups": []
+    },
+    {
+      "type": "question",
+      "turn": 7,
+      "question": "Is the person primarily known as a ruler or military leader?",
+      "answer": "no",
+      "reason": "Ibn Battuta is famous as a traveler and travel writer, not as a ruler or military leader.",
+      "rejected_replies": [],
+      "lookups": []
+    },
+    {
+      "type": "question",
+      "turn": 8,
+      "question": "Is the person primarily known as a writer or poet?",
+      "answer": "no",
+      "reason": "Ibn Battuta is known first as a traveler and explorer. His famous book, the Rihla, was dictated to the scholar Ibn Juzayy and written down by him, so he isn't mainly seen as a writer or poet.",
+      "rejected_replies": [],
+      "lookups": []
+    },
+    {
+      "type": "question",
+      "turn": 9,
+      "question": "Is the person primarily known as an explorer or traveler?",
+      "answer": "yes",
+      "reason": "Ibn Battuta is famous for traveling across much of Africa, the Middle East, Asia and Europe in the 14th century.",
+      "rejected_replies": [],
+      "lookups": []
+    },
+    {
+      "type": "question",
+      "turn": 10,
+      "question": "Was the person European?",
+      "answer": "no",
+      "reason": "Ibn Battuta was from Morocco in North Africa. He was born in Tangier.",
+      "rejected_replies": [],
+      "lookups": []
+    },
+    {
+      "type": "guess",
+      "turn": 11,
+      "guess": "Ibn Battuta",
+      "correct": true,
+      "rationale": "exact alias match"
+    }
+  ],
+  "usage": {
+    "guesser": {
+      "calls": 11,
+      "input_tokens": 12643,
+      "output_tokens": 835
+    },
+    "answerer": {
+      "calls": 10,
+      "input_tokens": 40,
+      "output_tokens": 634
+    },
+    "judge": {
+      "calls": 0,
+      "input_tokens": 0,
+      "output_tokens": 0
+    }
+  },
+  "error": null
+}

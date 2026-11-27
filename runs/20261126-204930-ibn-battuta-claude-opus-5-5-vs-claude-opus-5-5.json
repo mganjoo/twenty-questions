@@ -1,0 +1,125 @@
+{
+  "target": "ibn-battuta",
+  "guesser": "anthropic:claude-opus-5-5@medium",
+  "answerer": "anthropic:claude-opus-5-5@medium",
+  "category": "famous people",
+  "reveal_category": true,
+  "answerer_history": true,
+  "won": true,
+  "turns_used": 12,
+  "transcript": [
+    {
+      "type": "question",
+      "turn": 1,
+      "question": "Is the person alive today?",
+      "answer": "no",
+      "rejected_replies": [],
+      "thinking": ""
+    },
+    {
+      "type": "question",
+      "turn": 2,
+      "question": "Did the person live mostly in the 20th century?",
+      "answer": "no",
+      "rejected_replies": [],
+      "thinking": "Ibn Battuta was born in 1304 and died around 1368 or 1369, which places his life in the 14th century, far from the 20th. So the answer is no.\n\n"
+    },
+    {
+      "type": "question",
+      "turn": 3,
+      "question": "Did the person live before the year 1500?",
+      "answer": "yes",
+      "rejected_replies": [],
+      "thinking": ""
+    },
+    {
+      "type": "question",
+      "turn": 4,
+      "question": "Did the person live before year 0 (BC)?",
+      "answer": "no",
+      "rejected_replies": [],
+      "thinking": ""
+    },
+    {
+      "type": "question",
+      "turn": 5,
+      "question": "Is the person primarily known as a religious figure?",
+      "answer": "no",
+      "rejected_replies": [],
+      "thinking": "I'm noting that this figure is mainly known as a traveller and explorer rather than for any religious role.\n\n"
+    },
+    {
+      "type": "question",
+      "turn": 6,
+      "question": "Was the person a ruler or military leader?",
+      "answer": "no",
+      "rejected_replies": [],
+      "thinking": ""
+    },
+    {
+      "type": "question",
+      "turn": 7,
+      "question": "Was the person European?",
+      "answer": "no",
+      "rejected_replies": [],
+      "thinking": ""
+    },
+    {
+      "type": "question",
+      "turn": 8,
+      "question": "Was the person from the Middle East or Islamic world?",
+      "answer": "yes",
+      "rejected_replies": [],
+      "thinking": ""
+    },
+    {
+      "type": "question",
+      "turn": 9,
+      "question": "Is the person primarily known as a scientist, mathematician, or physician?",
+      "answer": "no",
+      "rejected_replies": [],
+      "thinking": ""
+    },
+    {
+      "type": "question",
+      "turn": 10,
+      "question": "Is the person primarily known as a poet?",
+      "answer": "no",
+      "rejected_replies": [],
+      "thinking": ""
+    },
+    {
+      "type": "question",
+      "turn": 11,
+      "question": "Is the person primarily known as a traveler or explorer?",
+      "answer": "yes",
+      "rejected_replies": [],
+      "thinking": ""
+    },
+    {
+      "type": "guess",
+      "turn": 12,
+      "guess": "Ibn Battuta",
+      "correct": true,
+      "rationale": "exact alias match"
+    }
+  ],
+  "usage": {
+    "guesser": {
+      "calls": 12,
+      "input_tokens": 14681,
+      "output_tokens": 1036
+    },
+    "answerer": {
+      "calls": 11,
+      "input_tokens": 1865,
+      "output_tokens": 109
+    },
+    "judge": {
+      "calls": 0,
+      "input_tokens": 0,
+      "output_tokens": 0
+    }
+  },
+  "error": null
+}

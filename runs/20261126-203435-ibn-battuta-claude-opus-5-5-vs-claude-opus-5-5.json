@@ -1,0 +1,186 @@
+{
+  "target": "ibn-battuta",
+  "guesser": "anthropic:claude-opus-5-5@medium",
+  "answerer": "anthropic:claude-opus-5-5@medium",
+  "reveal_category": false,
+  "answerer_history": true,
+  "won": false,
+  "turns_used": 20,
+  "transcript": [
+    {
+      "type": "question",
+      "turn": 1,
+      "question": "Is it a living thing (or was it once alive)?",
+      "valid": true,
+      "answer": "yes",
+      "rationale": "Ibn Battuta was a human being who lived from 1304 to about 1368/69, so he was once alive."
+    },
+    {
+      "type": "question",
+      "turn": 2,
+      "question": "Is it an animal?",
+      "valid": true,
+      "answer": "yes",
+      "rationale": "Ibn Battuta was a human being, and humans are biologically animals; in the classic animal/vegetable/mineral sense, a person falls under 'animal'."
+    },
+    {
+      "type": "question",
+      "turn": 3,
+      "question": "Is it a mammal?",
+      "valid": true,
+      "answer": "yes",
+      "rationale": "Ibn Battuta was a human being, and humans are mammals. This is consistent with the earlier answers that he was alive and is an animal."
+    },
+    {
+      "type": "question",
+      "turn": 4,
+      "question": "Is it commonly kept as a pet or farm animal?",
+      "valid": true,
+      "answer": "no",
+      "rationale": "The secret answer is Ibn Battuta, a human being. Humans are not commonly kept as pets or farm animals, so the answer is no."
+    },
+    {
+      "type": "question",
+      "turn": 5,
+      "question": "Does it live primarily in water?",
+      "valid": true,
+      "answer": "no",
+      "rationale": "Ibn Battuta was a human traveller who lived on land, though he made sea voyages. Earlier answers treated him as a living mammal, which is consistent with being a human."
+    },
+    {
+      "type": "question",
+      "turn": 6,
+      "question": "Is it a carnivore (primarily eats meat)?",
+      "valid": true,
+      "answer": "no",
+      "rationale": "Ibn Battuta was a human, and humans are omnivores rather than animals that primarily eat meat, so the answer is no."
+    },
+    {
+      "type": "question",
+      "turn": 7,
+      "question": "Is it larger than a human adult?",
+      "valid": true,
+      "answer": "no",
+      "rationale": "The secret answer is Ibn Battuta, a human man of ordinary size, so he is not larger than a human adult. This is consistent with the earlier answers that he is a living, non-carnivorous mammal."
+    },
+    {
+      "type": "question",
+      "turn": 8,
+      "question": "Is it a primate?",
+      "valid": true,
+      "answer": "yes",
+      "rationale": "Ibn Battuta was a human, and humans are primates. Like the earlier answers (living, animal, mammal, not larger than an adult human), this follows from treating a human literally as an animal."
+    },
+    {
+      "type": "question",
+      "turn": 9,
+      "question": "Is it a human?",
+      "valid": true,
+      "answer": "yes",
+      "rationale": "Ibn Battuta was a human being, a 14th-century Moroccan traveller. This is consistent with the earlier answers that he is a living thing, a mammal and a primate."
+    },
+    {
+      "type": "guess",
+      "turn": 10,
+      "guess": "A human",
+      "correct": false,
+      "rationale": "\"A human\" is a broad class, not a specific identification of Ibn Battuta."
+    },
+    {
+      "type": "question",
+      "turn": 11,
+      "question": "Is it a specific, named individual person?",
+      "valid": true,
+      "answer": "yes",
+      "rationale": "The secret answer is Ibn Battuta, a specific named historical person (14th-century Moroccan traveller)."
+    },
+    {
+      "type": "question",
+      "turn": 12,
+      "question": "Is this person still alive today?",
+      "valid": true,
+      "answer": "no",
+      "rationale": "Ibn Battuta died in 1368/69 (or possibly 1377), so he is not alive today."
+    },
+    {
+      "type": "question",
+      "turn": 13,
+      "question": "Did this person live before the year 1800?",
+      "valid": true,
+      "answer": "yes",
+      "rationale": "Ibn Battuta lived from 1304 to about 1368/69, well before 1800."
+    },
+    {
+      "type": "question",
+      "turn": 14,
+      "question": "Did this person live before the year 1 AD?",
+      "valid": true,
+      "answer": "no",
+      "rationale": "Ibn Battuta lived from 1304 to about 1368/69 AD, well after 1 AD."
+    },
+    {
+      "type": "question",
+      "turn": 15,
+      "question": "Is this person primarily known as a religious figure?",
+      "valid": true,
+      "answer": "no",
+      "rationale": "Ibn Battuta is primarily known as a traveller/explorer and author of the Rihla, not as a religious figure, even though he was a devout Muslim and an Islamic judge."
+    },
+    {
+      "type": "question",
+      "turn": 16,
+      "question": "Is this person primarily known as an artist, writer, or scientist?",
+      "valid": true,
+      "answer": "no",
+      "rationale": "Ibn Battuta is primarily known as a traveller and explorer. He is credited with the Rihla, but he dictated it to a scribe, and his fame rests on the journeys rather than on writing, so he is not primarily an artist, writer or scientist."
+    },
+    {
+      "type": "question",
+      "turn": 17,
+      "question": "Is this person primarily known as a military leader or conqueror?",
+      "valid": true,
+      "answer": "no",
+      "rationale": "Ibn Battuta is primarily known as a traveller/explorer, not a military leader or conqueror; the fact sheet says military association is mostly no."
+    },
+    {
+      "type": "question",
+      "turn": 18,
+      "question": "Is this person primarily known as an explorer?",
+      "valid": true,
+      "answer": "yes",
+      "rationale": "Ibn Battuta is famous above all as a traveller and explorer; the fact sheet calls exploration and travel what he is known for."
+    },
+    {
+      "type": "guess",
+      "turn": 19,
+      "guess": "Christopher Columbus",
+      "correct": false,
+      "rationale": "Christopher Columbus is a different explorer, not Ibn Battuta."
+    },
+    {
+      "type": "guess",
+      "turn": 20,
+      "guess": "Marco Polo",
+      "correct": false,
+      "rationale": "Marco Polo is a different medieval traveler, not Ibn Battuta."
+    }
+  ],
+  "usage": {
+    "guesser": {
+      "calls": 20,
+      "input_tokens": 29912,
+      "output_tokens": 1434
+    },
+    "answerer": {
+      "calls": 17,
+      "input_tokens": 106534,
+      "output_tokens": 1780
+    },
+    "judge": {
+      "calls": 3,
+      "input_tokens": 1432,
+      "output_tokens": 124
+    }
+  },
+  "error": null
+}
