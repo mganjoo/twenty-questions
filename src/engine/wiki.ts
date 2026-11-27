@@ -15,11 +15,15 @@ export interface Article {
 
 type Fetch = typeof fetch;
 
-async function getJson(url: string, fetchFn: Fetch): Promise<any> {
+async function getJson(url: string, fetchFn: Fetch, attempts = 6): Promise<any> {
   const isBrowser = typeof window !== "undefined";
-  const res = await fetchFn(url, { headers: isBrowser ? { "Api-User-Agent": AGENT } : { "User-Agent": AGENT } });
-  if (!res.ok) throw new Error(`wikipedia ${res.status} for ${url}`);
-  return res.json();
+  for (let i = 0; ; i++) {
+    const res = await fetchFn(url, { headers: isBrowser ? { "Api-User-Agent": AGENT } : { "User-Agent": AGENT } });
+    if (res.ok) return res.json();
+    if ((res.status !== 429 && res.status < 500) || i + 1 >= attempts) throw new Error(`wikipedia ${res.status} for ${url}`);
+    const wait = Number(res.headers.get("retry-after")) * 1000 || 2000 * 2 ** i;
+    await new Promise((r) => setTimeout(r, Math.min(wait, 60_000)));
+  }
 }
 
 const apiUrl = (params: Record<string, string>) =>
