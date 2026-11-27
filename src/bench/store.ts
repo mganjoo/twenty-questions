@@ -17,8 +17,10 @@ export function writeJson(file: string, data: unknown): void {
 }
 
 export function loadTargets(): StoredTarget[] {
-  const pub = readJson<Target[]>(paths.publicTargets, []).map((t) => ({ redirects: [], ...t, private: false }));
-  const priv = readJson<Target[]>(paths.privateTargets, []).map((t) => ({ redirects: [], ...t, private: true }));
+  const load = (file: string, isPrivate: boolean) =>
+    readJson<Array<Partial<Target>>>(file, []).map((t) => ({ ...t, redirects: t.redirects ?? [], private: isPrivate }) as StoredTarget);
+  const pub = load(paths.publicTargets, false);
+  const priv = load(paths.privateTargets, true);
   return [...pub, ...priv];
 }
 

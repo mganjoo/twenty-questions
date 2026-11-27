@@ -43,6 +43,8 @@ describe("normalizeName", () => {
   it("ignores diacritics, case, punctuation and parenthetical qualifiers", () => {
     expect(normalizeName("Ibn Baṭṭūṭah")).toBe("ibnbattutah");
     expect(normalizeName("Mercury (planet)")).toBe("mercury");
+    expect(normalizeName("A tiger")).toBe("tiger");
+    expect(normalizeName("The Godfather")).toBe(normalizeName("Godfather"));
   });
 });
 

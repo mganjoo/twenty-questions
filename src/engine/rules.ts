@@ -38,6 +38,8 @@ export function normalizeName(s: string): string {
     .replace(/[̀-ͯ]/g, "")
     .toLowerCase()
     .replace(/\(.*?\)/g, "")
+    .trim()
+    .replace(/^(the|an|a)\s+/, "")
     .replace(/[^a-z0-9]/g, "");
 }
 

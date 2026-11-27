@@ -1,0 +1,99 @@
+import { GUESSER_SYSTEM, GUESSER_TOOLS } from "../engine/guesser";
+
+export const FREE_MODEL = "google/gemini-3.8-flash";
+
+export interface Limits {
+  dailyBudget: number;
+  gamesPerVisitor: number;
+  callsPerGame: number;
+  judgeCallsPerVisitor: number;
+}
+
+export const DEFAULT_LIMITS: Limits = { dailyBudget: 1, gamesPerVisitor: 5, callsPerGame: 45, judgeCallsPerVisitor: 150 };
+
+const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+export class Caps {
+  private today = "";
+  private spent = 0;
+  private games = new Map<string, number>();
+  private judgeCalls = new Map<string, number>();
+  private tokens = new Map<string, { visitor: string; callsLeft: number; day: string }>();
+
+  constructor(
+    readonly limits: Limits = DEFAULT_LIMITS,
+    private readonly now: () => number = Date.now,
+    private readonly newToken: () => string = () => crypto.randomUUID(),
+  ) {}
+
+  private roll() {
+    const d = day(this.now());
+    if (d !== this.today) {
+      this.today = d;
+      this.spent = 0;
+      this.games.clear();
+      this.judgeCalls.clear();
+      this.tokens.clear();
+    }
+  }
+
+  status(visitor: string) {
+    this.roll();
+    const budgetLeft = this.spent < this.limits.dailyBudget;
+    return { available: budgetLeft, gamesLeft: budgetLeft ? Math.max(0, this.limits.gamesPerVisitor - (this.games.get(visitor) ?? 0)) : 0 };
+  }
+
+  startGame(visitor: string): { token: string } | { error: string } {
+    this.roll();
+    if (this.spent >= this.limits.dailyBudget) return { error: "daily_budget" };
+    const played = this.games.get(visitor) ?? 0;
+    if (played >= this.limits.gamesPerVisitor) return { error: "visitor_limit" };
+    this.games.set(visitor, played + 1);
+    const token = this.newToken();
+    this.tokens.set(token, { visitor, callsLeft: this.limits.callsPerGame, day: this.today });
+    return { token };
+  }
+
+  useCall(token: string): boolean {
+    this.roll();
+    const t = this.tokens.get(token);
+    if (!t || t.day !== this.today || t.callsLeft <= 0 || this.spent >= this.limits.dailyBudget) return false;
+    t.callsLeft--;
+    return true;
+  }
+
+  useJudge(visitor: string): boolean {
+    this.roll();
+    const n = this.judgeCalls.get(visitor) ?? 0;
+    if (n >= this.limits.judgeCallsPerVisitor) return false;
+    this.judgeCalls.set(visitor, n + 1);
+    return true;
+  }
+
+  addCost(dollars: number) {
+    this.roll();
+    this.spent += dollars;
+  }
+}
+
+const allowedTools = JSON.stringify(GUESSER_TOOLS);
+
+export function sanitizeFreeRequest(body: any): { ok: true; body: Record<string, unknown> } | { ok: false; error: string } {
+  const messages = body?.messages;
+  if (!Array.isArray(messages) || messages.length < 2 || messages.length > 120) return { ok: false, error: "bad_messages" };
+  if (messages[0]?.role !== "system" || messages[0]?.content !== GUESSER_SYSTEM) return { ok: false, error: "not_a_guesser" };
+  if (JSON.stringify(body.tools) !== allowedTools) return { ok: false, error: "not_a_guesser" };
+  const size = JSON.stringify(messages).length;
+  if (size > 200_000) return { ok: false, error: "too_large" };
+  return {
+    ok: true,
+    body: {
+      model: FREE_MODEL,
+      messages,
+      tools: GUESSER_TOOLS,
+      tool_choice: "auto",
+      parallel_tool_calls: false,
+      provider: { order: ["google-ai-studio"], allow_fallbacks: false },
+    },
+  };
+}
