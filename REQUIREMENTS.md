@@ -18,7 +18,7 @@ Agreed 2026-11-26. The benchmark is the main purpose; the web app is secondary.
 ## Targets
 
 - One target = one English Wikipedia article (the source of truth), snapshotted at a pinned revision.
-- 10 categories: person, fictional person, animals, countries, cities, natural landmarks, buildings & monuments, objects & inventions, foods & dishes, creative works. Anything else is rejected.
+- 10 categories: person, fictional person, animal, country, city, natural landmark, building or monument, object or invention, food or dish, creative work. Anything else is rejected.
 - 30 benchmark targets: 10 categories × 3 difficulty tiers (by Wikipedia pageviews) × 1. Claude drafts, Milind approves; Jev suggests categories.
 - 15 targets published, 15 private (kept outside the public repo; scores shown, targets and transcripts not).
 

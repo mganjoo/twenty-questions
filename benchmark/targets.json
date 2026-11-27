@@ -169,11 +169,11 @@
     ],
     "id": "tiger",
     "title": "Tiger",
-    "category": "animals",
+    "category": "animal",
     "tier": "easy",
     "revid": 1387278078,
     "annualViews": 1245300,
-    "jevCategory": "animals",
+    "jevCategory": "animal",
     "jevConfidence": 1
   },
   {
@@ -191,11 +191,11 @@
     ],
     "id": "saola",
     "title": "Saola",
-    "category": "animals",
+    "category": "animal",
     "tier": "hard",
     "revid": 1383453367,
     "annualViews": 144731,
-    "jevCategory": "animals",
+    "jevCategory": "animal",
     "jevConfidence": 1
   },
   {
@@ -234,11 +234,11 @@
     ],
     "id": "japan",
     "title": "Japan",
-    "category": "countries",
+    "category": "country",
     "tier": "easy",
     "revid": 1386695311,
     "annualViews": 4269498,
-    "jevCategory": "countries",
+    "jevCategory": "country",
     "jevConfidence": 1
   },
   {
@@ -268,11 +268,11 @@
     ],
     "id": "suriname",
     "title": "Suriname",
-    "category": "countries",
+    "category": "country",
     "tier": "hard",
     "revid": 1387584743,
     "annualViews": 1504410,
-    "jevCategory": "countries",
+    "jevCategory": "country",
     "jevConfidence": 1
   },
   {
@@ -324,11 +324,11 @@
     ],
     "id": "paris",
     "title": "Paris",
-    "category": "cities",
+    "category": "city",
     "tier": "easy",
     "revid": 1387772859,
     "annualViews": 1793185,
-    "jevCategory": "cities",
+    "jevCategory": "city",
     "jevConfidence": 1
   },
   {
@@ -346,11 +346,11 @@
     ],
     "id": "valparaiso",
     "title": "Valparaíso",
-    "category": "cities",
+    "category": "city",
     "tier": "hard",
     "revid": 1386335428,
     "annualViews": 148500,
-    "jevCategory": "cities",
+    "jevCategory": "city",
     "jevConfidence": 1
   },
   {
@@ -381,11 +381,11 @@
     ],
     "id": "uluru",
     "title": "Uluru",
-    "category": "natural landmarks",
+    "category": "natural landmark",
     "tier": "medium",
     "revid": 1387773321,
     "annualViews": 444436,
-    "jevCategory": "natural landmarks",
+    "jevCategory": "natural landmark",
     "jevConfidence": 1
   },
   {
@@ -408,11 +408,11 @@
     ],
     "id": "great-zimbabwe",
     "title": "Great Zimbabwe",
-    "category": "buildings & monuments",
+    "category": "building or monument",
     "tier": "medium",
     "revid": 1387023761,
     "annualViews": 234241,
-    "jevCategory": "cities",
+    "jevCategory": "city",
     "jevConfidence": 0.8
   },
   {
@@ -442,11 +442,11 @@
     ],
     "id": "abacus",
     "title": "Abacus",
-    "category": "objects & inventions",
+    "category": "object or invention",
     "tier": "medium",
     "revid": 1382854372,
     "annualViews": 310840,
-    "jevCategory": "objects & inventions",
+    "jevCategory": "object or invention",
     "jevConfidence": 1
   },
   {
@@ -476,11 +476,11 @@
     ],
     "id": "kimchi",
     "title": "Kimchi",
-    "category": "foods & dishes",
+    "category": "food or dish",
     "tier": "medium",
     "revid": 1385043618,
     "annualViews": 448971,
-    "jevCategory": "foods & dishes",
+    "jevCategory": "food or dish",
     "jevConfidence": 1
   },
   {
@@ -551,11 +551,11 @@
     ],
     "id": "don-quixote",
     "title": "Don Quixote",
-    "category": "creative works",
+    "category": "creative work",
     "tier": "medium",
     "revid": 1388084186,
     "annualViews": 1241523,
-    "jevCategory": "creative works",
+    "jevCategory": "creative work",
     "jevConfidence": 0.99
   }
 ]

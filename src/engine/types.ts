@@ -3,14 +3,14 @@ import type { Answer } from "./rules";
 export const CATEGORIES = [
   "person",
   "fictional person",
-  "animals",
-  "countries",
-  "cities",
-  "natural landmarks",
-  "buildings & monuments",
-  "objects & inventions",
-  "foods & dishes",
-  "creative works",
+  "animal",
+  "country",
+  "city",
+  "natural landmark",
+  "building or monument",
+  "object or invention",
+  "food or dish",
+  "creative work",
 ] as const;
 export type Category = (typeof CATEGORIES)[number];
 

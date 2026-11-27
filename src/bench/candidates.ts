@@ -6,11 +6,11 @@ const CANDIDATES: Record<string, string[]> = {
   animals: ["Tiger", "Lion", "Axolotl", "Platypus", "Okapi", "Aye-aye", "Pangolin", "Narwhal", "Shoebill", "Saola"],
   countries: ["Japan", "Brazil", "Iceland", "Bhutan", "Mongolia", "Eritrea", "Tuvalu", "Burkina Faso", "Suriname"],
   cities: ["Paris", "Tokyo", "Istanbul", "Timbuktu", "Samarkand", "Valparaíso", "Hobart", "Ulaanbaatar", "Luang Prabang"],
-  "natural landmarks": ["Mount Everest", "Grand Canyon", "Nile", "Sahara", "Uluru", "Lake Baikal", "Salar de Uyuni", "Angel Falls", "Ha Long Bay", "Danakil Depression"],
-  "buildings & monuments": ["Eiffel Tower", "Taj Mahal", "Colosseum", "Petra", "Hagia Sophia", "Angkor Wat", "Great Zimbabwe", "Chand Baori", "Borobudur"],
-  "objects & inventions": ["Bicycle", "Telephone", "Telescope", "Typewriter", "Abacus", "Astrolabe", "Sextant", "Slide rule", "Theremin", "Antikythera mechanism"],
-  "foods & dishes": ["Pizza", "Sushi", "Croissant", "Kimchi", "Baklava", "Haggis", "Injera", "Poutine", "Pierogi", "Khachapuri"],
-  "creative works": ["Hamlet", "The Godfather", "Mona Lisa", "The Starry Night", "Don Quixote", "One Hundred Years of Solitude", "The Tale of Genji", "Boléro", "The Garden of Earthly Delights"],
+  "natural landmark": ["Mount Everest", "Grand Canyon", "Nile", "Sahara", "Uluru", "Lake Baikal", "Salar de Uyuni", "Angel Falls", "Ha Long Bay", "Danakil Depression"],
+  "building or monument": ["Eiffel Tower", "Taj Mahal", "Colosseum", "Petra", "Hagia Sophia", "Angkor Wat", "Great Zimbabwe", "Chand Baori", "Borobudur"],
+  "object or invention": ["Bicycle", "Telephone", "Telescope", "Typewriter", "Abacus", "Astrolabe", "Sextant", "Slide rule", "Theremin", "Antikythera mechanism"],
+  "food or dish": ["Pizza", "Sushi", "Croissant", "Kimchi", "Baklava", "Haggis", "Injera", "Poutine", "Pierogi", "Khachapuri"],
+  "creative work": ["Hamlet", "The Godfather", "Mona Lisa", "The Starry Night", "Don Quixote", "One Hundred Years of Solitude", "The Tale of Genji", "Boléro", "The Garden of Earthly Delights"],
 };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

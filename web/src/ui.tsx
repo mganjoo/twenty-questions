@@ -6,17 +6,28 @@ import type { Category, GameEvent } from "../../src/engine/types";
 export const CATEGORY_COLORS: Record<Category, string> = {
   "person": "#ff8bd0",
   "fictional person": "#b98cff",
-  animals: "#3fe0a0",
-  countries: "#1fb6ff",
-  cities: "#8ea2ff",
-  "natural landmarks": "#2dd4bf",
-  "buildings & monuments": "#ffc65c",
-  "objects & inventions": "#ff9f5c",
-  "foods & dishes": "#ff6b6b",
-  "creative works": "#a3e635",
+  animal: "#3fe0a0",
+  country: "#1fb6ff",
+  city: "#8ea2ff",
+  "natural landmark": "#2dd4bf",
+  "building or monument": "#ffc65c",
+  "object or invention": "#ff9f5c",
+  "food or dish": "#ff6b6b",
+  "creative work": "#a3e635",
 };
 
-const LEGACY_NAMES: Record<string, Category> = { "real people": "person", "fictional characters": "fictional person" };
+const LEGACY_NAMES: Record<string, Category> = {
+  "real people": "person",
+  "fictional characters": "fictional person",
+  "animals": "animal",
+  "countries": "country",
+  "cities": "city",
+  "natural landmarks": "natural landmark",
+  "buildings & monuments": "building or monument",
+  "objects & inventions": "object or invention",
+  "foods & dishes": "food or dish",
+  "creative works": "creative work",
+};
 
 export const categoryLabel = (c: string): Category => LEGACY_NAMES[c] ?? (c as Category);
 

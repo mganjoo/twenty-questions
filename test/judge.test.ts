@@ -52,13 +52,13 @@ describe("checkQuestion", () => {
 describe("classifyMany", () => {
   it("classifies a page of search hits in one Jev call, rejecting unsupported ones", async () => {
     const { jev, calls } = fakeJev((q) =>
-      Object.fromEntries(Object.keys(q).map((k, i) => [k, { type: "choice", choice: ["cities", "unsupported"][i], confidence: 1, probabilities: {} }])),
+      Object.fromEntries(Object.keys(q).map((k, i) => [k, { type: "choice", choice: ["city", "unsupported"][i], confidence: 1, probabilities: {} }])),
     );
     const cats = await classifyMany(jev, [
       { title: "Paris", description: "Capital of France" },
       { title: "Paris syndrome", description: "Psychological condition" },
     ]);
-    expect(cats).toEqual(["cities", null]);
+    expect(cats).toEqual(["city", null]);
     expect(calls).toHaveLength(1);
   });
 });
@@ -66,7 +66,7 @@ describe("classifyMany", () => {
 describe("classifyCategory", () => {
   it("rejects things outside the supported categories", async () => {
     const pick = (choice: string) => fakeJev(() => ({ category: { type: "choice", choice, confidence: 0.9, probabilities: {} } })).jev;
-    expect((await classifyCategory(pick("cities"), "Paris", "")).category).toBe("cities");
+    expect((await classifyCategory(pick("city"), "Paris", "")).category).toBe("city");
     expect((await classifyCategory(pick("unsupported"), "Photosynthesis", "")).category).toBeNull();
   });
 });
