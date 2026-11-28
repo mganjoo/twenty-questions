@@ -78,11 +78,26 @@ deps_done() { # ticket -> success if every depends_on id is in done/
   done
 }
 
+touches() { # ticket -> its touches entries, one per line
+  field "$1" touches | tr -d '[]"'"'" | tr ',' '\n' | sed 's/^ *//;s/ *$//' | grep -v '^$' || true
+}
+overlap() { # ticket -> id of a doing/review ticket whose touches overlap this one's, if any
+  local f g a b
+  for g in "$T"/doing/*.md "$T"/review/*.md; do
+    [[ -e "$g" ]] || continue
+    while read -r a; do while read -r b; do
+      # globs match either way; a bare path also covers everything under it
+      if [[ "$a" == $b || "$b" == $a || "$a" == "$b"/* || "$b" == "$a"/* ]]; then tid "$g"; return; fi
+    done < <(touches "$g"); done < <(touches "$1")
+  done
+}
+claimable() { deps_done "$1" && [[ -z "$(overlap "$1")" ]]; }
+
 cmd_claim() { # worker class -> prints path of claimed ticket, exit 1 if none
   local who="${1:?worker}" class="${2:?class}"
   for f in $(ls "$T"/ready/*.md 2>/dev/null | sort); do
     [[ "$(field "$f" class)" == "$class" ]] || continue
-    deps_done "$f" || continue
+    claimable "$f" || continue
     local dest="$T/doing/$(basename "$f")"
     if mv "$f" "$dest" 2>/dev/null; then   # rename is atomic: only one claimer wins
       set_field "$dest" assignee "$who"
@@ -102,7 +117,7 @@ cmd_move() { # id state [note]
   [[ -n "${3:-}" ]] && add_note "$p" "$3"
   [[ "$s" == ready || "$s" == inbox ]] && set_field "$p" assignee ""
   mv "$p" "$T/$s/"
-  case "$s" in ready|done) wake ;; inbox|review|blocked) wake mayor ;; esac
+  case "$s" in ready|done) wake ;; inbox|review|blocked) wake mayor ;; esac   # done also frees overlaps
   return 0
 }
 
@@ -115,7 +130,11 @@ cmd_status() {
     if [[ "$s" != done ]]; then
       for f in "${files[@]}"; do
         local a; a=$(field "$f" assignee)
-        local w=""; [[ "$s" == ready ]] && ! deps_done "$f" && w=" (waiting on $(field "$f" depends_on))"
+        local w=""
+        if [[ "$s" == ready ]]; then
+          if ! deps_done "$f"; then w=" (waiting on $(field "$f" depends_on))"
+          elif [[ -n "$(overlap "$f")" ]]; then w=" (overlaps $(overlap "$f"))"; fi
+        fi
         printf '\n         %s [%s]%s%s' "$(basename "$f" .md)" "$(field "$f" class)" "${a:+ @$a}" "$w"
       done
     fi
@@ -212,7 +231,7 @@ _ensure() {
   local f
   declare -A want=()
   for f in "$T"/ready/*.md; do
-    [[ -e "$f" ]] && deps_done "$f" && want[$(field "$f" class)]=$(( ${want[$(field "$f" class)]:-0} + 1 ))
+    [[ -e "$f" ]] && claimable "$f" && want[$(field "$f" class)]=$(( ${want[$(field "$f" class)]:-0} + 1 ))
   done
   while read -r name model _; do   # awake workers without a ticket will claim first
     [[ -z "$name" || "$name" == \#* ]] && continue
@@ -278,7 +297,7 @@ factory.sh status                    tickets by state, sessions and who's on wha
 factory.sh report [--since D]        per-worker / per-model effectiveness and tokens
 factory.sh new "<title>" [class]     start a ticket in draft/ (fresh id); write it, then `move <id> inbox` to submit
 factory.sh move <id> <state> [note]  change a ticket's state (recorded for report); states: ${STATES[*]}
-factory.sh claim <worker> <class>    workers: take the next ready ticket whose dependencies are done
+factory.sh claim <worker> <class>    workers: take the next ready ticket whose dependencies are done and whose touches don't overlap work in progress
 factory.sh merge <id>                mayor: rebase, test, fast-forward main (closes no-code tickets)
 EOF
 }

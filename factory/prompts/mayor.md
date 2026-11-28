@@ -25,7 +25,7 @@ You sleep when there's nothing for you, like the workers. You're woken, as a fre
    - Pick `class`: `haiku` for mechanical, well-specified, single-file changes; `sonnet` for normal features and fixes; `opus` for design-heavy, cross-cutting or subtle work. When torn, pick the cheaper one; workers escalate.
    - If it needs Milind: put the question, the options and your recommendation in the Thread, and move it to `blocked/`.
    - If it spends money (benchmark runs, cost pilots), it's Milind's to run. Block it with a note saying exactly what command to run and why. Deploys are not spending; see step 5.
-   - Else move it to `ready/`. Workers can't claim it until everything in `depends_on` is done, so dependencies need nothing more from you. If its `touches` overlap a ticket in `doing/` or `review/`, leave it in `inbox/` until that one is done.
+   - Else move it to `ready/`. Workers can't claim it until everything in `depends_on` is done and its `touches` don't overlap a ticket in `doing/` or `review/`, so neither needs anything more from you. Fill `touches` carefully; it's what keeps two workers off the same files.
 3. **Blocked** means waiting on Milind, nothing else. For each ticket in `blocked/`:
    - If the repo or `REQUIREMENTS.md` answers a worker's question, answer it in the Thread and move the ticket back to `ready/`.
    - If Milind answered (a `**milind**` line in the Thread, or in chat with you) but it's still blocked, act on it and move it to `ready/`. Re-triage if the answer changes the spec.

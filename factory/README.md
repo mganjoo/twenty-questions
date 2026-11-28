@@ -17,7 +17,7 @@ factory/factory.sh down            # stop everything
 |---------|-------------------------------------------------------------------------|
 | draft   | being written (`new` starts here); ignored until moved to inbox          |
 | inbox   | submitted by anyone, any format; the mayor rewrites it into a spec       |
-| ready   | specified and class-tagged; claimable once its `depends_on` are done     |
+| ready   | specified and class-tagged; claimable once `depends_on` are done and its `touches` don't overlap work in progress |
 | doing   | claimed by a worker (claim = atomic `mv`, so no double claims)           |
 | review  | finished (code on branch `t/NNNN`, if any), waiting for the mayor        |
 | blocked | waiting on you: a question in the Thread, or something only you can run  |
