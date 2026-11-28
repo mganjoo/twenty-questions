@@ -1,0 +1,189 @@
+#!/usr/bin/env bash
+# Software factory CLI: tickets as markdown files, status = folder.
+# Works from the main checkout or any worker worktree; always operates on the
+# main checkout's factory/ (tickets are gitignored and shared by absolute path).
+set -euo pipefail
+
+ROOT="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"
+F="$ROOT/factory"
+T="$F/tickets"
+STATES=(inbox ready doing review blocked done)
+SESSION=factory
+ACTOR="${FACTORY_ACTOR:-${USER:-someone}}"
+STALE_MIN=30
+
+mkdir -p "$F/workers" "$ROOT/.worktrees"
+for s in "${STATES[@]}"; do mkdir -p "$T/$s"; done
+
+die() { echo "factory: $*" >&2; exit 1; }
+now() { date '+%Y-%m-%d %H:%M'; }
+log() { echo "$(now) [$ACTOR] $*" >>"$F/log.md"; }
+
+find_ticket() { # id -> path
+  local id; id=$(printf '%04d' "$((10#$1))")
+  local p; p=$(ls "$T"/*/"$id"-*.md 2>/dev/null | head -1 || true)
+  [[ -n "$p" ]] || die "no ticket $id"
+  echo "$p"
+}
+field() { sed -n "s/^$2: *//p" "$1" | head -1; }
+set_field() { # file key value  (only inside frontmatter)
+  K="$2" V="$3" perl -0pi -e 's/\A(---\n(?:.*\n)*?)\Q$ENV{K}\E:.*\n/$1$ENV{K}: $ENV{V}\n/' "$1"
+}
+add_note() { printf '\n**%s** (%s): %s\n' "$ACTOR" "$(now)" "$2" >>"$1"; }
+
+cmd_new() { # title [class]
+  local title="${1:?title}" class="${2:-}"
+  local slug; slug=$(echo "$title" | tr 'A-Z' 'a-z' | tr -cs 'a-z0-9' '-' | sed 's/^-//;s/-$//' | cut -c1-40)
+  while :; do
+    local max; max=$(ls "$T"/*/ 2>/dev/null | grep -oE '^[0-9]{4}' | sort -n | tail -1 || true)
+    local id; id=$(printf '%04d' $((10#${max:-0} + 1)))
+    local p="$T/inbox/$id-$slug.md"
+    if (set -o noclobber; ID=$id TITLE=$title CLASS=$class BY=$ACTOR DATE=$(now) \
+          perl -pe 's/\@(ID|TITLE|CLASS|BY|DATE)\@/$ENV{$1}/g' "$F/TEMPLATE.md" >"$p") 2>/dev/null; then
+      log "filed $id $title"; echo "$p"; return
+    fi
+  done
+}
+
+cmd_claim() { # worker class -> prints path of claimed ticket, exit 1 if none
+  local who="${1:?worker}" class="${2:?class}"
+  for f in $(ls "$T"/ready/*.md 2>/dev/null | sort); do
+    [[ "$(field "$f" class)" == "$class" ]] || continue
+    local dest="$T/doing/$(basename "$f")"
+    if mv "$f" "$dest" 2>/dev/null; then   # rename is atomic: only one claimer wins
+      set_field "$dest" assignee "$who"
+      ACTOR=$who add_note "$dest" "claimed"
+      ACTOR=$who log "claimed $(basename "$f" .md)"
+      echo "$dest"; return 0
+    fi
+  done
+  return 1
+}
+
+cmd_move() { # id state [note]
+  local p; p=$(find_ticket "$1"); local s="${2:?state}"
+  [[ " ${STATES[*]} " == *" $s "* ]] || die "bad state $s"
+  [[ -n "${3:-}" ]] && add_note "$p" "$3"
+  [[ "$s" == ready || "$s" == inbox ]] && set_field "$p" assignee ""
+  mv "$p" "$T/$s/"
+  log "moved $(basename "$p" .md) -> $s${3:+: $3}"
+}
+
+cmd_note() { local p; p=$(find_ticket "$1"); add_note "$p" "${2:?text}"; }
+
+cmd_escalate() { # id reason
+  local p; p=$(find_ticket "$1"); local c; c=$(field "$p" class)
+  case "$c" in haiku) c=sonnet ;; sonnet) c=opus ;; *) die "can't escalate past $c" ;; esac
+  set_field "$p" class "$c"
+  cmd_move "$1" ready "escalated to $c: ${2:-}"
+}
+
+cmd_beat() { # worker status...
+  local who="${1:?worker}"; shift
+  printf 'worker: %s\nupdated: %s\nstatus: %s\n' "$who" "$(now)" "$*" >"$F/workers/$who.md"
+}
+
+running() { tmux list-windows -t "$SESSION" -F '#W' 2>/dev/null || true; }
+
+cmd_status() {
+  for s in "${STATES[@]}"; do
+    local files=("$T/$s"/*.md); [[ -e "${files[0]}" ]] || files=()
+    printf '%-8s %2d' "$s" "${#files[@]}"
+    if [[ "$s" != done ]]; then
+      for f in "${files[@]}"; do
+        local a; a=$(field "$f" assignee)
+        printf '\n         %s [%s]%s' "$(basename "$f" .md)" "$(field "$f" class)" "${a:+ @$a}"
+      done
+    fi
+    echo
+  done
+  echo; echo "workers (tmux session '$SESSION'):"
+  local live; live=$(running)
+  while read -r name model; do
+    [[ -z "$name" || "$name" == \#* ]] && continue
+    local hb="$F/workers/$name.md" st="no heartbeat" age=""
+    if [[ -f "$hb" ]]; then
+      st=$(field "$hb" status)
+      age=$(( ($(date +%s) - $(stat -f %m "$hb")) / 60 ))
+    fi
+    local up=down; grep -qx "$name" <<<"$live" && up=up
+    local flag=""; [[ -n "$age" && "$age" -ge "$STALE_MIN" ]] && flag=" STALE"
+    printf '  %-13s %-6s %-4s %s%s\n' "$name" "$model" "$up" "${age:+${age}m ago: }$st" "$flag"
+  done <"$F/pool.txt"
+}
+
+launch() { # name model cwd prompt-file first-message
+  local name=$1 model=$2 cwd=$3 pfile=$4 first=$5
+  local sys; sys="$(sed -e "s|@NAME@|$name|g" -e "s|@MODEL@|$model|g" -e "s|@CLI@|$F/factory.sh|g" \
+                        -e "s|@ROOT@|$ROOT|g" -e "s|@F@|$F|g" "$pfile")"
+  local cmd=(env FACTORY_ACTOR="$name" claude --model "$model" --permission-mode auto -n "$name"
+             --append-system-prompt "$sys" "$first")
+  local q; q=$(printf '%q ' "${cmd[@]}")
+  if tmux has-session -t "$SESSION" 2>/dev/null; then
+    tmux new-window -d -t "$SESSION" -n "$name" -c "$cwd" "$q"
+  else
+    tmux new-session -d -s "$SESSION" -n "$name" -c "$cwd" "$q"
+  fi
+  log "launched $name ($model)"
+}
+
+cmd_spawn() { # name (model from pool.txt)
+  local name="${1:?name}"
+  local model; model=$(awk -v n="$name" '$1==n{print $2}' "$F/pool.txt"); [[ -n "$model" ]] || die "$name not in pool.txt"
+  grep -qx "$name" <<<"$(running)" && { echo "$name already running"; return; }
+  local wt="$ROOT/.worktrees/$name"
+  if [[ ! -d "$wt" ]]; then
+    git -C "$ROOT" worktree add -q --detach "$wt" main
+    (cd "$wt" && pnpm install --frozen-lockfile --silent)
+  fi
+  launch "$name" "$model" "$wt" "$F/prompts/worker.md" "/loop Run one worker cycle as described in your system prompt."
+}
+
+cmd_mayor() {
+  grep -qx mayor <<<"$(running)" && { echo "mayor already running; tmux attach -t $SESSION"; return; }
+  launch mayor opus "$ROOT" "$F/prompts/mayor.md" "/loop Run one mayor cycle as described in your system prompt."
+  echo "mayor started. watch: tmux attach -t $SESSION"
+}
+
+cmd_merge() { # id : rebase t/<id> onto main, test, fast-forward main
+  local id; id=$(printf '%04d' "$((10#$1))"); local br="t/$id" mw="$ROOT/.worktrees/merge"
+  git -C "$ROOT" rev-parse -q --verify "$br" >/dev/null || die "no branch $br"
+  if [[ ! -d "$mw" ]]; then
+    git -C "$ROOT" worktree add -q --detach "$mw" main
+    (cd "$mw" && pnpm install --frozen-lockfile --silent)
+  fi
+  cd "$mw"
+  git checkout -q --detach "$br"
+  if ! git rebase -q main; then git rebase --abort; echo "CONFLICT rebasing $br onto main"; exit 2; fi
+  git diff --quiet main HEAD -- pnpm-lock.yaml || pnpm install --frozen-lockfile --silent
+  if ! { pnpm -s test && pnpm -s typecheck; } >"$F/workers/merge-$id.out" 2>&1; then
+    tail -40 "$F/workers/merge-$id.out"; echo "CHECKS FAILED for $br (full output: $F/workers/merge-$id.out)"; exit 3
+  fi
+  local head; head=$(git rev-parse HEAD)
+  git checkout -q --detach main
+  git -C "$ROOT" merge -q --ff-only "$head" || { echo "fast-forward of main failed (main checkout dirty or moved?)"; exit 4; }
+  git -C "$ROOT" branch -q -D "$br" || true
+  rm -f "$F/workers/merge-$id.out"
+  cmd_move "$id" done "merged to main as $(git -C "$ROOT" rev-parse --short HEAD)"
+  echo "merged $br"
+}
+
+cmd_down() { tmux kill-session -t "$SESSION" 2>/dev/null && log "factory stopped" || echo "not running"; }
+
+usage() {
+  cat <<EOF
+factory.sh new "<title>" [class]     file a ticket in inbox/ (or just drop any .md in tickets/inbox/)
+factory.sh status                    tickets by state + worker health
+factory.sh mayor                     start the mayor (it spawns the pool)
+factory.sh down                      stop everything
+factory.sh note <id> "<text>"        append to a ticket's thread
+factory.sh move <id> <state> [note]  states: ${STATES[*]}
+worker/mayor only: claim <worker> <class> | beat <worker> <status> | escalate <id> <why> | spawn <name> | merge <id>
+EOF
+}
+
+c="${1:-}"; shift || true
+case "$c" in
+  new|claim|move|note|escalate|beat|status|spawn|mayor|merge|down) "cmd_$c" "$@" ;;
+  *) usage ;;
+esac

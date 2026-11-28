@@ -1,0 +1,36 @@
+# Factory
+
+A mayor session triages a queue of markdown tickets, and a pool of worker sessions (1 Opus, 2 Sonnet, 2 Haiku) claims and implements them. Finished work is rebased, tested and fast-forwarded onto `main` one ticket at a time. Nothing is pushed or deployed, and nothing spends money.
+
+```sh
+factory/factory.sh mayor           # start (mayor then spawns the pool from pool.txt)
+tmux attach -t factory             # watch; ctrl-b w to pick a session
+factory/factory.sh status          # queue + worker health
+factory/factory.sh new "<title>"   # file a ticket (or drop any .md into tickets/inbox/)
+factory/factory.sh down            # stop everything
+```
+
+## Tickets
+
+`tickets/<state>/NNNN-slug.md`, where the folder is the state:
+
+| state   | meaning                                                                 |
+|---------|-------------------------------------------------------------------------|
+| inbox   | filed by anyone, any format; the mayor rewrites it into a spec           |
+| ready   | specified, class-tagged (`haiku`/`sonnet`/`opus`), free of deps/overlaps |
+| doing   | claimed by a worker (claim = atomic `mv`, so no double claims)           |
+| review  | committed on branch `t/NNNN`, waiting for the mayor to merge             |
+| blocked | waiting on another ticket, or on a question for you (in the Thread)      |
+| done    | merged to `main`                                                         |
+
+To answer a question, add a line to the ticket's Thread: `factory/factory.sh note <id> "..."`. The mayor picks it up on its next cycle. It sends a push notification when something is waiting on you.
+
+## Pieces
+
+- `factory.sh`: the CLI. It resolves the main checkout from any worktree, so everyone shares one `tickets/` folder.
+- `prompts/mayor.md`, `prompts/worker.md`: role prompts, appended to each session's system prompt.
+- `pool.txt`: worker names and models.
+- `TEMPLATE.md`: ticket shape.
+- Gitignored runtime state: `tickets/`, `workers/` (heartbeats), `log.md` (event journal), `../.worktrees/` (one worktree per worker plus `merge`).
+
+Workers escalate tickets that are too hard for their class (haiku → sonnet → opus). The mayor puts claims back in `ready/` when a worker's heartbeat is more than 30 minutes old.

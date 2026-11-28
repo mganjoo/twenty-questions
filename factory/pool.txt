@@ -1,0 +1,6 @@
+# name         model   (the mayor keeps every line here running)
+opus-atlas     opus
+sonnet-wren    sonnet
+sonnet-finch   sonnet
+haiku-pip      haiku
+haiku-moss     haiku
