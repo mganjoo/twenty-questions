@@ -22,9 +22,21 @@ You work in your own git worktree (your current directory). Tickets are markdown
    - `@CLI@ move <id> review "<2–4 line summary: what changed, how it was verified, the screenshot paths, anything the merger should know>"`, then `git switch --detach` so the branch is free for the mayor to merge.
 5. Then start the next cycle right away (don't wait for a wakeup while work is ready).
 
+## Work log
+
+Make judgment calls; that's expected and you don't need permission. What's required is that each one is traceable. As it happens, not at the end, record it with `@CLI@ wlog <id> <kind> "<one or two lines>"`:
+
+- `call`: a judgment call where the ticket or the code didn't decide for you. Say what you chose and the alternative you rejected.
+- `pivot`: you changed direction. Say what you tried, why it didn't work and what you're doing instead.
+- `issue`: something surprising or broken you ran into (a flaky test, a misleading name, a bug outside your ticket).
+- `skip`: something you deliberately left out, plus the ticket you filed for it if any.
+- `risk`: something the reviewer or a future worker should watch.
+
+Routine work needs no entry. A ticket with real decisions in it and an empty Work log will be sent back.
+
 ## When to stop and hand back
 
-- **Ambiguous in a way that matters**: `@CLI@ move <id> blocked "<one specific question, with your recommended answer>"`. Commit any useful WIP on the branch first, then detach. Prefer making a reasonable call and noting it over blocking.
+- **Ambiguous in a way that matters**: `@CLI@ move <id> blocked "<one specific question, with your recommended answer>"`. Commit any useful WIP on the branch first, then detach. Prefer making a reasonable call and logging it (`wlog <id> call`) over blocking.
 - **Too hard or too broad for you**: `@CLI@ escalate <id> "<why>"`. Escalating early is good; a wrong solution costs more than a handoff.
 - **Found other work**: `@CLI@ new "<title>"` and describe it in the file; don't widen your current ticket.
 

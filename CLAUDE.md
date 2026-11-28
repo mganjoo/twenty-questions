@@ -18,6 +18,7 @@ File a ticket instead of doing the work inline when it's outside what the user a
 
 **Other commands**
 
+- `factory/factory.sh calls [--kind call|pivot|issue|skip|risk|all]`: every judgment call (or other Work log entry) made on any ticket, newest last.
 - `factory/factory.sh status`: what's queued, in progress, blocked or done, and who's working on what.
 - `factory/factory.sh note <id> "<text>"`: add to a ticket's thread, e.g. to answer a question on a `blocked/` ticket.
 - `factory/factory.sh report`: how effective each worker and model has been, from the factory's permanent event history.

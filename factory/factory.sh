@@ -93,6 +93,21 @@ cmd_move() { # id state [note]
   log "moved $(basename "$p" .md) -> $s${3:+: $3}"
 }
 
+WLOG_KINDS="call pivot issue skip risk"
+cmd_wlog() { # id kind text : append to the ticket's Work log and the history
+  local p; p=$(find_ticket "$1"); local kind="${2:?kind}" text="${3:?text}"
+  [[ " $WLOG_KINDS " == *" $kind "* ]] || die "kind must be one of: $WLOG_KINDS"
+  LINE="- **$kind** ($ACTOR, $(now)): $text" perl -0pi -e '
+    my $l = $ENV{LINE};
+    if (/^## Work log\n/m) { s/(^## Work log\n(?:(?!^## ).*\n)*?)(\n*)(?=^## |\z)/$1$l\n$2/m }
+    elsif (/^## Thread/m)  { s/^## Thread/## Work log\n\n$l\n\n## Thread/m }
+    else                    { $_ .= "\n## Work log\n\n$l\n" }
+    s/^## Work log\n(?=- )/## Work log\n\n/m;' "$p"
+  ev worklog ticket="$(tid "$p")" kind="$kind" text="$text"
+}
+
+cmd_calls() { python3 "$F/report.py" "$H/events.jsonl" --worklog "$@"; }
+
 cmd_note() { local p; p=$(find_ticket "$1"); add_note "$p" "${2:?text}"; }
 
 cmd_escalate() { # id reason
@@ -260,6 +275,8 @@ factory.sh up                        start mayor + pool + a watchdog that restar
 factory.sh report                    per-worker and per-class effectiveness, from history/events.jsonl
 factory.sh down                      stop everything
 factory.sh note <id> "<text>"        append to a ticket's thread
+factory.sh wlog <id> <kind> "<text>" add to a ticket's Work log; kind: call|pivot|issue|skip|risk
+factory.sh calls [--kind K] [--since D]  every Work log entry across tickets (default: judgment calls)
 factory.sh move <id> <state> [note]  states: ${STATES[*]}
 worker/mayor only: claim <worker> <class> | beat <worker> <status> | escalate <id> <why> | spawn <name> | ensure | merge <id> | ship | ci | shots <id>
 EOF
@@ -267,6 +284,6 @@ EOF
 
 c="${1:-}"; shift || true
 case "$c" in
-  new|claim|move|note|escalate|beat|status|spawn|ensure|up|merge|ship|ci|shots|report|down) "cmd_$c" "$@" ;;
+  new|claim|move|note|escalate|beat|status|spawn|ensure|up|merge|ship|ci|shots|report|wlog|calls|down) "cmd_$c" "$@" ;;
   *) usage ;;
 esac

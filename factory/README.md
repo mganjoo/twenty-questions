@@ -23,6 +23,8 @@ factory/factory.sh down            # stop everything
 | blocked | waiting on you: a question in the Thread, or something only you can run  |
 | done    | merged to `main`                                                         |
 
+Each ticket has a **Work log**. Whoever works it (worker or mayor) records judgment calls, changes of direction, surprises, deliberate omissions and risks as they happen, with `factory.sh wlog <id> <kind> "..."`. Entries also go to the history, so `factory.sh calls` lists every judgment call across tickets and `report` counts them per worker.
+
 To answer a question, add a line to the ticket's Thread: `factory/factory.sh note <id> "..."`. The mayor picks it up on its next cycle. It sends a push notification when something is waiting on you.
 
 ## Pieces

@@ -1,6 +1,7 @@
 """Factory effectiveness report from history/events.jsonl.
 
 Usage: factory.sh report [--since YYYY-MM-DD]
+       factory.sh calls [--kind call|pivot|issue|skip|risk|all] [--since YYYY-MM-DD]
 
 Per worker: tokens (from each session's transcript, also split by model and by ticket), spawns, claims, hand-ins to review, merges (first-try or after bounces),
 bounces back from review, failed merges, escalations, blocks, reclaims, and the
@@ -20,6 +21,14 @@ try:
 except FileNotFoundError:
     sys.exit("no history yet")
 events = [e for e in events if e["ts"] >= since]
+
+if "--worklog" in args:  # factory.sh calls: list Work log entries across all tickets
+    kind = args[args.index("--kind") + 1] if "--kind" in args else "call"
+    rows = [e for e in events if e["event"] == "worklog" and kind in (e["kind"], "all")]
+    for e in rows:
+        print(f"{e['ts'][:16]}  {e['ticket']}  {e['actor']:<13} {e['kind']:<6} {e['text']}")
+    print(f"{len(rows)} {kind if kind != 'all' else 'work log'} entries" + (f" since {since}" if since else ""))
+    sys.exit()
 
 model_of = {}
 stats = defaultdict(lambda: defaultdict(int))
@@ -88,6 +97,17 @@ for w in workers:
 print("\nby model")
 table([(m, "", by_model[m], by_model_d[m]) for m in sorted(by_model)])
 print("\nmerge rate = merged / claims; first-try = merged without a bounce from review.")
+
+wl = defaultdict(lambda: defaultdict(int))
+for e in events:
+    if e["event"] == "worklog":
+        wl[e["actor"]][e["kind"]] += 1
+if wl:
+    kinds = ["call", "pivot", "issue", "skip", "risk"]
+    print("\nwork log entries (factory.sh calls --kind <kind|all> lists them)")
+    print(f"{'':16}" + "".join(f"{k:>7}" for k in kinds))
+    for w in sorted(wl):
+        print(f"{w:16}" + "".join(f"{wl[w][k]:>7}" for k in kinds))
 
 # ---- token usage, read from each spawned session's transcript (+ its subagents) ----
 import glob

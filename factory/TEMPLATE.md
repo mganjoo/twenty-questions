@@ -15,4 +15,6 @@ created: @DATE@
 
 -
 
+## Work log
+
 ## Thread
