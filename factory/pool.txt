@@ -1,6 +1,6 @@
-# name         model   (the mayor keeps every line here running)
-opus-atlas     opus
-sonnet-wren    sonnet
-sonnet-finch   sonnet
-haiku-pip      haiku
-haiku-moss     haiku
+# name         model   dev-port   (the mayor keeps every line here running)
+opus-atlas     opus    5301
+sonnet-wren    sonnet  5302
+sonnet-finch   sonnet  5303
+haiku-pip      haiku   5304
+haiku-moss     haiku   5305

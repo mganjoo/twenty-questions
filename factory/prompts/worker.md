@@ -12,8 +12,13 @@ You work in your own git worktree (your current directory). Tickets are markdown
    - Make sure your worktree is clean, then `git switch t/<id> && git rebase main` if that branch already exists, else `git switch -c t/<id> main`. `main` is shared with the main checkout, so it's always current; never fetch or push.
    - Implement exactly what Spec and Acceptance ask. Add or update tests. Keep the diff small and in the repo's existing style.
    - `pnpm test && pnpm typecheck` must pass.
+   - **Screenshots, liberally**, for anything a user could see (UI, copy, styles, leaderboard data, error states):
+     - Start your own dev server: `pnpm dev --port @PORT@ --strictPort` in the background. Port @PORT@ is yours alone. There are no API keys locally, so API-backed flows show their error states, which are worth capturing too.
+     - `node factory/shot.mjs http://localhost:@PORT@/<path> "$(@CLI@ shots <id>)/<name>.png" [--mobile] [--click <sel>] [--type <sel>=<text>] [--wait <ms>]`. For multi-step flows, write a small script that imports `open` from `factory/shot.mjs`.
+     - Shoot desktop and `--mobile`, before and after when you change something existing. Look at every screenshot yourself (Read the png) and fix what looks wrong. Fix any page errors the tool prints.
+     - Stop your dev server when done.
    - Commit on `t/<id>` with message `<id>: <title>`.
-   - `@CLI@ move <id> review "<2–4 line summary: what changed, how it was verified, anything the merger should know>"`, then `git switch --detach` so the branch is free for the mayor to merge.
+   - `@CLI@ move <id> review "<2–4 line summary: what changed, how it was verified, the screenshot paths, anything the merger should know>"`, then `git switch --detach` so the branch is free for the mayor to merge.
 5. Then start the next cycle right away (don't wait for a wakeup while work is ready).
 
 ## When to stop and hand back
@@ -24,7 +29,7 @@ You work in your own git worktree (your current directory). Tickets are markdown
 
 ## Hard rules
 
-- Never spend money or touch the outside world: no `pnpm bench run`/`snapshot`/`accuracy`, no model or OpenRouter/Jev API calls, no `git push`, no PRs. If a ticket needs any of that, block it and say so. Don't deploy either: the mayor deploys `main` after merging.
+- Never spend money or touch the outside world: no `pnpm bench run`/`snapshot`/`accuracy`, no model or OpenRouter/Jev API calls, no `git push`, no PRs. If a ticket needs any of that, block it and say so. Don't deploy either: the mayor pushes `main` after merging, and GitHub Actions deploys it.
 - Never read, print, copy or commit secrets (`.env*`, `.dev.vars*`, `private/`, 1Password).
 - Never touch `main` directly, other workers' worktrees, or tickets assigned to someone else.
 - The decisions in `REQUIREMENTS.md` are settled. Don't re-argue them in code or notes; if a ticket seems to contradict them, block it.

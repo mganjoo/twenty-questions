@@ -112,10 +112,10 @@ cmd_status() {
   done <"$F/pool.txt"
 }
 
-launch() { # name model cwd prompt-file first-message
-  local name=$1 model=$2 cwd=$3 pfile=$4 first=$5
+launch() { # name model cwd prompt-file first-message [port]
+  local name=$1 model=$2 cwd=$3 pfile=$4 first=$5 port=${6:-}
   local sys; sys="$(sed -e "s|@NAME@|$name|g" -e "s|@MODEL@|$model|g" -e "s|@CLI@|$F/factory.sh|g" \
-                        -e "s|@ROOT@|$ROOT|g" -e "s|@F@|$F|g" "$pfile")"
+                        -e "s|@ROOT@|$ROOT|g" -e "s|@F@|$F|g" -e "s|@PORT@|$port|g" "$pfile")"
   local cmd=(env FACTORY_ACTOR="$name" claude --model "$model" --permission-mode auto -n "$name"
              --append-system-prompt "$sys" "$first")
   local q; q=$(printf '%q ' "${cmd[@]}")
@@ -136,7 +136,8 @@ cmd_spawn() { # name (model from pool.txt)
     git -C "$ROOT" worktree add -q --detach "$wt" main
     (cd "$wt" && pnpm install --frozen-lockfile --silent)
   fi
-  launch "$name" "$model" "$wt" "$F/prompts/worker.md" "/loop Run one worker cycle as described in your system prompt."
+  local port; port=$(awk -v n="$name" '$1==n{print $3}' "$F/pool.txt")
+  launch "$name" "$model" "$wt" "$F/prompts/worker.md" "/loop Run one worker cycle as described in your system prompt." "$port"
 }
 
 cmd_mayor() {
@@ -168,23 +169,23 @@ cmd_merge() { # id : rebase t/<id> onto main, test, fast-forward main
   echo "merged $br"
 }
 
-SITE=https://twenty-questions.milind-ganjoo.workers.dev
-cmd_deploy() { # deploy main from the main checkout, then smoke-check (free endpoints only)
+cmd_shots() { # id -> prints (and creates) the ticket's screenshot folder
+  local id; id=$(printf '%04d' "$((10#${1:?id}))"); mkdir -p "$F/shots/$id"; echo "$F/shots/$id"
+}
+
+cmd_ship() { # push main to GitHub; Actions tests, deploys and smoke-checks it
   cd "$ROOT"
-  [[ "$(git rev-parse --abbrev-ref HEAD)" == main ]] || die "main checkout isn't on main"
-  local sha; sha=$(git rev-parse --short HEAD)
-  [[ -z "$(git status --porcelain --untracked-files=no)" ]] || echo "warning: main checkout has uncommitted changes; they'll ship too"
-  if ! pnpm -s deploy --message "main $sha" >"$F/workers/deploy.out" 2>&1; then
-    tail -20 "$F/workers/deploy.out"; log "deploy $sha FAILED"; echo "DEPLOY FAILED"; exit 2
-  fi
-  local home api
-  home=$(curl -s -o /dev/null -w '%{http_code}' "$SITE/")
-  api=$(curl -s -o /dev/null -w '%{http_code}' "$SITE/api/free/status")
-  if [[ "$home" != 200 || "$api" != 200 ]]; then
-    log "deploy $sha SMOKE FAILED (/ $home, /api/free/status $api)"; echo "SMOKE FAILED: / $home, /api/free/status $api"; exit 3
-  fi
-  echo "$sha" >"$F/workers/deployed"
-  log "deployed $sha"; echo "deployed $sha to $SITE"
+  local sha; sha=$(git rev-parse --short main)
+  [[ "$(git rev-parse main)" == "$(git rev-parse origin/main 2>/dev/null || true)" ]] && { echo "origin/main already at $sha"; return; }
+  git push -q origin main && log "pushed main $sha (deploy runs in GitHub Actions)" && echo "pushed $sha"
+}
+
+cmd_ci() { # status of the latest deploy runs on main
+  cd "$ROOT"
+  gh run list --branch main --workflow deploy.yml --limit 3 \
+    --json databaseId,headSha,status,conclusion,createdAt,url \
+    --jq '.[] | "\(.headSha[0:7])  \(.status)/\(.conclusion // "-")  \(.createdAt)  \(.url)"'
+  echo "failed logs: gh run view <id> --log-failed"
 }
 
 cmd_down() { tmux kill-session -t "$SESSION" 2>/dev/null && log "factory stopped" || echo "not running"; }
@@ -197,12 +198,12 @@ factory.sh mayor                     start the mayor (it spawns the pool)
 factory.sh down                      stop everything
 factory.sh note <id> "<text>"        append to a ticket's thread
 factory.sh move <id> <state> [note]  states: ${STATES[*]}
-worker/mayor only: claim <worker> <class> | beat <worker> <status> | escalate <id> <why> | spawn <name> | merge <id> | deploy
+worker/mayor only: claim <worker> <class> | beat <worker> <status> | escalate <id> <why> | spawn <name> | merge <id> | ship | ci | shots <id>
 EOF
 }
 
 c="${1:-}"; shift || true
 case "$c" in
-  new|claim|move|note|escalate|beat|status|spawn|mayor|merge|deploy|down) "cmd_$c" "$@" ;;
+  new|claim|move|note|escalate|beat|status|spawn|mayor|merge|ship|ci|shots|down) "cmd_$c" "$@" ;;
   *) usage ;;
 esac

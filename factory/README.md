@@ -1,6 +1,6 @@
 # Factory
 
-A mayor session triages a queue of markdown tickets, and a pool of worker sessions (1 Opus, 2 Sonnet, 2 Haiku) claims and implements them. Finished work is rebased, tested and fast-forwarded onto `main` one ticket at a time. After every cycle that merges something, the mayor deploys `main` to Cloudflare (`factory.sh deploy`, with a smoke check). Nothing is pushed, and nothing spends money.
+A mayor session triages a queue of markdown tickets, and a pool of worker sessions (1 Opus, 2 Sonnet, 2 Haiku) claims and implements them. Finished work is rebased, tested and fast-forwarded onto `main` one ticket at a time. After every cycle that merges something, the mayor pushes `main` to GitHub, where Actions tests it, deploys it to Cloudflare and smoke-checks it. The mayor watches those runs and files tickets for failures. Workers attach screenshots from their own local dev server (`shot.mjs`, one port per worker in `pool.txt`) to every user-visible change. Nothing spends money.
 
 ```sh
 factory/factory.sh mayor           # start (mayor then spawns the pool from pool.txt)
@@ -29,7 +29,8 @@ To answer a question, add a line to the ticket's Thread: `factory/factory.sh not
 
 - `factory.sh`: the CLI. It resolves the main checkout from any worktree, so everyone shares one `tickets/` folder.
 - `prompts/mayor.md`, `prompts/worker.md`: role prompts, appended to each session's system prompt.
-- `pool.txt`: worker names and models.
+- `pool.txt`: worker names, models and dev-server ports.
+- `shot.mjs`: headless screenshots through the system Chrome. Saved to `shots/<id>/`, which is gitignored.
 - `TEMPLATE.md`: ticket shape.
 - Gitignored runtime state: `tickets/`, `workers/` (heartbeats), `log.md` (event journal), `../.worktrees/` (one worktree per worker plus `merge`).
 
