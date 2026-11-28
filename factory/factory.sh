@@ -137,6 +137,9 @@ launch() { # name model cwd prompt-file first-message [port]
              --settings "{\"statusLine\":{\"type\":\"command\",\"command\":\"$F/statusline.sh\",\"refreshInterval\":60}}")
   # The mayor is reachable from the Claude app / claude.ai, so Milind can answer it in chat.
   [[ "$name" == mayor ]] && cmd+=(--remote-control "twenty-questions mayor")
+  # Workers run in a worktree; factory/ (tickets, shots, notebooks) lives in the main checkout,
+  # outside it. Without this, auto mode asks a human for every ticket and screenshot access.
+  [[ "$name" != mayor ]] && cmd+=(--add-dir "$F")
   cmd+=("$first")
   # Every worker instance is recorded so its work can be analyzed later (factory.sh report).
   ev spawned worker="$name" model="$model" session="$sid" cwd="$cwd" port="$port" \
