@@ -99,7 +99,7 @@ cmd_move() { # id state [note]
   [[ -n "${3:-}" ]] && add_note "$p" "$3"
   [[ "$s" == ready || "$s" == inbox ]] && set_field "$p" assignee ""
   mv "$p" "$T/$s/"
-  case "$s" in ready) wake ;; review|blocked) wake mayor ;; esac
+  case "$s" in ready|done) wake ;; review|blocked) wake mayor ;; esac
   return 0
 }
 
