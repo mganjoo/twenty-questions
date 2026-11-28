@@ -1,16 +1,19 @@
 ---
 name: spec-ticket
-description: Flesh out a factory ticket with the user in chat until a worker could pick it up without asking anything. Use when the user wants to spec, flesh out, refine or "think through" a ticket, or describes new work they want specified before it's queued.
+description: Turn a feature idea or an existing factory ticket into a fully specified ticket, live in chat with the user, so a worker could pick it up without asking anything. Use when the user wants to spec, flesh out or refine a ticket, or opens with an idea to discuss ("I want to add a feature…", "what if we…") rather than asking for it to be built right now in this session.
 ---
 
 # Spec a ticket with the user
 
-The goal is a ticket a worker can finish without asking a question. Tickets are markdown files in `factory/tickets/<state>/` (see `CLAUDE.md` and `factory/TEMPLATE.md`). Work on an existing ticket, or create one with `factory/factory.sh new "<imperative title>"`.
+The goal is a ticket a worker can finish without asking a question. Tickets are markdown files in `factory/tickets/<state>/` (see `CLAUDE.md` and `factory/TEMPLATE.md`).
+
+The conversation often starts with no ticket at all, just "I want to add X". Discuss it first. Once the idea is clear enough to name, create the ticket with `factory/factory.sh new "<imperative title>"` and keep filling it in from there. If it grows into several pieces, split it into several tickets.
 
 ## How to run the conversation
 
 - **Read before you ask.** Read the ticket, `REQUIREMENTS.md`, and the code it touches. Don't ask the user anything the repo already answers.
 - **Propose, don't interrogate.** For each open point, offer a concrete answer with your recommendation and let the user correct it. Ask one or two things at a time, the ones that change the design most first.
+- **Grill when it helps.** If the idea is still fuzzy, has big trade-offs, or the user wants it stress-tested, use the `grilling` skill for that part of the conversation, then come back here to write the ticket.
 - **Settled is settled.** Decisions in `REQUIREMENTS.md` aren't up for discussion. If the ticket conflicts with them, say so.
 - **Stop when it's buildable**, not when it's exhaustive. Small details a worker can reasonably decide go in as "worker's call".
 - Write into the ticket file as you go, so nothing is lost if the chat ends.
