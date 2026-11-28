@@ -2,7 +2,7 @@ import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AnimatePresence, motion } from "motion/react";
 import "./styles.css";
-import { finishSignIn, signIn, signOut, useApiKey } from "./lib/auth";
+import { finishSignIn } from "./lib/auth";
 import { Sky } from "./ui";
 import { Leaderboard } from "./screens/Leaderboard";
 import { Replay } from "./screens/Replay";
@@ -28,7 +28,6 @@ function useRoute() {
 
 function App() {
   const route = useRoute();
-  const key = useApiKey();
   const [round, setRound] = useState(0); // bumped by the wordmark so it resets a game in progress
   useEffect(() => {
     finishSignIn();
@@ -50,15 +49,6 @@ function App() {
             <a className="quiet" href="#/leaderboard">
               Leaderboard
             </a>
-          {key ? (
-            <button className="pill" onClick={signOut} title="Disconnect">
-              <span className="dot" /> OpenRouter
-            </button>
-          ) : (
-            <button className="pill" onClick={signIn}>
-              Connect
-            </button>
-          )}
           </div>
         </div>
         <AnimatePresence mode="wait">

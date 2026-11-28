@@ -3,16 +3,36 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ANSWER_TEXT, type Answer } from "../../../src/engine/rules";
 import type { ChatClient } from "../../../src/engine/openrouter";
 import { fetchArticle, fetchRedirects, searchArticles, type SearchHit } from "../../../src/engine/wiki";
-import { useApiKey, signIn } from "../lib/auth";
+import { useApiKey } from "../lib/auth";
 import { FREE_MODEL, MODELS, classify, classifyHits, freeClient, freeStatus, modelName, userClient } from "../lib/clients";
+import { pickerState, type FreeStatus } from "../lib/picker";
 import { useHumanGame, type Secret } from "../lib/humanGame";
 import { CATEGORY_COLORS, CategoryPill, Confetti, Exchange, Thinking, TurnTrack } from "../ui";
 import type { Category } from "../../../src/engine/types";
 import { Home } from "./Home";
+import { ModelPicker } from "./ModelPicker";
+
+// The pick survives the OpenRouter sign-in redirect, which leaves the page.
+const MODEL_KEY = "model";
+function savedModel() {
+  try {
+    const m = sessionStorage.getItem(MODEL_KEY);
+    return m && MODELS.some((x) => x.id === m) ? m : FREE_MODEL;
+  } catch {
+    return FREE_MODEL;
+  }
+}
+function saveModel(m: string) {
+  try {
+    sessionStorage.setItem(MODEL_KEY, m);
+  } catch {}
+}
 
 const HUMAN_ANSWERS: Answer[] = ["yes", "no", "not_sure"];
 
-function Pick({ onPick }: { onPick: (s: Secret) => void }) {
+function Pick({ onPick, model, onModel, free }: { onPick: (s: Secret) => void; model: string; onModel: (m: string) => void; free: FreeStatus | null }) {
+  const key = useApiKey();
+  const { beside, locked } = pickerState(!!key, model === FREE_MODEL, free);
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [cats, setCats] = useState<Record<string, Category | null>>({});
@@ -81,31 +101,33 @@ function Pick({ onPick }: { onPick: (s: Secret) => void }) {
   );
 
   return (
-    <Home results={hits.length ? list : null}>
-      <input className="search" autoFocus placeholder="Type something for the bot to guess" value={q} onChange={(e) => setQ(e.target.value)} />
+    <Home results={hits.length && !locked ? list : null}>
+      <ModelPicker model={model} onModel={onModel} free={free} beside={beside} />
+      <input
+        className={`search ${locked ? "locked" : ""}`}
+        autoFocus
+        disabled={locked}
+        placeholder={locked ? "Connect OpenRouter to play" : "Type something for the bot to guess"}
+        value={locked ? "" : q}
+        onChange={(e) => setQ(e.target.value)}
+      />
     </Home>
   );
 }
 
-function Setup({ secret, onStart, onBack }: { secret: Secret; onStart: (client: ChatClient, model: string, reveal: boolean) => void; onBack: () => void }) {
+function Setup({ secret, model, onStart, onBack, onNoFree }: { secret: Secret; model: string; onStart: (client: ChatClient, model: string, reveal: boolean) => void; onBack: () => void; onNoFree: () => void }) {
   const key = useApiKey();
   const [reveal, setReveal] = useState(true);
-  const [model, setModel] = useState(FREE_MODEL);
-  const [free, setFree] = useState<{ available: boolean; gamesLeft: number } | null>(null);
   const [starting, setStarting] = useState(false);
-  useEffect(() => {
-    if (!key) freeStatus().then(setFree);
-  }, [key]);
 
   async function start() {
     setStarting(true);
-    const client = key ? userClient(key) : await freeClient();
+    const client = key ? userClient(key) : await freeClient().catch(() => null);
     setStarting(false);
     if (client) onStart(client, key ? model : FREE_MODEL, reveal);
-    else setFree({ available: false, gamesLeft: 0 });
+    else onNoFree();
   }
 
-  const canFree = !key && free && free.gamesLeft > 0;
   return (
     <motion.div className="secret panel" initial={{ opacity: 0, scale: 0.92 }} animate={{ opacity: 1, scale: 1 }}>
       <div className="thumb" style={secret.thumbnail ? { backgroundImage: `url(${secret.thumbnail})` } : undefined} />
@@ -118,35 +140,15 @@ function Setup({ secret, onStart, onBack }: { secret: Secret; onStart: (client: 
         >
           {reveal ? "👁" : "🙈"} {secret.category}
         </button>
-        {key ? (
-          <select className="chip" value={model} onChange={(e) => setModel(e.target.value)}>
-            {MODELS.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name}
-              </option>
-            ))}
-          </select>
-        ) : (
-          <span className="chip">{modelName(FREE_MODEL)}</span>
-        )}
       </div>
       <div className="cta-row">
         <button className="btn" onClick={onBack}>
           ←
         </button>
-        {key || canFree ? (
-          <button className="btn primary" onClick={start} disabled={starting}>
-            Start
-          </button>
-        ) : (
-          free && (
-            <button className="btn primary" onClick={signIn}>
-              Connect OpenRouter
-            </button>
-          )
-        )}
+        <button className="btn primary" onClick={start} disabled={starting}>
+          Start
+        </button>
       </div>
-      {canFree && <div className="muted" style={{ fontSize: 14 }}>{free!.gamesLeft} free today</div>}
     </motion.div>
   );
 }
@@ -221,11 +223,39 @@ export function Play() {
   const [secret, setSecret] = useState<Secret | null>(null);
   const [game, setGame] = useState<{ client: ChatClient; model: string; reveal: boolean; n: number } | null>(null);
   const round = useMemo(() => game?.n ?? 0, [game]);
+  const key = useApiKey();
+  const [model, setModel] = useState(savedModel);
+  const [free, setFree] = useState<FreeStatus | null>(null);
+  // Refresh on the way back to Home so the count reflects the round just played.
+  useEffect(() => {
+    if (!key && !secret) freeStatus().then(setFree);
+  }, [key, secret]);
 
   return (
     <div>
-      {!secret && <Pick onPick={setSecret} />}
-      {secret && !game && <Setup secret={secret} onBack={() => setSecret(null)} onStart={(client, model, reveal) => setGame({ client, model, reveal, n: round + 1 })} />}
+      {!secret && (
+        <Pick
+          onPick={setSecret}
+          model={model}
+          onModel={(m) => {
+            setModel(m);
+            saveModel(m);
+          }}
+          free={free}
+        />
+      )}
+      {secret && !game && (
+        <Setup
+          secret={secret}
+          model={model}
+          onBack={() => setSecret(null)}
+          onNoFree={() => {
+            setFree({ available: false, gamesLeft: 0 });
+            setSecret(null);
+          }}
+          onStart={(client, model, reveal) => setGame({ client, model, reveal, n: round + 1 })}
+        />
+      )}
       {secret && game && (
         <Game
           key={game.n}
