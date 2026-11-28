@@ -162,7 +162,10 @@ launch() { # name model cwd prompt-file first-message [port]
                         -e "s|@ROOT@|$ROOT|g" -e "s|@F@|$F|g" -e "s|@PORT@|$port|g" "$pfile")"
   local sid; sid=$(uuidgen | tr 'A-Z' 'a-z')
   local cmd=(env FACTORY_ACTOR="$name" claude --model "$model" --permission-mode auto -n "$name"
-             --session-id "$sid" --append-system-prompt "$sys" "$first")
+             --session-id "$sid" --append-system-prompt "$sys")
+  # The mayor is reachable from the Claude app / claude.ai, so Milind can answer it in chat.
+  [[ "$name" == mayor ]] && cmd+=(--remote-control "twenty-questions mayor")
+  cmd+=("$first")
   # Every worker instance is recorded so its work can be analyzed later (factory.sh report).
   ev spawned worker="$name" model="$model" session="$sid" cwd="$cwd" port="$port" \
      transcript="$HOME/.claude/projects/$(echo "$cwd" | tr '/.' '--')/$sid.jsonl" \

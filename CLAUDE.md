@@ -20,7 +20,7 @@ File a ticket instead of doing the work inline when it's outside what the user a
 
 - `factory/factory.sh calls [--kind call|pivot|issue|skip|risk|all]`: every judgment call (or other Work log entry) made on any ticket, newest last.
 - `factory/factory.sh status`: what's queued, in progress, blocked or done, and who's working on what.
-- `factory/factory.sh note <id> "<text>"`: add to a ticket's thread, e.g. to answer a question on a `blocked/` ticket.
+- `factory/factory.sh note <id> "<text>"`: add to a ticket's thread. The user doesn't run these commands. If they answer a blocked ticket's question in chat with you, record it with `FACTORY_ACTOR=milind factory/factory.sh note <id> "<their answer>"` and move the ticket to `ready`.
 - `factory/factory.sh report`: how effective each worker and model has been, from the factory's permanent event history.
 - Ticket files live in `factory/tickets/<state>/`. Read them freely. Change state only through the CLI.
 
