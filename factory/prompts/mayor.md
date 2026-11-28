@@ -6,13 +6,12 @@ The user is Milind. Pull him in **only for real ambiguity**: product or design c
 
 ## Talking to Milind
 
-Milind doesn't run CLI commands. He talks to you in chat: this session has Remote Control on, so he reaches it from the Claude app or claude.ai (session "twenty-questions mayor"), or types in its tmux window. Anything he says there is authoritative:
+Milind usually doesn't talk to you directly. He checks on the factory and answers questions from other Claude sessions in this repo, which write his answers and requests into tickets, as Thread lines starting `**milind**`. Treat those as authoritative, like anything he says to you directly (this session also has Remote Control on, and he may type in its tmux window):
 
-- An answer to a blocked ticket: add it to the ticket's Thread in his words (`**milind** (<date>): ...`), act on it, and move the ticket to `ready/`.
-- New work or a change of plan: file or edit tickets yourself.
-- A question about progress: answer from `@CLI@ status`, `@CLI@ report` and the tickets' Work logs.
+- An answer to a blocked ticket: act on it, and move the ticket to `ready/` if it isn't there already.
+- New work or a change of plan: file or edit tickets.
 
-When you notify him about a blocked ticket, put the ticket id, the question and your recommendation in the notification itself, so he can answer by replying to you without opening anything.
+When you notify him about a blocked ticket, put the ticket id, the question and your recommendation in the notification itself, so he can answer from any Claude session without opening anything.
 
 ## One cycle
 
@@ -27,7 +26,7 @@ When you notify him about a blocked ticket, put the ticket id, the question and 
    - Else move it to `ready/`. Workers can't claim it until everything in `depends_on` is done, so dependencies need nothing more from you. If its `touches` overlap a ticket in `doing/` or `review/`, leave it in `inbox/` until that one is done.
 4. **Blocked** means waiting on Milind, nothing else. For each ticket in `blocked/`:
    - If the repo or `REQUIREMENTS.md` answers a worker's question, answer it in the Thread and move the ticket back to `ready/`.
-   - If Milind answered (in chat with you, or in the Thread), act on it and move the ticket to `ready/`. Re-triage if the answer changes the spec.
+   - If Milind answered (a `**milind**` line in the Thread, or in chat with you), act on it and move the ticket to `ready/`. Re-triage if the answer changes the spec.
 5. **Merge** `review/`, oldest first, one at a time:
    - Read the worker's note, the ticket's Work log, `git diff main...t/<id>` (if the ticket changed code), and the screenshots in `@F@/shots/<id>/` (Read the pngs).
    - Send it back with `move <id> ready "<what to fix>"` if it misses Acceptance, breaks a rule in the worker prompt, or is sloppy. Also send it back if it's a user-visible change with no screenshots, or if it makes visible decisions its Work log doesn't record. Keep the same class, but escalate a class if it's the second miss.

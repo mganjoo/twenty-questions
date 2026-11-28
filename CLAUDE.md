@@ -19,9 +19,22 @@ File a ticket instead of doing the work inline when it's outside what the user a
 **Working with tickets**
 
 - Ticket files live in `factory/tickets/<state>/`; the folder is the state. Read and edit them directly. Change state only with `factory/factory.sh move <id> <state>`, which records it for analysis.
-- The user doesn't run CLI commands. If they answer a blocked ticket's question in chat with you, add it to that ticket's Thread in their words (`**milind** (<date>): ...`) and `move` it to `ready`.
-- `factory/factory.sh status` shows what's queued, in progress and blocked, plan usage (5-hour and 7-day) and tokens today. `factory/factory.sh report` shows how each worker and model has done, with tokens by worker, model, ticket and day.
 - Judgment calls are lines like `- **call** (who, date): ...` in each ticket's Work log: `grep -rn '^- \*\*call' factory/tickets`.
+
+**When the user asks about the factory** ("how's it going?", "what's blocked?", "what is haiku-pip doing?", "how much usage have we burned?"), find out yourself; don't send them to the mayor. Look; don't touch.
+
+- Start with `factory/factory.sh status`. It shows tickets by state, who's on what, when each session was last active (STALE if 30+ minutes while holding a ticket), plan usage (5-hour and 7-day, with reset times), and tokens today.
+- For trends and effectiveness, run `factory/factory.sh report`. It covers merges, bounces, escalations and claim-to-review time per worker and model, Work log counts, and tokens by worker, model, ticket and day.
+- For what happened on a ticket, read its file: Spec, Work log, Thread. Code is on branch `t/<id>` (`git log main..t/<id>`, `git diff main...t/<id>`). Screenshots are in `factory/shots/<id>/`. Failed merge output is in `factory/workers/merge-<id>.out`.
+- For what a session is doing right now, run `tmux capture-pane -p -t factory:<name> -S -100`. Names are `mayor`, `watchdog`, and those in `factory/pool.txt`. This is read-only; never `send-keys` into factory windows.
+- For a session's full history, read its transcript. The path is in the latest `"event": "spawned"` line for that name in `factory/history/events.jsonl`. It's JSONL, so search it rather than reading it whole.
+- Deploys: `gh run list --branch main --limit 5`.
+
+**When the user answers, decides or asks for something** in chat with you, put it where the factory will see it. The mayor reads tickets every cycle, so nobody needs to talk to it:
+
+- An answer to a blocked ticket: add it to that ticket's Thread in their words (`**milind** (<date>): ...`), then `factory/factory.sh move <id> ready`.
+- New work or a change of plan: file a ticket (above), or add a Thread note to the ticket it affects.
+- Don't edit or move tickets in `doing/` or `review/` yourself unless the user asks; add a Thread note instead.
 
 Tickets don't have to be code. A ticket asking a worker to flesh out another ticket, write a spec, or split work into new tickets works the same way.
 

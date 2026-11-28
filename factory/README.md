@@ -24,7 +24,7 @@ factory/factory.sh down            # stop everything
 
 Each ticket has a **Work log**. Whoever works it (worker or mayor) adds a line for each judgment call, change of direction, surprise, deliberate omission or risk as it happens: `- **call** (who, date): ...`. Done tickets are kept, so `grep -rn '^- \*\*call' factory/tickets` lists every judgment call, and `report` counts them per worker.
 
-**Answering questions:** the mayor sends a push notification containing the question. Reply to the mayor in chat: it runs with Remote Control, so it appears in the Claude app and on claude.ai as "twenty-questions mayor" (or attach to its tmux window). It records your answer on the ticket and unblocks it. You can also tell any Claude session in this repo, and it will do the same.
+**Checking in and answering questions:** open any Claude session in this repo and ask. `CLAUDE.md` tells it how to inspect the factory (status, report, tickets, live tmux panes, transcripts) and how to record your answers and requests in tickets, which the mayor reads every cycle. You never need to talk to the mayor. The mayor sends a push notification when something is waiting on you; the notification carries the question itself.
 
 ## Pieces
 

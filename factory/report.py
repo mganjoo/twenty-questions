@@ -18,7 +18,10 @@ since = args[args.index("--since") + 1] if "--since" in args else ""
 try:
     events = [json.loads(l) for l in open(path) if l.strip()]
 except FileNotFoundError:
-    sys.exit("" if "--brief" in args else "no history yet")
+    if "--brief" in args:
+        print("plan usage: not reported yet (no factory session has run)")
+        sys.exit(0)
+    sys.exit("no history yet")
 events = [e for e in events if e["ts"] >= since]
 
 real_stdout = sys.stdout
