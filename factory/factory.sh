@@ -177,6 +177,10 @@ launch() { # name model cwd prompt-file first-message [port]
      transcript="$HOME/.claude/projects/$(echo "$cwd" | tr '/.' '--')/$sid.jsonl" \
      prompt="$(basename "$pfile")" prompt_sha="$(git -C "$ROOT" hash-object "$pfile")" main="$(git -C "$ROOT" rev-parse --short main)"
   local q; q=$(printf '%q ' "${cmd[@]}")
+  # Log in with a long-lived token (from `claude setup-token`) when there is one, so new sessions
+  # never read the macOS keychain, which blocks while the Mac is locked. Read at start, never in argv.
+  local tok="$HOME/.config/claude-factory/oauth-token"
+  [[ -s "$tok" ]] && q="CLAUDE_CODE_OAUTH_TOKEN=\$(cat '$tok') exec $q"
   if tmux has-session -t "$SESSION" 2>/dev/null; then
     tmux new-window -d -t "$SESSION" -n "$name" -c "$cwd" "$q"
   else
