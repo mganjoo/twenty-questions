@@ -168,6 +168,25 @@ cmd_merge() { # id : rebase t/<id> onto main, test, fast-forward main
   echo "merged $br"
 }
 
+SITE=https://twenty-questions.milind-ganjoo.workers.dev
+cmd_deploy() { # deploy main from the main checkout, then smoke-check (free endpoints only)
+  cd "$ROOT"
+  [[ "$(git rev-parse --abbrev-ref HEAD)" == main ]] || die "main checkout isn't on main"
+  local sha; sha=$(git rev-parse --short HEAD)
+  [[ -z "$(git status --porcelain --untracked-files=no)" ]] || echo "warning: main checkout has uncommitted changes; they'll ship too"
+  if ! pnpm -s deploy --message "main $sha" >"$F/workers/deploy.out" 2>&1; then
+    tail -20 "$F/workers/deploy.out"; log "deploy $sha FAILED"; echo "DEPLOY FAILED"; exit 2
+  fi
+  local home api
+  home=$(curl -s -o /dev/null -w '%{http_code}' "$SITE/")
+  api=$(curl -s -o /dev/null -w '%{http_code}' "$SITE/api/free/status")
+  if [[ "$home" != 200 || "$api" != 200 ]]; then
+    log "deploy $sha SMOKE FAILED (/ $home, /api/free/status $api)"; echo "SMOKE FAILED: / $home, /api/free/status $api"; exit 3
+  fi
+  echo "$sha" >"$F/workers/deployed"
+  log "deployed $sha"; echo "deployed $sha to $SITE"
+}
+
 cmd_down() { tmux kill-session -t "$SESSION" 2>/dev/null && log "factory stopped" || echo "not running"; }
 
 usage() {
@@ -178,12 +197,12 @@ factory.sh mayor                     start the mayor (it spawns the pool)
 factory.sh down                      stop everything
 factory.sh note <id> "<text>"        append to a ticket's thread
 factory.sh move <id> <state> [note]  states: ${STATES[*]}
-worker/mayor only: claim <worker> <class> | beat <worker> <status> | escalate <id> <why> | spawn <name> | merge <id>
+worker/mayor only: claim <worker> <class> | beat <worker> <status> | escalate <id> <why> | spawn <name> | merge <id> | deploy
 EOF
 }
 
 c="${1:-}"; shift || true
 case "$c" in
-  new|claim|move|note|escalate|beat|status|spawn|mayor|merge|down) "cmd_$c" "$@" ;;
+  new|claim|move|note|escalate|beat|status|spawn|mayor|merge|deploy|down) "cmd_$c" "$@" ;;
   *) usage ;;
 esac

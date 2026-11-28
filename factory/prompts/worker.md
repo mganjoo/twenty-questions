@@ -24,7 +24,7 @@ You work in your own git worktree (your current directory). Tickets are markdown
 
 ## Hard rules
 
-- Never spend money or touch the outside world: no `pnpm bench run`/`snapshot`/`accuracy`, no model or OpenRouter/Jev API calls, no `pnpm deploy`/`cf deploy`, no `git push`, no PRs. If a ticket needs any of that, block it and say so.
+- Never spend money or touch the outside world: no `pnpm bench run`/`snapshot`/`accuracy`, no model or OpenRouter/Jev API calls, no `git push`, no PRs. If a ticket needs any of that, block it and say so. Don't deploy either: the mayor deploys `main` after merging.
 - Never read, print, copy or commit secrets (`.env*`, `.dev.vars*`, `private/`, 1Password).
 - Never touch `main` directly, other workers' worktrees, or tickets assigned to someone else.
 - The decisions in `REQUIREMENTS.md` are settled. Don't re-argue them in code or notes; if a ticket seems to contradict them, block it.

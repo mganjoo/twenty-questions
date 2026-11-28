@@ -1,6 +1,6 @@
 # Factory
 
-A mayor session triages a queue of markdown tickets, and a pool of worker sessions (1 Opus, 2 Sonnet, 2 Haiku) claims and implements them. Finished work is rebased, tested and fast-forwarded onto `main` one ticket at a time. Nothing is pushed or deployed, and nothing spends money.
+A mayor session triages a queue of markdown tickets, and a pool of worker sessions (1 Opus, 2 Sonnet, 2 Haiku) claims and implements them. Finished work is rebased, tested and fast-forwarded onto `main` one ticket at a time. After every cycle that merges something, the mayor deploys `main` to Cloudflare (`factory.sh deploy`, with a smoke check). Nothing is pushed, and nothing spends money.
 
 ```sh
 factory/factory.sh mayor           # start (mayor then spawns the pool from pool.txt)
