@@ -11,6 +11,8 @@ pnpm test
 
 Keys come from the environment: `OPENROUTER_API_KEY` for every model call, `JEV_API_KEY` (TypeSafe) for judging guesses and picking categories.
 
+For the ticket workflow, see [factory/README.md](factory/README.md).
+
 ## Benchmark
 
 ```sh
