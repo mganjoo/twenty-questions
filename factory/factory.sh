@@ -43,6 +43,17 @@ set_field() { # file key value  (only inside frontmatter)
 }
 add_note() { printf '\n**%s** (%s): %s\n' "$ACTOR" "$(now)" "$2" >>"$1"; }
 
+transcript_age() { # name -> minutes since that session last wrote to its transcript (empty if unknown)
+  local tr
+  tr=$(grep '"event": "spawned"' "$H/events.jsonl" 2>/dev/null | grep "\"worker\": \"$1\"" | tail -1 | sed -n 's/.*"transcript": "\([^"]*\)".*/\1/p' || true)
+  [[ -f "$tr" ]] && echo $(( ($(date +%s) - $(stat -f %m "$tr")) / 60 ))
+  return 0
+}
+wake() { # [mayor] : run ensure now, in the background; "mayor" also flags work for the mayor
+  [[ "${1:-}" == mayor ]] && touch "$F/workers/.mayor-wanted"
+  (FACTORY_ACTOR=ensure "$F/factory.sh" ensure >/dev/null 2>&1 &)
+}
+
 cmd_new() { # title [class]
   local title="${1:?title}" class="${2:-}"
   local slug; slug=$(echo "$title" | tr 'A-Z' 'a-z' | tr -cs 'a-z0-9' '-' | sed 's/^-//;s/-$//' | cut -c1-40)
@@ -52,7 +63,7 @@ cmd_new() { # title [class]
     local p="$T/inbox/$id-$slug.md"
     if (set -o noclobber; ID=$id TITLE=$title CLASS=$class BY=$ACTOR DATE=$(now) \
           perl -pe 's/\@(ID|TITLE|CLASS|BY|DATE)\@/$ENV{$1}/g' "$F/TEMPLATE.md" >"$p") 2>/dev/null; then
-      ev filed ticket="$id" title="$title"; echo "$p"; return
+      ev filed ticket="$id" title="$title"; wake mayor; echo "$p"; return
     fi
   done
 }
@@ -88,7 +99,7 @@ cmd_move() { # id state [note]
   [[ -n "${3:-}" ]] && add_note "$p" "$3"
   [[ "$s" == ready || "$s" == inbox ]] && set_field "$p" assignee ""
   mv "$p" "$T/$s/"
-  [[ "$s" == ready ]] && { (FACTORY_ACTOR=ensure "$F/factory.sh" ensure >/dev/null 2>&1 &) ; }
+  case "$s" in ready) wake ;; review|blocked) wake mayor ;; esac
   return 0
 }
 
@@ -110,16 +121,14 @@ cmd_status() {
   echo; python3 "$F/report.py" "$H/events.jsonl" --brief
   echo; echo "sessions (tmux session '$SESSION'):"
   local live; live=$(running)
-  local x; for x in mayor watchdog; do
-    printf '  %-13s %-6s %s\n' "$x" "" "$(grep -qx "$x" <<<"$live" && echo up || echo down)"
-  done
+  printf '  %-13s %-6s %-6s %s\n' watchdog "" "$(grep -qx watchdog <<<"$live" && echo up || echo DOWN)" ""
+  local ma; ma=$(transcript_age mayor)
+  printf '  %-13s %-6s %-6s %s\n' mayor opus "$(grep -qx mayor <<<"$live" && echo awake || echo asleep)" "${ma:+last active ${ma}m ago}"
   # Liveness = age of the worker's transcript, which updates with every message it sends.
-  local name model tr
+  local name model
   while read -r name model _; do
     [[ -z "$name" || "$name" == \#* ]] && continue
-    tr=$(grep '"event": "spawned"' "$H/events.jsonl" 2>/dev/null | grep "\"worker\": \"$name\"" | tail -1 | sed -n 's/.*"transcript": "\([^"]*\)".*/\1/p' || true)
-    local age="" holding="" flag=""
-    [[ -f "$tr" ]] && age=$(( ($(date +%s) - $(stat -f %m "$tr")) / 60 ))
+    local age holding="" flag=""; age=$(transcript_age "$name")
     holding=$(grep -l "^assignee: $name$" "$T"/doing/*.md 2>/dev/null | head -1 || true)
     [[ -n "$holding" && -n "$age" && "$age" -ge "$STALE_MIN" ]] && flag=" STALE"
     printf '  %-13s %-6s %-6s %s%s\n' "$name" "$model" "$(grep -qx "$name" <<<"$live" && echo awake || echo asleep)" \
@@ -174,12 +183,29 @@ cmd_ensure() { # start whatever in the roster (mayor + pool.txt) isn't running; 
   _ensure; rmdir "$lock"
 }
 _ensure() {
-  local live; live=$(running)
-  grep -qx mayor <<<"$live" ||
-    launch mayor opus "$ROOT" "$F/prompts/mayor.md" "/loop Run one mayor cycle as described in your system prompt."
+  local live name model age; live=$(running)
+  # A worker that holds a ticket but has been silent for STALE_MIN is hung: close it, and the
+  # pass below wakes it fresh on the same ticket (branch + Work log carry the state).
+  while read -r name model _; do
+    [[ -z "$name" || "$name" == \#* ]] && continue
+    grep -qx "$name" <<<"$live" && grep -q "^assignee: $name$" "$T"/doing/*.md 2>/dev/null || continue
+    age=$(transcript_age "$name")
+    if [[ -n "$age" && "$age" -ge "$STALE_MIN" ]]; then
+      tmux kill-window -t "$SESSION:$name"; ev restarted worker="$name" reason="silent ${age}m"
+    fi
+  done <"$F/pool.txt"
+  live=$(running)
+  # The mayor sleeps too. Wake it when something was flagged for it (filed, handed in, blocked)
+  # or when inbox/review has files (catches tickets dropped in by hand).
+  if grep -qx mayor <<<"$live"; then
+    rm -f "$F/workers/.mayor-wanted"   # awake: it re-checks the queue before sleeping
+  elif [[ -e "$F/workers/.mayor-wanted" ]] || compgen -G "$T/inbox/*.md" >/dev/null || compgen -G "$T/review/*.md" >/dev/null; then
+    rm -f "$F/workers/.mayor-wanted"; mkdir -p "$F/workers/mayor"
+    launch mayor opus "$ROOT" "$F/prompts/mayor.md" "You're awake. Read your notebook, then work as described in your system prompt."
+  fi
   # Workers sleep when there's nothing for them. Wake one if it died holding a ticket, or if its
   # class has more claimable tickets than it has awake workers without a ticket.
-  local name model class claimable idle f
+  local f
   declare -A want=()
   for f in "$T"/ready/*.md; do
     [[ -e "$f" ]] && deps_done "$f" && want[$(field "$f" class)]=$(( ${want[$(field "$f" class)]:-0} + 1 ))
@@ -198,7 +224,7 @@ _ensure() {
   done 3<"$F/pool.txt"
 }
 
-cmd_up() { # start the mayor, any workers with work, and a watchdog that re-runs ensure every 5 minutes
+cmd_up() { # start a watchdog that re-runs ensure every 5 minutes; ensure wakes whoever has work
   cmd_ensure
   grep -qx watchdog <<<"$(running)" ||
     tmux new-window -d -t "$SESSION" -n watchdog -c "$ROOT" \
@@ -242,7 +268,7 @@ cmd_down() { tmux kill-session -t "$SESSION" 2>/dev/null || echo "not running"; 
 
 usage() {
   cat <<EOF
-factory.sh up                        start the mayor and a watchdog; workers wake when there's work for them
+factory.sh up                        start the watchdog; the mayor and workers wake when there's work for them
 factory.sh down                      stop everything
 factory.sh status                    tickets by state, sessions and who's on what
 factory.sh report [--since D]        per-worker / per-model effectiveness and tokens
