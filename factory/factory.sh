@@ -149,7 +149,7 @@ launch() { # name model cwd prompt-file first-message [port]
   # Workers run in a worktree; factory/ (tickets, shots, notebooks) lives in the main checkout,
   # outside it. Without this, auto mode asks a human for every ticket and screenshot access.
   [[ "$name" != mayor ]] && cmd+=(--add-dir "$F")
-  cmd+=("$first")
+  cmd+=(-- "$first")   # -- : --add-dir takes several values and would swallow the prompt
   # Every worker instance is recorded so its work can be analyzed later (factory.sh report).
   ev spawned worker="$name" model="$model" session="$sid" cwd="$cwd" port="$port" \
      transcript="$HOME/.claude/projects/$(echo "$cwd" | tr '/.' '--')/$sid.jsonl" \
