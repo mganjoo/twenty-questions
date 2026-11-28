@@ -6,7 +6,6 @@ A mayor session triages a queue of markdown tickets, and a pool of worker sessio
 factory/factory.sh up              # start mayor + pool + watchdog (restarts anything that dies)
 tmux attach -t factory             # watch; ctrl-b w to pick a session
 factory/factory.sh status          # queue + worker health
-factory/factory.sh new "<title>"   # file a ticket (or drop any .md into tickets/inbox/)
 factory/factory.sh down            # stop everything
 ```
 
@@ -23,19 +22,19 @@ factory/factory.sh down            # stop everything
 | blocked | waiting on you: a question in the Thread, or something only you can run  |
 | done    | merged to `main`                                                         |
 
-Each ticket has a **Work log**. Whoever works it (worker or mayor) records judgment calls, changes of direction, surprises, deliberate omissions and risks as they happen, with `factory.sh wlog <id> <kind> "..."`. Entries also go to the history, so `factory.sh calls` lists every judgment call across tickets and `report` counts them per worker.
+Each ticket has a **Work log**. Whoever works it (worker or mayor) adds a line for each judgment call, change of direction, surprise, deliberate omission or risk as it happens: `- **call** (who, date): ...`. Done tickets are kept, so `grep -rn '^- \*\*call' factory/tickets` lists every judgment call, and `report` counts them per worker.
 
 **Answering questions:** the mayor sends a push notification containing the question. Reply to the mayor in chat: it runs with Remote Control, so it appears in the Claude app and on claude.ai as "twenty-questions mayor" (or attach to its tmux window). It records your answer on the ticket and unblocks it. You can also tell any Claude session in this repo, and it will do the same.
 
 ## Pieces
 
-- `factory.sh`: the CLI. It resolves the main checkout from any worktree, so everyone shares one `tickets/` folder.
+- `factory.sh`: only what can't be a file edit. `claim` (atomic, dependency-aware), `move` (state change, recorded in the history), `merge` (rebase, test, fast-forward), `new` (unique ids), `up`/`down` (sessions + watchdog), `status`, `report`. It resolves the main checkout from any worktree, so everyone shares one `tickets/` folder.
 - `prompts/mayor.md`, `prompts/worker.md`: role prompts, appended to each session's system prompt.
 - `pool.txt`: worker names, models and dev-server ports.
 - `shot.mjs`: headless screenshots through the system Chrome. Saved to `shots/<id>/`, which is gitignored.
 - `TEMPLATE.md`: ticket shape.
-- `report.py` (`factory.sh report [--since YYYY-MM-DD]`): what each worker and model class delivered. It counts claims, hand-ins, merges (first-try or not), bounces from review, failed merges, escalations, blocks and reclaims, and the median minutes from claim to review.
-- `history/events.jsonl` (gitignored, append-only, never cleaned): every claim, move, escalation, merge and push, plus one `spawned` record per worker session, with its model, prompt version, and the path to its full transcript. Workers' commits carry `Factory-Ticket` and `Factory-Worker` trailers, so `git log` can be joined back to the history.
-- Gitignored runtime state: `tickets/`, `workers/` (heartbeats), `log.md` (event journal), `../.worktrees/` (one worktree per worker plus `merge`).
+- `report.py` (`factory.sh report [--since YYYY-MM-DD]`): what each worker and model class delivered. It counts claims, hand-ins, merges (first-try or not), bounces from review, failed merges, escalations, blocks and reclaims, plus the median minutes from claim to review, Work log entries, and tokens by worker, model and ticket.
+- `history/events.jsonl` (gitignored, append-only, never cleaned): every claim, move and merge, plus one `spawned` record per session, with its model, prompt version, and the path to its full transcript. Workers' commits carry `Factory-Ticket` and `Factory-Worker` trailers, so `git log` can be joined back to the history.
+- Gitignored runtime state: `tickets/`, `workers/` (merge output, locks), `../.worktrees/` (one worktree per worker plus `merge`).
 
-Workers escalate tickets that are too hard for their class (haiku → sonnet → opus). The mayor puts claims back in `ready/` when a worker's heartbeat is more than 30 minutes old.
+Workers escalate tickets that are too hard for their class (haiku → sonnet → opus) by editing `class:`. Liveness comes from each session's transcript, which updates with every message. The mayor puts a ticket back in `ready/` when its worker has been inactive for 30+ minutes.

@@ -16,17 +16,16 @@ Then write the body into that file: what's wrong or wanted, where in the code, a
 
 File a ticket instead of doing the work inline when it's outside what the user asked you to do, or when the user asks for something to be "queued", "filed" or put "on the backlog". One ticket per change. Prefer several small tickets over one big one.
 
-**Other commands**
+**Working with tickets**
 
-- `factory/factory.sh calls [--kind call|pivot|issue|skip|risk|all]`: every judgment call (or other Work log entry) made on any ticket, newest last.
-- `factory/factory.sh status`: what's queued, in progress, blocked or done, and who's working on what.
-- `factory/factory.sh note <id> "<text>"`: add to a ticket's thread. The user doesn't run these commands. If they answer a blocked ticket's question in chat with you, record it with `FACTORY_ACTOR=milind factory/factory.sh note <id> "<their answer>"` and move the ticket to `ready`.
-- `factory/factory.sh report`: how effective each worker and model has been, from the factory's permanent event history.
-- Ticket files live in `factory/tickets/<state>/`. Read them freely. Change state only through the CLI.
+- Ticket files live in `factory/tickets/<state>/`; the folder is the state. Read and edit them directly. Change state only with `factory/factory.sh move <id> <state>`, which records it for analysis.
+- The user doesn't run CLI commands. If they answer a blocked ticket's question in chat with you, add it to that ticket's Thread in their words (`**milind** (<date>): ...`) and `move` it to `ready`.
+- `factory/factory.sh status` shows what's queued, in progress and blocked. `factory/factory.sh report` shows how each worker and model has done, including tokens.
+- Judgment calls are lines like `- **call** (who, date): ...` in each ticket's Work log: `grep -rn '^- \*\*call' factory/tickets`.
 
 Tickets don't have to be code. A ticket asking a worker to flesh out another ticket, write a spec, or split work into new tickets works the same way.
 
-**How work lands**: each ticket is built on branch `t/<id>` in a worker's worktree (`.worktrees/<name>`). The mayor rebases it onto `main`, reruns `pnpm test && pnpm typecheck`, and fast-forwards local `main`. There are no PRs. After each cycle that merged something, the mayor pushes `main` to GitHub (`factory.sh ship`). GitHub Actions (`.github/workflows/deploy.yml`) then tests it, deploys it to Cloudflare and smoke-checks it. The mayor watches those runs (`factory.sh ci`) and turns failures into tickets. Workers verify user-visible changes with screenshots from a local dev server (`factory/shot.mjs`), saved in `factory/shots/<id>/`.
+**How work lands**: each ticket is built on branch `t/<id>` in a worker's worktree (`.worktrees/<name>`). The mayor rebases it onto `main`, reruns `pnpm test && pnpm typecheck`, and fast-forwards local `main`. There are no PRs. After each cycle that merged something, the mayor pushes `main` to GitHub. GitHub Actions (`.github/workflows/deploy.yml`) then tests it, deploys it to Cloudflare and smoke-checks it. The mayor watches those runs and turns failures into tickets. Workers verify user-visible changes with screenshots from a local dev server (`factory/shot.mjs`), saved in `factory/shots/<id>/`.
 
 **If you edit the main checkout directly** while the factory runs, commit promptly. The mayor can't fast-forward `main` over uncommitted changes to the same files.
 

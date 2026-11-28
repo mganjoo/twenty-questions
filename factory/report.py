@@ -1,7 +1,6 @@
 """Factory effectiveness report from history/events.jsonl.
 
 Usage: factory.sh report [--since YYYY-MM-DD]
-       factory.sh calls [--kind call|pivot|issue|skip|risk|all] [--since YYYY-MM-DD]
 
 Per worker: tokens (from each session's transcript, also split by model and by ticket), spawns, claims, hand-ins to review, merges (first-try or after bounces),
 bounces back from review, failed merges, escalations, blocks, reclaims, and the
@@ -22,17 +21,10 @@ except FileNotFoundError:
     sys.exit("no history yet")
 events = [e for e in events if e["ts"] >= since]
 
-if "--worklog" in args:  # factory.sh calls: list Work log entries across all tickets
-    kind = args[args.index("--kind") + 1] if "--kind" in args else "call"
-    rows = [e for e in events if e["event"] == "worklog" and kind in (e["kind"], "all")]
-    for e in rows:
-        print(f"{e['ts'][:16]}  {e['ticket']}  {e['actor']:<13} {e['kind']:<6} {e['text']}")
-    print(f"{len(rows)} {kind if kind != 'all' else 'work log'} entries" + (f" since {since}" if since else ""))
-    sys.exit()
-
 model_of = {}
 stats = defaultdict(lambda: defaultdict(int))
 claim_at = {}  # (ticket, worker) -> ts
+claim_class = {}  # (ticket, worker) -> class when claimed (a different class on hand-back = escalation)
 durations = defaultdict(list)
 submitted_by = {}  # ticket -> worker who last sent it to review
 bounces = defaultdict(int)  # ticket -> times sent back from review
@@ -45,6 +37,7 @@ for e in events:
     elif kind == "claimed":
         stats[e["worker"]]["claims"] += 1
         claim_at[(t, e["worker"])] = e["ts"]
+        claim_class[(t, e["worker"])] = e.get("class")
     elif kind == "moved":
         who, frm, to = e.get("assignee", ""), e["from"], e["to"]
         if frm == "doing" and to == "review" and who:
@@ -60,8 +53,8 @@ for e in events:
             stats[who]["blocked"] += 1
         elif frm == "doing" and to == "ready" and who and e["actor"] != who:
             stats[who]["reclaimed"] += 1
-    elif kind == "escalated" and e.get("assignee"):
-        stats[e["assignee"]]["escalated"] += 1
+        elif frm == "doing" and to == "ready" and who and e.get("class") != claim_class.get((t, who)):
+            stats[who]["escalated"] += 1
     elif kind == "merge_failed" and t in submitted_by:
         stats[submitted_by[t]]["merge_failed"] += 1
     elif kind == "merged" and t in submitted_by:
@@ -98,13 +91,19 @@ print("\nby model")
 table([(m, "", by_model[m], by_model_d[m]) for m in sorted(by_model)])
 print("\nmerge rate = merged / claims; first-try = merged without a bounce from review.")
 
+# Work log entries, counted straight from the ticket files ("- **call** (who, date): ...").
+import os
+import re
+
 wl = defaultdict(lambda: defaultdict(int))
-for e in events:
-    if e["event"] == "worklog":
-        wl[e["actor"]][e["kind"]] += 1
+tickets = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tickets")
+for root, _, files in os.walk(tickets):
+    for f in files:
+        for m in re.finditer(r"^- \*\*(call|pivot|issue|skip|risk)\*\* \(([^,)]+)", open(os.path.join(root, f)).read(), re.M):
+            wl[m.group(2).strip()][m.group(1)] += 1
 if wl:
     kinds = ["call", "pivot", "issue", "skip", "risk"]
-    print("\nwork log entries (factory.sh calls --kind <kind|all> lists them)")
+    print("\nwork log entries, from the ticket files")
     print(f"{'':16}" + "".join(f"{k:>7}" for k in kinds))
     for w in sorted(wl):
         print(f"{w:16}" + "".join(f"{wl[w][k]:>7}" for k in kinds))
@@ -121,8 +120,8 @@ open_claim = {}
 for e in events:
     if e["event"] == "claimed":
         open_claim[e["worker"]] = (e["ts"], e["ticket"])
-    elif e["event"] in ("moved", "escalated") and e.get("assignee") in open_claim:
-        if e["event"] == "escalated" or e.get("from") == "doing":
+    elif e["event"] == "moved" and e.get("assignee") in open_claim:
+        if e.get("from") == "doing":
             start, t = open_claim.pop(e["assignee"])
             holding[e["assignee"]].append((start, e["ts"], t))
 for w, (start, t) in open_claim.items():

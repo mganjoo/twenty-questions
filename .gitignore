@@ -12,7 +12,6 @@ private/
 # software factory (shared state, not versioned)
 factory/tickets/
 factory/workers/
-factory/log.md
 .worktrees/
 factory/shots/
 factory/history/

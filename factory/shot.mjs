@@ -2,6 +2,8 @@
 //   node factory/shot.mjs <url> <out.png> [--mobile] [--wait <ms>] [--click <selector>]... [--type <selector>=<text>]...
 // Steps (--click/--type) run in order before the shot, so you can drive the UI to the state you want.
 // For anything more involved, import { open } from this file in your own script.
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 import { chromium } from "playwright-core";
 
 export async function open({ mobile = false } = {}) {
@@ -36,6 +38,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     }
   }
   await page.waitForTimeout(wait); // let animations settle
+  mkdirSync(dirname(out), { recursive: true });
   await page.screenshot({ path: out, fullPage: true });
   await browser.close();
   console.log(out);

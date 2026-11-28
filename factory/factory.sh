@@ -17,7 +17,6 @@ for s in "${STATES[@]}"; do mkdir -p "$T/$s"; done
 
 die() { echo "factory: $*" >&2; exit 1; }
 now() { date '+%Y-%m-%d %H:%M'; }
-log() { echo "$(now) [$ACTOR] $*" >>"$F/log.md"; }
 H="$F/history"; mkdir -p "$H"
 ev() { # event [key=value ...] -> one JSON line in history/events.jsonl (kept forever, for analysis)
   python3 - "$ACTOR" "$@" >>"$H/events.jsonl" <<'PYEV'
@@ -53,7 +52,7 @@ cmd_new() { # title [class]
     local p="$T/inbox/$id-$slug.md"
     if (set -o noclobber; ID=$id TITLE=$title CLASS=$class BY=$ACTOR DATE=$(now) \
           perl -pe 's/\@(ID|TITLE|CLASS|BY|DATE)\@/$ENV{$1}/g' "$F/TEMPLATE.md" >"$p") 2>/dev/null; then
-      log "filed $id $title"; ev filed ticket="$id" title="$title"; echo "$p"; return
+      ev filed ticket="$id" title="$title"; echo "$p"; return
     fi
   done
 }
@@ -74,7 +73,6 @@ cmd_claim() { # worker class -> prints path of claimed ticket, exit 1 if none
     if mv "$f" "$dest" 2>/dev/null; then   # rename is atomic: only one claimer wins
       set_field "$dest" assignee "$who"
       ACTOR=$who add_note "$dest" "claimed"
-      ACTOR=$who log "claimed $(basename "$f" .md)"
       ACTOR=$who ev claimed ticket="$(tid "$f")" class="$class" worker="$who"
       echo "$dest"; return 0
     fi
@@ -90,37 +88,6 @@ cmd_move() { # id state [note]
   [[ -n "${3:-}" ]] && add_note "$p" "$3"
   [[ "$s" == ready || "$s" == inbox ]] && set_field "$p" assignee ""
   mv "$p" "$T/$s/"
-  log "moved $(basename "$p" .md) -> $s${3:+: $3}"
-}
-
-WLOG_KINDS="call pivot issue skip risk"
-cmd_wlog() { # id kind text : append to the ticket's Work log and the history
-  local p; p=$(find_ticket "$1"); local kind="${2:?kind}" text="${3:?text}"
-  [[ " $WLOG_KINDS " == *" $kind "* ]] || die "kind must be one of: $WLOG_KINDS"
-  LINE="- **$kind** ($ACTOR, $(now)): $text" perl -0pi -e '
-    my $l = $ENV{LINE};
-    if (/^## Work log\n/m) { s/(^## Work log\n(?:(?!^## ).*\n)*?)(\n*)(?=^## |\z)/$1$l\n$2/m }
-    elsif (/^## Thread/m)  { s/^## Thread/## Work log\n\n$l\n\n## Thread/m }
-    else                    { $_ .= "\n## Work log\n\n$l\n" }
-    s/^## Work log\n(?=- )/## Work log\n\n/m;' "$p"
-  ev worklog ticket="$(tid "$p")" kind="$kind" text="$text"
-}
-
-cmd_calls() { python3 "$F/report.py" "$H/events.jsonl" --worklog "$@"; }
-
-cmd_note() { local p; p=$(find_ticket "$1"); add_note "$p" "${2:?text}"; }
-
-cmd_escalate() { # id reason
-  local p; p=$(find_ticket "$1"); local c; c=$(field "$p" class)
-  case "$c" in haiku) c=sonnet ;; sonnet) c=opus ;; *) die "can't escalate past $c" ;; esac
-  ev escalated ticket="$(tid "$p")" from_class="$(field "$p" class)" to_class="$c" assignee="$(field "$p" assignee)" reason="${2:-}"
-  set_field "$p" class "$c"
-  cmd_move "$1" ready "escalated to $c: ${2:-}"
-}
-
-cmd_beat() { # worker status...
-  local who="${1:?worker}"; shift
-  printf 'worker: %s\nupdated: %s\nstatus: %s\n' "$who" "$(now)" "$*" >"$F/workers/$who.md"
 }
 
 running() { tmux list-windows -t "$SESSION" -F '#W' 2>/dev/null || true; }
@@ -143,16 +110,17 @@ cmd_status() {
   local x; for x in mayor watchdog; do
     printf '  %-13s %-6s %s\n' "$x" "" "$(grep -qx "$x" <<<"$live" && echo up || echo down)"
   done
-  while read -r name model _port; do
+  # Liveness = age of the worker's transcript, which updates with every message it sends.
+  local name model tr
+  while read -r name model _; do
     [[ -z "$name" || "$name" == \#* ]] && continue
-    local hb="$F/workers/$name.md" st="no heartbeat" age=""
-    if [[ -f "$hb" ]]; then
-      st=$(field "$hb" status)
-      age=$(( ($(date +%s) - $(stat -f %m "$hb")) / 60 ))
-    fi
-    local up=down; grep -qx "$name" <<<"$live" && up=up
-    local flag=""; [[ -n "$age" && "$age" -ge "$STALE_MIN" ]] && flag=" STALE"
-    printf '  %-13s %-6s %-4s %s%s\n' "$name" "$model" "$up" "${age:+${age}m ago: }$st" "$flag"
+    tr=$(grep '"event": "spawned"' "$H/events.jsonl" 2>/dev/null | grep "\"worker\": \"$name\"" | tail -1 | sed -n 's/.*"transcript": "\([^"]*\)".*/\1/p' || true)
+    local age="" holding="" flag=""
+    [[ -f "$tr" ]] && age=$(( ($(date +%s) - $(stat -f %m "$tr")) / 60 ))
+    holding=$(grep -l "^assignee: $name$" "$T"/doing/*.md 2>/dev/null | head -1 || true)
+    [[ -n "$holding" && -n "$age" && "$age" -ge "$STALE_MIN" ]] && flag=" STALE"
+    printf '  %-13s %-6s %-4s %s%s\n' "$name" "$model" "$(grep -qx "$name" <<<"$live" && echo up || echo down)" \
+      "${age:+last active ${age}m ago}${holding:+, on $(tid "$holding")}" "$flag"
   done <"$F/pool.txt"
 }
 
@@ -176,7 +144,6 @@ launch() { # name model cwd prompt-file first-message [port]
   else
     tmux new-session -d -s "$SESSION" -n "$name" -c "$cwd" "$q"
   fi
-  log "launched $name ($model)"
 }
 
 cmd_spawn() { # name (model from pool.txt)
@@ -247,46 +214,25 @@ cmd_merge() { # id : rebase t/<id> onto main, test, fast-forward main
   echo "merged $br"
 }
 
-cmd_shots() { # id -> prints (and creates) the ticket's screenshot folder
-  local id; id=$(printf '%04d' "$((10#${1:?id}))"); mkdir -p "$F/shots/$id"; echo "$F/shots/$id"
-}
-
-cmd_ship() { # push main to GitHub; Actions tests, deploys and smoke-checks it
-  cd "$ROOT"
-  local sha; sha=$(git rev-parse --short main)
-  [[ "$(git rev-parse main)" == "$(git rev-parse origin/main 2>/dev/null || true)" ]] && { echo "origin/main already at $sha"; return; }
-  git push -q origin main && log "pushed main $sha (deploy runs in GitHub Actions)" && ev shipped sha="$sha" && echo "pushed $sha"
-}
-
-cmd_ci() { # status of the latest deploy runs on main
-  cd "$ROOT"
-  gh run list --branch main --workflow deploy.yml --limit 3 \
-    --json databaseId,headSha,status,conclusion,createdAt,url \
-    --jq '.[] | "\(.headSha[0:7])  \(.status)/\(.conclusion // "-")  \(.createdAt)  \(.url)"'
-  echo "failed logs: gh run view <id> --log-failed"
-}
-
 cmd_report() { python3 "$F/report.py" "$H/events.jsonl" "$@"; }
 
-cmd_down() { tmux kill-session -t "$SESSION" 2>/dev/null && log "factory stopped" || echo "not running"; }
+cmd_down() { tmux kill-session -t "$SESSION" 2>/dev/null || echo "not running"; }
 
 usage() {
   cat <<EOF
-factory.sh new "<title>" [class]     file a ticket in inbox/ (or just drop any .md in tickets/inbox/)
-factory.sh status                    tickets by state + worker health
 factory.sh up                        start mayor + pool + a watchdog that restarts anything that dies
-factory.sh report                    per-worker and per-class effectiveness, from history/events.jsonl
 factory.sh down                      stop everything
-factory.sh note <id> "<text>"        append to a ticket's thread
-factory.sh wlog <id> <kind> "<text>" add to a ticket's Work log; kind: call|pivot|issue|skip|risk
-factory.sh calls [--kind K] [--since D]  every Work log entry across tickets (default: judgment calls)
-factory.sh move <id> <state> [note]  states: ${STATES[*]}
-worker/mayor only: claim <worker> <class> | beat <worker> <status> | escalate <id> <why> | spawn <name> | ensure | merge <id> | ship | ci | shots <id>
+factory.sh status                    tickets by state, sessions and who's on what
+factory.sh report [--since D]        per-worker / per-model effectiveness and tokens
+factory.sh new "<title>" [class]     file a ticket in inbox/ with a fresh id (or drop any .md in tickets/inbox/)
+factory.sh move <id> <state> [note]  change a ticket's state (recorded for report); states: ${STATES[*]}
+factory.sh claim <worker> <class>    workers: take the next ready ticket whose dependencies are done
+factory.sh merge <id>                mayor: rebase, test, fast-forward main (closes no-code tickets)
 EOF
 }
 
 c="${1:-}"; shift || true
 case "$c" in
-  new|claim|move|note|escalate|beat|status|spawn|ensure|up|merge|ship|ci|shots|report|wlog|calls|down) "cmd_$c" "$@" ;;
+  new|claim|move|status|spawn|ensure|up|merge|report|down) "cmd_$c" "$@" ;;
   *) usage ;;
 esac
