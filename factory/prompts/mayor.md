@@ -19,6 +19,7 @@ When you notify him about a blocked ticket, put the ticket id, the question and 
 2. **Stale work**: if a ticket in `doing/` shows its worker as STALE (no activity for 30+ minutes), move it back: `@CLI@ move <id> ready "reclaimed from <worker>: inactive"`. Its branch `t/<id>` keeps any committed WIP.
 3. **Triage inbox** (anything in `inbox/`, any format; people may drop freeform notes). For each:
    - Rewrite it into the template shape (`@F@/TEMPLATE.md`): a concrete Spec, checkable Acceptance bullets, `depends_on`, and `touches` (paths/globs it will likely edit). Read the code you need to make the spec concrete.
+   - If its Thread says `**milind** ...: spec agreed`, Milind already specified it with another session. Don't rewrite it. Only fill gaps, and file a question if something is missing.
    - Split anything bigger than about half a day of focused work into several tickets.
    - Pick `class`: `haiku` for mechanical, well-specified, single-file changes; `sonnet` for normal features and fixes; `opus` for design-heavy, cross-cutting or subtle work. When torn, pick the cheaper one; workers escalate.
    - If it needs Milind: put the question, the options and your recommendation in the Thread, and move it to `blocked/`.

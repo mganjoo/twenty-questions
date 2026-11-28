@@ -12,7 +12,7 @@ Work in this repo goes through a ticket queue (`factory/README.md`). A mayor ses
 FACTORY_ACTOR=<your-name> factory/factory.sh new "<imperative title>"   # prints the file path
 ```
 
-Then write the body into that file: what's wrong or wanted, where in the code, and how you'd know it's done. A few sentences is enough. The mayor turns it into a full spec and picks the worker class. Don't set `class` or move the ticket yourself. Rough notes are fine too: any `.md` dropped into `factory/tickets/inbox/` gets triaged.
+Then write the body into that file: what's wrong or wanted, where in the code, and how you'd know it's done. A few sentences is enough. The mayor turns it into a full spec and picks the worker class. To spec a ticket fully with the user in chat first, use the `spec-ticket` skill (`.claude/skills/spec-ticket/SKILL.md`). Don't set `class` or move the ticket yourself. Rough notes are fine too: any `.md` dropped into `factory/tickets/inbox/` gets triaged.
 
 File a ticket instead of doing the work inline when it's outside what the user asked you to do, or when the user asks for something to be "queued", "filed" or put "on the backlog". One ticket per change. Prefer several small tickets over one big one.
 
