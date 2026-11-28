@@ -23,6 +23,8 @@ File a ticket instead of doing the work inline when it's outside what the user a
 - `factory/factory.sh report`: how effective each worker and model has been, from the factory's permanent event history.
 - Ticket files live in `factory/tickets/<state>/`. Read them freely. Change state only through the CLI.
 
+Tickets don't have to be code. A ticket asking a worker to flesh out another ticket, write a spec, or split work into new tickets works the same way.
+
 **How work lands**: each ticket is built on branch `t/<id>` in a worker's worktree (`.worktrees/<name>`). The mayor rebases it onto `main`, reruns `pnpm test && pnpm typecheck`, and fast-forwards local `main`. There are no PRs. After each cycle that merged something, the mayor pushes `main` to GitHub (`factory.sh ship`). GitHub Actions (`.github/workflows/deploy.yml`) then tests it, deploys it to Cloudflare and smoke-checks it. The mayor watches those runs (`factory.sh ci`) and turns failures into tickets. Workers verify user-visible changes with screenshots from a local dev server (`factory/shot.mjs`), saved in `factory/shots/<id>/`.
 
 **If you edit the main checkout directly** while the factory runs, commit promptly. The mayor can't fast-forward `main` over uncommitted changes to the same files.

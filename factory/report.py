@@ -2,7 +2,7 @@
 
 Usage: factory.sh report [--since YYYY-MM-DD]
 
-Per worker: spawns, claims, hand-ins to review, merges (first-try or after bounces),
+Per worker: tokens (from each session's transcript, also split by model and by ticket), spawns, claims, hand-ins to review, merges (first-try or after bounces),
 bounces back from review, failed merges, escalations, blocks, reclaims, and the
 median time from claim to review. Then the same totals per model class.
 """
@@ -88,4 +88,77 @@ for w in workers:
 print("\nby model")
 table([(m, "", by_model[m], by_model_d[m]) for m in sorted(by_model)])
 print("\nmerge rate = merged / claims; first-try = merged without a bounce from review.")
-print("Transcripts: the 'transcript' field of each 'spawned' event in history/events.jsonl.")
+
+# ---- token usage, read from each spawned session's transcript (+ its subagents) ----
+import glob
+import os
+
+TOK = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"]
+
+# When was each worker holding which ticket? (claim -> it left doing/)
+holding = defaultdict(list)  # worker -> [(start, end, ticket)]
+open_claim = {}
+for e in events:
+    if e["event"] == "claimed":
+        open_claim[e["worker"]] = (e["ts"], e["ticket"])
+    elif e["event"] in ("moved", "escalated") and e.get("assignee") in open_claim:
+        if e["event"] == "escalated" or e.get("from") == "doing":
+            start, t = open_claim.pop(e["assignee"])
+            holding[e["assignee"]].append((start, e["ts"], t))
+for w, (start, t) in open_claim.items():
+    holding[w].append((start, "9999", t))
+
+
+def ticket_at(worker, ts):
+    for a, b, t in holding.get(worker, []):
+        if a <= ts <= b:
+            return t
+    return "(idle/overhead)"
+
+
+by_session = defaultdict(lambda: defaultdict(int))
+by_ticket = defaultdict(lambda: defaultdict(int))
+for e in events:
+    if e["event"] != "spawned" or not e.get("transcript"):
+        continue
+    w, tr = e["worker"], e["transcript"]
+    files = [tr] + glob.glob(os.path.join(tr[:-6], "**", "*.jsonl"), recursive=True)
+    seen = set()
+    for f in files:
+        if not os.path.exists(f):
+            continue
+        for line in open(f):
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            m = d.get("message")
+            if not isinstance(m, dict) or not m.get("usage") or m.get("id") in seen:
+                continue
+            seen.add(m.get("id"))
+            ts = datetime.fromisoformat(d["timestamp"].replace("Z", "+00:00")).astimezone().isoformat(timespec="seconds")
+            for k in TOK:
+                v = m["usage"].get(k) or 0
+                by_session[(w, model_of.get(w, "?"))][k] += v
+                by_ticket[ticket_at(w, ts)][k] += v
+
+
+def k(n):
+    return f"{n / 1000:.0f}k" if n < 10**6 else f"{n / 10**6:.1f}M"
+
+
+def usage_table(title, rows):
+    print(f"\n{title}")
+    print(f"{'':22}{'input':>9}{'cache wr':>10}{'cache rd':>10}{'output':>9}")
+    for name, u in rows:
+        print(f"{name:22}" + "".join(f"{k(u[c]):>{wd}}" for c, wd in zip(TOK, (9, 10, 10, 9))))
+
+
+if by_session:
+    usage_table("tokens by worker", [(f"{w} ({m})", u) for (w, m), u in sorted(by_session.items())])
+    per_model = defaultdict(lambda: defaultdict(int))
+    for (w, m), u in by_session.items():
+        for c in TOK:
+            per_model[m][c] += u[c]
+    usage_table("tokens by model", sorted(per_model.items()))
+    usage_table("tokens by ticket (mayor and idle time count as overhead)", sorted(by_ticket.items()))

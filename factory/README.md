@@ -3,7 +3,7 @@
 A mayor session triages a queue of markdown tickets, and a pool of worker sessions (1 Opus, 2 Sonnet, 2 Haiku) claims and implements them. Finished work is rebased, tested and fast-forwarded onto `main` one ticket at a time. After every cycle that merges something, the mayor pushes `main` to GitHub, where Actions tests it, deploys it to Cloudflare and smoke-checks it. The mayor watches those runs and files tickets for failures. Workers attach screenshots from their own local dev server (`shot.mjs`, one port per worker in `pool.txt`) to every user-visible change. Nothing spends money.
 
 ```sh
-factory/factory.sh mayor           # start (mayor then spawns the pool from pool.txt)
+factory/factory.sh up              # start mayor + pool + watchdog (restarts anything that dies)
 tmux attach -t factory             # watch; ctrl-b w to pick a session
 factory/factory.sh status          # queue + worker health
 factory/factory.sh new "<title>"   # file a ticket (or drop any .md into tickets/inbox/)
@@ -17,10 +17,10 @@ factory/factory.sh down            # stop everything
 | state   | meaning                                                                 |
 |---------|-------------------------------------------------------------------------|
 | inbox   | filed by anyone, any format; the mayor rewrites it into a spec           |
-| ready   | specified, class-tagged (`haiku`/`sonnet`/`opus`), free of deps/overlaps |
+| ready   | specified and class-tagged; claimable once its `depends_on` are done     |
 | doing   | claimed by a worker (claim = atomic `mv`, so no double claims)           |
-| review  | committed on branch `t/NNNN`, waiting for the mayor to merge             |
-| blocked | waiting on another ticket, or on a question for you (in the Thread)      |
+| review  | finished (code on branch `t/NNNN`, if any), waiting for the mayor        |
+| blocked | waiting on you: a question in the Thread, or something only you can run  |
 | done    | merged to `main`                                                         |
 
 To answer a question, add a line to the ticket's Thread: `factory/factory.sh note <id> "..."`. The mayor picks it up on its next cycle. It sends a push notification when something is waiting on you.

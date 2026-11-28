@@ -58,10 +58,18 @@ cmd_new() { # title [class]
   done
 }
 
+deps_done() { # ticket -> success if every depends_on id is in done/
+  local d
+  for d in $(field "$1" depends_on | grep -oE '[0-9]+' || true); do
+    ls "$T"/done/"$(printf '%04d' "$((10#$d))")"-*.md >/dev/null 2>&1 || return 1
+  done
+}
+
 cmd_claim() { # worker class -> prints path of claimed ticket, exit 1 if none
   local who="${1:?worker}" class="${2:?class}"
   for f in $(ls "$T"/ready/*.md 2>/dev/null | sort); do
     [[ "$(field "$f" class)" == "$class" ]] || continue
+    deps_done "$f" || continue
     local dest="$T/doing/$(basename "$f")"
     if mv "$f" "$dest" 2>/dev/null; then   # rename is atomic: only one claimer wins
       set_field "$dest" assignee "$who"
@@ -109,13 +117,17 @@ cmd_status() {
     if [[ "$s" != done ]]; then
       for f in "${files[@]}"; do
         local a; a=$(field "$f" assignee)
-        printf '\n         %s [%s]%s' "$(basename "$f" .md)" "$(field "$f" class)" "${a:+ @$a}"
+        local w=""; [[ "$s" == ready ]] && ! deps_done "$f" && w=" (waiting on $(field "$f" depends_on))"
+        printf '\n         %s [%s]%s%s' "$(basename "$f" .md)" "$(field "$f" class)" "${a:+ @$a}" "$w"
       done
     fi
     echo
   done
-  echo; echo "workers (tmux session '$SESSION'):"
+  echo; echo "sessions (tmux session '$SESSION'):"
   local live; live=$(running)
+  local x; for x in mayor watchdog; do
+    printf '  %-13s %-6s %s\n' "$x" "" "$(grep -qx "$x" <<<"$live" && echo up || echo down)"
+  done
   while read -r name model _port; do
     [[ -z "$name" || "$name" == \#* ]] && continue
     local hb="$F/workers/$name.md" st="no heartbeat" age=""
@@ -162,15 +174,37 @@ cmd_spawn() { # name (model from pool.txt)
   launch "$name" "$model" "$wt" "$F/prompts/worker.md" "/loop Run one worker cycle as described in your system prompt." "$port"
 }
 
-cmd_mayor() {
-  grep -qx mayor <<<"$(running)" && { echo "mayor already running; tmux attach -t $SESSION"; return; }
-  launch mayor opus "$ROOT" "$F/prompts/mayor.md" "/loop Run one mayor cycle as described in your system prompt."
-  echo "mayor started. watch: tmux attach -t $SESSION"
+cmd_ensure() { # start whatever in the roster (mayor + pool.txt) isn't running; idempotent
+  local lock="$F/workers/.ensure.lock"   # one ensure at a time (the watchdog and a human can race)
+  [[ -d "$lock" && -n "$(find "$lock" -maxdepth 0 -mmin +10)" ]] && rmdir "$lock"
+  mkdir "$lock" 2>/dev/null || return 0
+  _ensure; rmdir "$lock"
+}
+_ensure() {
+  local live; live=$(running)
+  grep -qx mayor <<<"$live" ||
+    launch mayor opus "$ROOT" "$F/prompts/mayor.md" "/loop Run one mayor cycle as described in your system prompt."
+  local name
+  while read -r -u 3 name _; do   # fd 3: spawn runs pnpm/tmux, which must not eat the loop's input
+    [[ -z "$name" || "$name" == \#* ]] && continue
+    grep -qx "$name" <<<"$live" || cmd_spawn "$name"
+  done 3<"$F/pool.txt"
+}
+
+cmd_up() { # start the roster plus a watchdog window that re-runs ensure every 5 minutes
+  cmd_ensure
+  grep -qx watchdog <<<"$(running)" ||
+    tmux new-window -d -t "$SESSION" -n watchdog -c "$ROOT" \
+      "while true; do FACTORY_ACTOR=watchdog '$F/factory.sh' ensure; sleep 300; done"
+  echo "factory up. watch: tmux attach -t $SESSION"
 }
 
 cmd_merge() { # id : rebase t/<id> onto main, test, fast-forward main
   local id; id=$(printf '%04d' "$((10#$1))"); local br="t/$id" mw="$ROOT/.worktrees/merge"
-  git -C "$ROOT" rev-parse -q --verify "$br" >/dev/null || die "no branch $br"
+  if ! git -C "$ROOT" rev-parse -q --verify "$br" >/dev/null; then  # no code change: nothing to merge
+    ev merged ticket="$id" sha="" commits=0 lines=0
+    cmd_move "$id" done "closed (no code change)"; echo "closed $id (no branch)"; return
+  fi
   if [[ ! -d "$mw" ]]; then
     git -C "$ROOT" worktree add -q --detach "$mw" main
     (cd "$mw" && pnpm install --frozen-lockfile --silent)
@@ -222,17 +256,17 @@ usage() {
   cat <<EOF
 factory.sh new "<title>" [class]     file a ticket in inbox/ (or just drop any .md in tickets/inbox/)
 factory.sh status                    tickets by state + worker health
-factory.sh mayor                     start the mayor (it spawns the pool)
+factory.sh up                        start mayor + pool + a watchdog that restarts anything that dies
 factory.sh report                    per-worker and per-class effectiveness, from history/events.jsonl
 factory.sh down                      stop everything
 factory.sh note <id> "<text>"        append to a ticket's thread
 factory.sh move <id> <state> [note]  states: ${STATES[*]}
-worker/mayor only: claim <worker> <class> | beat <worker> <status> | escalate <id> <why> | spawn <name> | merge <id> | ship | ci | shots <id>
+worker/mayor only: claim <worker> <class> | beat <worker> <status> | escalate <id> <why> | spawn <name> | ensure | merge <id> | ship | ci | shots <id>
 EOF
 }
 
 c="${1:-}"; shift || true
 case "$c" in
-  new|claim|move|note|escalate|beat|status|spawn|mayor|merge|ship|ci|shots|report|down) "cmd_$c" "$@" ;;
+  new|claim|move|note|escalate|beat|status|spawn|ensure|up|merge|ship|ci|shots|report|down) "cmd_$c" "$@" ;;
   *) usage ;;
 esac
