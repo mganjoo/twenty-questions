@@ -18,6 +18,19 @@ for s in "${STATES[@]}"; do mkdir -p "$T/$s"; done
 die() { echo "factory: $*" >&2; exit 1; }
 now() { date '+%Y-%m-%d %H:%M'; }
 log() { echo "$(now) [$ACTOR] $*" >>"$F/log.md"; }
+H="$F/history"; mkdir -p "$H"
+ev() { # event [key=value ...] -> one JSON line in history/events.jsonl (kept forever, for analysis)
+  python3 - "$ACTOR" "$@" >>"$H/events.jsonl" <<'PYEV'
+import json, sys, datetime
+actor, event, *kv = sys.argv[1:]
+d = {"ts": datetime.datetime.now().astimezone().isoformat(timespec="seconds"), "actor": actor, "event": event}
+for x in kv:
+    k, _, v = x.partition("=")
+    d[k] = v
+print(json.dumps(d))
+PYEV
+}
+tid() { basename "$1" .md | cut -c1-4; }
 
 find_ticket() { # id -> path
   local id; id=$(printf '%04d' "$((10#$1))")
@@ -40,7 +53,7 @@ cmd_new() { # title [class]
     local p="$T/inbox/$id-$slug.md"
     if (set -o noclobber; ID=$id TITLE=$title CLASS=$class BY=$ACTOR DATE=$(now) \
           perl -pe 's/\@(ID|TITLE|CLASS|BY|DATE)\@/$ENV{$1}/g' "$F/TEMPLATE.md" >"$p") 2>/dev/null; then
-      log "filed $id $title"; echo "$p"; return
+      log "filed $id $title"; ev filed ticket="$id" title="$title"; echo "$p"; return
     fi
   done
 }
@@ -54,6 +67,7 @@ cmd_claim() { # worker class -> prints path of claimed ticket, exit 1 if none
       set_field "$dest" assignee "$who"
       ACTOR=$who add_note "$dest" "claimed"
       ACTOR=$who log "claimed $(basename "$f" .md)"
+      ACTOR=$who ev claimed ticket="$(tid "$f")" class="$class" worker="$who"
       echo "$dest"; return 0
     fi
   done
@@ -63,6 +77,8 @@ cmd_claim() { # worker class -> prints path of claimed ticket, exit 1 if none
 cmd_move() { # id state [note]
   local p; p=$(find_ticket "$1"); local s="${2:?state}"
   [[ " ${STATES[*]} " == *" $s "* ]] || die "bad state $s"
+  local from; from=$(basename "$(dirname "$p")")
+  ev moved ticket="$(tid "$p")" from="$from" to="$s" class="$(field "$p" class)" assignee="$(field "$p" assignee)" note="${3:-}"
   [[ -n "${3:-}" ]] && add_note "$p" "$3"
   [[ "$s" == ready || "$s" == inbox ]] && set_field "$p" assignee ""
   mv "$p" "$T/$s/"
@@ -74,6 +90,7 @@ cmd_note() { local p; p=$(find_ticket "$1"); add_note "$p" "${2:?text}"; }
 cmd_escalate() { # id reason
   local p; p=$(find_ticket "$1"); local c; c=$(field "$p" class)
   case "$c" in haiku) c=sonnet ;; sonnet) c=opus ;; *) die "can't escalate past $c" ;; esac
+  ev escalated ticket="$(tid "$p")" from_class="$(field "$p" class)" to_class="$c" assignee="$(field "$p" assignee)" reason="${2:-}"
   set_field "$p" class "$c"
   cmd_move "$1" ready "escalated to $c: ${2:-}"
 }
@@ -99,7 +116,7 @@ cmd_status() {
   done
   echo; echo "workers (tmux session '$SESSION'):"
   local live; live=$(running)
-  while read -r name model; do
+  while read -r name model _port; do
     [[ -z "$name" || "$name" == \#* ]] && continue
     local hb="$F/workers/$name.md" st="no heartbeat" age=""
     if [[ -f "$hb" ]]; then
@@ -114,10 +131,15 @@ cmd_status() {
 
 launch() { # name model cwd prompt-file first-message [port]
   local name=$1 model=$2 cwd=$3 pfile=$4 first=$5 port=${6:-}
-  local sys; sys="$(sed -e "s|@NAME@|$name|g" -e "s|@MODEL@|$model|g" -e "s|@CLI@|$F/factory.sh|g" \
+  local sys; sys="$(sed -e "s|@NAME@|$name|g" -e "s|@MODEL@|$model|g" -e "s|@CLASS@|$model|g" -e "s|@CLI@|$F/factory.sh|g" \
                         -e "s|@ROOT@|$ROOT|g" -e "s|@F@|$F|g" -e "s|@PORT@|$port|g" "$pfile")"
+  local sid; sid=$(uuidgen | tr 'A-Z' 'a-z')
   local cmd=(env FACTORY_ACTOR="$name" claude --model "$model" --permission-mode auto -n "$name"
-             --append-system-prompt "$sys" "$first")
+             --session-id "$sid" --append-system-prompt "$sys" "$first")
+  # Every worker instance is recorded so its work can be analyzed later (factory.sh report).
+  ev spawned worker="$name" model="$model" session="$sid" cwd="$cwd" port="$port" \
+     transcript="$HOME/.claude/projects/$(echo "$cwd" | tr '/.' '--')/$sid.jsonl" \
+     prompt="$(basename "$pfile")" prompt_sha="$(git -C "$ROOT" hash-object "$pfile")" main="$(git -C "$ROOT" rev-parse --short main)"
   local q; q=$(printf '%q ' "${cmd[@]}")
   if tmux has-session -t "$SESSION" 2>/dev/null; then
     tmux new-window -d -t "$SESSION" -n "$name" -c "$cwd" "$q"
@@ -155,15 +177,19 @@ cmd_merge() { # id : rebase t/<id> onto main, test, fast-forward main
   fi
   cd "$mw"
   git checkout -q --detach "$br"
-  if ! git rebase -q main; then git rebase --abort; echo "CONFLICT rebasing $br onto main"; exit 2; fi
+  if ! git rebase -q main; then git rebase --abort; ev merge_failed ticket="$id" reason=conflict; echo "CONFLICT rebasing $br onto main"; exit 2; fi
   git diff --quiet main HEAD -- pnpm-lock.yaml || pnpm install --frozen-lockfile --silent
   if ! { pnpm -s test && pnpm -s typecheck; } >"$F/workers/merge-$id.out" 2>&1; then
+    ev merge_failed ticket="$id" reason=checks
     tail -40 "$F/workers/merge-$id.out"; echo "CHECKS FAILED for $br (full output: $F/workers/merge-$id.out)"; exit 3
   fi
   local head; head=$(git rev-parse HEAD)
   git checkout -q --detach main
   git -C "$ROOT" merge -q --ff-only "$head" || { echo "fast-forward of main failed (main checkout dirty or moved?)"; exit 4; }
   git -C "$ROOT" branch -q -D "$br" || true
+  ev merged ticket="$id" sha="$(git -C "$ROOT" rev-parse --short HEAD)" \
+     commits="$(git -C "$ROOT" rev-list --count "$(git -C "$ROOT" rev-parse HEAD@{1})..HEAD")" \
+     lines="$(git -C "$ROOT" diff --shortstat HEAD@{1} HEAD | tr -d ',' | awk '{print $4+$6}')"
   rm -f "$F/workers/merge-$id.out"
   cmd_move "$id" done "merged to main as $(git -C "$ROOT" rev-parse --short HEAD)"
   echo "merged $br"
@@ -177,7 +203,7 @@ cmd_ship() { # push main to GitHub; Actions tests, deploys and smoke-checks it
   cd "$ROOT"
   local sha; sha=$(git rev-parse --short main)
   [[ "$(git rev-parse main)" == "$(git rev-parse origin/main 2>/dev/null || true)" ]] && { echo "origin/main already at $sha"; return; }
-  git push -q origin main && log "pushed main $sha (deploy runs in GitHub Actions)" && echo "pushed $sha"
+  git push -q origin main && log "pushed main $sha (deploy runs in GitHub Actions)" && ev shipped sha="$sha" && echo "pushed $sha"
 }
 
 cmd_ci() { # status of the latest deploy runs on main
@@ -188,6 +214,8 @@ cmd_ci() { # status of the latest deploy runs on main
   echo "failed logs: gh run view <id> --log-failed"
 }
 
+cmd_report() { python3 "$F/report.py" "$H/events.jsonl" "$@"; }
+
 cmd_down() { tmux kill-session -t "$SESSION" 2>/dev/null && log "factory stopped" || echo "not running"; }
 
 usage() {
@@ -195,6 +223,7 @@ usage() {
 factory.sh new "<title>" [class]     file a ticket in inbox/ (or just drop any .md in tickets/inbox/)
 factory.sh status                    tickets by state + worker health
 factory.sh mayor                     start the mayor (it spawns the pool)
+factory.sh report                    per-worker and per-class effectiveness, from history/events.jsonl
 factory.sh down                      stop everything
 factory.sh note <id> "<text>"        append to a ticket's thread
 factory.sh move <id> <state> [note]  states: ${STATES[*]}
@@ -204,6 +233,6 @@ EOF
 
 c="${1:-}"; shift || true
 case "$c" in
-  new|claim|move|note|escalate|beat|status|spawn|mayor|merge|ship|ci|shots|down) "cmd_$c" "$@" ;;
+  new|claim|move|note|escalate|beat|status|spawn|mayor|merge|ship|ci|shots|report|down) "cmd_$c" "$@" ;;
   *) usage ;;
 esac

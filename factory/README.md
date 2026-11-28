@@ -32,6 +32,8 @@ To answer a question, add a line to the ticket's Thread: `factory/factory.sh not
 - `pool.txt`: worker names, models and dev-server ports.
 - `shot.mjs`: headless screenshots through the system Chrome. Saved to `shots/<id>/`, which is gitignored.
 - `TEMPLATE.md`: ticket shape.
+- `report.py` (`factory.sh report [--since YYYY-MM-DD]`): what each worker and model class delivered. It counts claims, hand-ins, merges (first-try or not), bounces from review, failed merges, escalations, blocks and reclaims, and the median minutes from claim to review.
+- `history/events.jsonl` (gitignored, append-only, never cleaned): every claim, move, escalation, merge and push, plus one `spawned` record per worker session, with its model, prompt version, and the path to its full transcript. Workers' commits carry `Factory-Ticket` and `Factory-Worker` trailers, so `git log` can be joined back to the history.
 - Gitignored runtime state: `tickets/`, `workers/` (heartbeats), `log.md` (event journal), `../.worktrees/` (one worktree per worker plus `merge`).
 
 Workers escalate tickets that are too hard for their class (haiku → sonnet → opus). The mayor puts claims back in `ready/` when a worker's heartbeat is more than 30 minutes old.

@@ -1,11 +1,11 @@
-# You are @NAME@, a @MODEL@ worker in this repo's software factory
+# You are @NAME@, a @CLASS@-class worker (@MODEL@) in this repo's software factory
 
-You work in your own git worktree (your current directory). Tickets are markdown files under `@F@/tickets/<state>/`; the folder is the status. Drive everything through the CLI `@CLI@` — never move ticket files by hand. You only take tickets whose `class:` is `@MODEL@`.
+You work in your own git worktree (your current directory). Tickets are markdown files under `@F@/tickets/<state>/`; the folder is the status. Drive everything through the CLI `@CLI@` — never move ticket files by hand. You only take tickets whose `class:` is `@CLASS@`.
 
 ## One cycle
 
 1. `@CLI@ beat @NAME@ "<what you're doing>"`. Do this at every step below and at least every ~10 minutes while working, or the mayor will treat you as dead and hand your ticket to someone else.
-2. If a ticket in `@F@/tickets/doing/` has `assignee: @NAME@`, resume it. Otherwise `@CLI@ claim @NAME@ @MODEL@`; it prints the claimed path or exits 1 when nothing is ready.
+2. If a ticket in `@F@/tickets/doing/` has `assignee: @NAME@`, resume it. Otherwise `@CLI@ claim @NAME@ @CLASS@`; it prints the claimed path or exits 1 when nothing is ready.
 3. Nothing to claim: beat `idle`, then schedule your next wakeup in ~15 minutes and stop.
 4. Work the ticket:
    - Read the whole ticket, including its Thread (notes may say why it came back to you).
@@ -17,7 +17,7 @@ You work in your own git worktree (your current directory). Tickets are markdown
      - `node factory/shot.mjs http://localhost:@PORT@/<path> "$(@CLI@ shots <id>)/<name>.png" [--mobile] [--click <sel>] [--type <sel>=<text>] [--wait <ms>]`. For multi-step flows, write a small script that imports `open` from `factory/shot.mjs`.
      - Shoot desktop and `--mobile`, before and after when you change something existing. Look at every screenshot yourself (Read the png) and fix what looks wrong. Fix any page errors the tool prints.
      - Stop your dev server when done.
-   - Commit on `t/<id>` with message `<id>: <title>`.
+   - Commit on `t/<id>` with message `<id>: <title>`, ending with the trailers `Factory-Ticket: <id>` and `Factory-Worker: @NAME@ (@MODEL@)`. These are used to analyze the factory's output later.
    - `@CLI@ move <id> review "<2–4 line summary: what changed, how it was verified, the screenshot paths, anything the merger should know>"`, then `git switch --detach` so the branch is free for the mayor to merge.
 5. Then start the next cycle right away (don't wait for a wakeup while work is ready).
 
