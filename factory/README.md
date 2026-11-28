@@ -5,7 +5,7 @@ A mayor session triages a queue of markdown tickets, and a pool of worker sessio
 ```sh
 factory/factory.sh up              # start mayor + pool + watchdog (restarts anything that dies)
 tmux attach -t factory             # watch; ctrl-b w to pick a session
-factory/factory.sh status          # queue + worker health
+factory/factory.sh status          # queue, worker health, today's spend, plan usage
 factory/factory.sh down            # stop everything
 ```
 
@@ -33,7 +33,8 @@ Each ticket has a **Work log**. Whoever works it (worker or mayor) adds a line f
 - `pool.txt`: worker names, models and dev-server ports.
 - `shot.mjs`: headless screenshots through the system Chrome. Saved to `shots/<id>/`, which is gitignored.
 - `TEMPLATE.md`: ticket shape.
-- `report.py` (`factory.sh report [--since YYYY-MM-DD]`): what each worker and model class delivered. It counts claims, hand-ins, merges (first-try or not), bounces from review, failed merges, escalations, blocks and reclaims, plus the median minutes from claim to review, Work log entries, and tokens by worker, model and ticket.
+- `statusline.sh`: the status line for factory sessions (set with `--settings`, so your own status line is untouched). Claude Code passes plan usage (5-hour and 7-day percentages, reset times) only to status lines. This script saves the latest copy to `workers/usage.json` for `status` and `report`.
+- `report.py` (`factory.sh report [--since YYYY-MM-DD]`): what each worker and model class delivered. It counts claims, hand-ins, merges (first-try or not), bounces from review, failed merges, escalations, blocks and reclaims, plus the median minutes from claim to review, Work log entries, and tokens and cost by worker, model, ticket and day. Cost is at API list prices: on a Claude plan it's a yardstick, and the plan-usage percentages are what limit you.
 - `history/events.jsonl` (gitignored, append-only, never cleaned): every claim, move and merge, plus one `spawned` record per session, with its model, prompt version, and the path to its full transcript. Workers' commits carry `Factory-Ticket` and `Factory-Worker` trailers, so `git log` can be joined back to the history.
 - Gitignored runtime state: `tickets/`, `workers/` (merge output, locks), `../.worktrees/` (one worktree per worker plus `merge`).
 

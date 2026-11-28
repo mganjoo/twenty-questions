@@ -105,6 +105,7 @@ cmd_status() {
     fi
     echo
   done
+  echo; python3 "$F/report.py" "$H/events.jsonl" --brief
   echo; echo "sessions (tmux session '$SESSION'):"
   local live; live=$(running)
   local x; for x in mayor watchdog; do
@@ -130,7 +131,8 @@ launch() { # name model cwd prompt-file first-message [port]
                         -e "s|@ROOT@|$ROOT|g" -e "s|@F@|$F|g" -e "s|@PORT@|$port|g" "$pfile")"
   local sid; sid=$(uuidgen | tr 'A-Z' 'a-z')
   local cmd=(env FACTORY_ACTOR="$name" claude --model "$model" --permission-mode auto -n "$name"
-             --session-id "$sid" --append-system-prompt "$sys")
+             --session-id "$sid" --append-system-prompt "$sys"
+             --settings "{\"statusLine\":{\"type\":\"command\",\"command\":\"$F/statusline.sh\",\"refreshInterval\":60}}")
   # The mayor is reachable from the Claude app / claude.ai, so Milind can answer it in chat.
   [[ "$name" == mayor ]] && cmd+=(--remote-control "twenty-questions mayor")
   cmd+=("$first")

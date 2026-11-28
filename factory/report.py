@@ -18,8 +18,12 @@ since = args[args.index("--since") + 1] if "--since" in args else ""
 try:
     events = [json.loads(l) for l in open(path) if l.strip()]
 except FileNotFoundError:
-    sys.exit("no history yet")
+    sys.exit("" if "--brief" in args else "no history yet")
 events = [e for e in events if e["ts"] >= since]
+
+real_stdout = sys.stdout
+if "--brief" in args:  # only the one-line spend summary at the end
+    sys.stdout = open(__import__("os").devnull, "w")
 
 model_of = {}
 stats = defaultdict(lambda: defaultdict(int))
@@ -108,11 +112,37 @@ if wl:
     for w in sorted(wl):
         print(f"{w:16}" + "".join(f"{wl[w][k]:>7}" for k in kinds))
 
-# ---- token usage, read from each spawned session's transcript (+ its subagents) ----
+# ---- token usage and cost, read from each spawned session's transcript (+ its subagents) ----
 import glob
 import os
 
-TOK = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"]
+TOK = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens", "usd"]
+
+# API list prices, $ per million tokens (claude-api skill, cached 2026-11-03). On a Claude plan this is
+# what the same work would cost on the API, a yardstick, not a bill. Cache writes: 1.25x input (5 min
+# TTL), 2x (1 h). Haiku 5.5 is $0.50 / $2.50 when the prompt exceeds 100K tokens.
+PRICE = {  # model id prefix -> (input, output, cache read)
+    "claude-opus-5-5": (4.00, 20.00, 0.20),
+    "claude-sonnet-5-5": (2.00, 10.00, 0.10),
+    "claude-haiku-5-5": (0.10, 0.50, 0.01),
+}
+
+
+def cost(model, u):
+    p = next((v for key, v in PRICE.items() if (model or "").startswith(key)), None)
+    if not p:
+        return 0.0
+    inp, out, rd = p
+    cc = u.get("cache_creation") or {}
+    w5 = cc.get("ephemeral_5m_input_tokens", 0) or 0
+    w1 = cc.get("ephemeral_1h_input_tokens", 0) or 0
+    if not cc:
+        w5 = u.get("cache_creation_input_tokens") or 0
+    prompt = (u.get("input_tokens") or 0) + w5 + w1 + (u.get("cache_read_input_tokens") or 0)
+    scale = 5.0 if model.startswith("claude-haiku-5-5") and prompt > 100_000 else 1.0
+    return scale * ((u.get("input_tokens") or 0) * inp + w5 * inp * 1.25 + w1 * inp * 2
+                    + (u.get("cache_read_input_tokens") or 0) * rd + (u.get("output_tokens") or 0) * out) / 1e6
+
 
 # When was each worker holding which ticket? (claim -> it left doing/)
 holding = defaultdict(list)  # worker -> [(start, end, ticket)]
@@ -135,8 +165,12 @@ def ticket_at(worker, ts):
     return "(idle/overhead)"
 
 
-by_session = defaultdict(lambda: defaultdict(int))
-by_ticket = defaultdict(lambda: defaultdict(int))
+now = datetime.now().astimezone()
+today, hour_ago = now.date().isoformat(), (now - __import__("datetime").timedelta(hours=1)).isoformat(timespec="seconds")
+by_session = defaultdict(lambda: defaultdict(float))
+by_ticket = defaultdict(lambda: defaultdict(float))
+by_day = defaultdict(lambda: defaultdict(float))
+last_hour = defaultdict(float)
 for e in events:
     if e["event"] != "spawned" or not e.get("transcript"):
         continue
@@ -156,28 +190,70 @@ for e in events:
                 continue
             seen.add(m.get("id"))
             ts = datetime.fromisoformat(d["timestamp"].replace("Z", "+00:00")).astimezone().isoformat(timespec="seconds")
-            for k in TOK:
-                v = m["usage"].get(k) or 0
-                by_session[(w, model_of.get(w, "?"))][k] += v
-                by_ticket[ticket_at(w, ts)][k] += v
+            u = dict(m["usage"], usd=cost(m.get("model"), m["usage"]))
+            for c in TOK:
+                v = u.get(c) or 0
+                by_session[(w, model_of.get(w, "?"))][c] += v
+                by_ticket[ticket_at(w, ts)][c] += v
+                by_day[ts[:10]][c] += v
+                if ts >= hour_ago:
+                    last_hour[c] += v
 
 
 def k(n):
     return f"{n / 1000:.0f}k" if n < 10**6 else f"{n / 10**6:.1f}M"
 
 
+def plan_usage():
+    """Plan quota from the latest status-line JSON a factory session saved (factory/statusline.sh)."""
+    f = os.path.join(os.path.dirname(os.path.abspath(__file__)), "workers", "usage.json")
+    try:
+        r = json.load(open(f)).get("rate_limits") or {}
+        age = int((now.timestamp() - os.path.getmtime(f)) / 60)
+    except (OSError, ValueError):
+        return "plan usage: not reported yet (appears once a factory session has made a request)"
+    parts = []
+    for key, name in (("five_hour", "5h"), ("seven_day", "7d")):
+        w = r.get(key)
+        if not w or w.get("resets_at", 0) < now.timestamp():
+            parts.append(f"{name} window reset")
+            continue
+        resets = datetime.fromtimestamp(w["resets_at"]).astimezone()
+        when = resets.strftime("%H:%M") if resets.date() == now.date() else resets.strftime("%a %H:%M")
+        parts.append(f"{name} {w['used_percentage']:.0f}% used (resets {when})")
+    return "plan usage: " + ", ".join(parts) + f"  [as of {age}m ago]"
+
+
+def spend_line():
+    t = by_day.get(today, {})
+    return (f"spend today ${t.get('usd', 0):.2f} API-equivalent ({k(t.get('output_tokens', 0))} out), "
+            f"last hour ${last_hour['usd']:.2f}")
+
+
+if "--brief" in args:  # two lines for factory.sh status
+    sys.stdout = real_stdout
+    print(spend_line())
+    print(plan_usage())
+    sys.exit()
+
+
 def usage_table(title, rows):
     print(f"\n{title}")
-    print(f"{'':22}{'input':>9}{'cache wr':>10}{'cache rd':>10}{'output':>9}")
+    print(f"{'':22}{'input':>9}{'cache wr':>10}{'cache rd':>10}{'output':>9}{'$ API':>9}")
     for name, u in rows:
-        print(f"{name:22}" + "".join(f"{k(u[c]):>{wd}}" for c, wd in zip(TOK, (9, 10, 10, 9))))
+        print(f"{name:22}" + "".join(f"{k(u[c]):>{wd}}" for c, wd in zip(TOK[:4], (9, 10, 10, 9)))
+              + f"{u['usd']:>9.2f}")
 
 
 if by_session:
     usage_table("tokens by worker", [(f"{w} ({m})", u) for (w, m), u in sorted(by_session.items())])
-    per_model = defaultdict(lambda: defaultdict(int))
+    per_model = defaultdict(lambda: defaultdict(float))
     for (w, m), u in by_session.items():
         for c in TOK:
             per_model[m][c] += u[c]
     usage_table("tokens by model", sorted(per_model.items()))
     usage_table("tokens by ticket (mayor and idle time count as overhead)", sorted(by_ticket.items()))
+    usage_table("tokens by day", sorted(by_day.items()))
+    print("\n$ API = what these tokens would cost at API list prices; on a Claude plan it's a yardstick, not a bill.")
+print("\n" + spend_line())
+print(plan_usage())
