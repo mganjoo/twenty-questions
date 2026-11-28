@@ -7,7 +7,7 @@ set -euo pipefail
 ROOT="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"
 F="$ROOT/factory"
 T="$F/tickets"
-STATES=(inbox ready doing review blocked done)
+STATES=(draft inbox ready doing review blocked done)
 SESSION=factory
 ACTOR="${FACTORY_ACTOR:-${USER:-someone}}"
 STALE_MIN=30
@@ -60,10 +60,10 @@ cmd_new() { # title [class]
   while :; do
     local max; max=$(ls "$T"/*/ 2>/dev/null | grep -oE '^[0-9]{4}' | sort -n | tail -1 || true)
     local id; id=$(printf '%04d' $((10#${max:-0} + 1)))
-    local p="$T/inbox/$id-$slug.md"
+    local p="$T/draft/$id-$slug.md"
     if (set -o noclobber; ID=$id TITLE=$title CLASS=$class BY=$ACTOR DATE=$(now) \
           perl -pe 's/\@(ID|TITLE|CLASS|BY|DATE)\@/$ENV{$1}/g' "$F/TEMPLATE.md" >"$p") 2>/dev/null; then
-      ev filed ticket="$id" title="$title"; wake mayor; echo "$p"; return
+      ev filed ticket="$id" title="$title"; echo "$p"; return
     fi
   done
 }
@@ -99,7 +99,7 @@ cmd_move() { # id state [note]
   [[ -n "${3:-}" ]] && add_note "$p" "$3"
   [[ "$s" == ready || "$s" == inbox ]] && set_field "$p" assignee ""
   mv "$p" "$T/$s/"
-  case "$s" in ready|done) wake ;; review|blocked) wake mayor ;; esac
+  case "$s" in ready|done) wake ;; inbox|review|blocked) wake mayor ;; esac
   return 0
 }
 
@@ -272,7 +272,7 @@ factory.sh up                        start the watchdog; the mayor and workers w
 factory.sh down                      stop everything
 factory.sh status                    tickets by state, sessions and who's on what
 factory.sh report [--since D]        per-worker / per-model effectiveness and tokens
-factory.sh new "<title>" [class]     file a ticket in inbox/ with a fresh id (or drop any .md in tickets/inbox/)
+factory.sh new "<title>" [class]     start a ticket in draft/ (fresh id); write it, then `move <id> inbox` to submit
 factory.sh move <id> <state> [note]  change a ticket's state (recorded for report); states: ${STATES[*]}
 factory.sh claim <worker> <class>    workers: take the next ready ticket whose dependencies are done
 factory.sh merge <id>                mayor: rebase, test, fast-forward main (closes no-code tickets)

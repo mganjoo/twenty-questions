@@ -1,6 +1,6 @@
 # Factory
 
-A mayor session triages a queue of markdown tickets, and a pool of workers (up to 1 Opus, 2 Sonnet, 2 Haiku at once) claims and implements them. Every agent is long-lived but sleeps when there's nothing for it, so idle time costs nothing. CLI actions wake whoever has new work: filing a ticket, handing one in or blocking it wakes the mayor, and moving one to `ready` wakes a worker of its class. A shell-only watchdog runs the same check every 5 minutes and restarts workers that die or go silent while holding a ticket. A woken agent is a fresh session that reads its own notebook (`workers/<name>/notes.md`) and rewrites it before going back to sleep. Finished work is rebased, tested and fast-forwarded onto `main` one ticket at a time. After merging, the mayor pushes `main` to GitHub, where Actions tests it, deploys it to Cloudflare and smoke-checks it. The mayor waits for each run and files tickets for failures. Workers attach screenshots from their own local dev server (`shot.mjs`, one port per worker in `pool.txt`) to every user-visible change. Nothing spends money.
+A mayor session triages a queue of markdown tickets, and a pool of workers (up to 1 Opus, 2 Sonnet, 2 Haiku at once) claims and implements them. Every agent is long-lived but sleeps when there's nothing for it, so idle time costs nothing. CLI actions wake whoever has new work: submitting a ticket to the inbox, handing one in or blocking it wakes the mayor, and moving one to `ready` wakes a worker of its class. A shell-only watchdog runs the same check every 5 minutes and restarts workers that die or go silent while holding a ticket. A woken agent is a fresh session that reads its own notebook (`workers/<name>/notes.md`) and rewrites it before going back to sleep. Finished work is rebased, tested and fast-forwarded onto `main` one ticket at a time. After merging, the mayor pushes `main` to GitHub, where Actions tests it, deploys it to Cloudflare and smoke-checks it. The mayor waits for each run and files tickets for failures. Workers attach screenshots from their own local dev server (`shot.mjs`, one port per worker in `pool.txt`) to every user-visible change. Nothing spends money.
 
 ```sh
 factory/factory.sh up              # start the watchdog; the mayor and workers wake when there's work
@@ -15,7 +15,8 @@ factory/factory.sh down            # stop everything
 
 | state   | meaning                                                                 |
 |---------|-------------------------------------------------------------------------|
-| inbox   | filed by anyone, any format; the mayor rewrites it into a spec           |
+| draft   | being written (`new` starts here); ignored until moved to inbox          |
+| inbox   | submitted by anyone, any format; the mayor rewrites it into a spec       |
 | ready   | specified and class-tagged; claimable once its `depends_on` are done     |
 | doing   | claimed by a worker (claim = atomic `mv`, so no double claims)           |
 | review  | finished (code on branch `t/NNNN`, if any), waiting for the mayor        |

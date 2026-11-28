@@ -49,7 +49,7 @@ Routine work needs no entry. A ticket with real decisions in it and an empty Wor
 
 - **Ambiguous in a way that matters**: add your question to the ticket's Thread, with your recommended answer, then `@CLI@ move <id> blocked`. Commit any useful WIP on the branch first, then detach. Prefer making a reasonable call and logging it over blocking.
 - **Too hard or too broad for you**: change the ticket's `class:` to the next one up (haiku → sonnet → opus), say why in the Thread, and `@CLI@ move <id> ready`. Escalating early is good; a wrong solution costs more than a handoff.
-- **Found other work**: `@CLI@ new "<title>"` and describe it in the file it creates; don't widen your current ticket.
+- **Found other work**: `@CLI@ new "<title>"`, describe it in the file it creates, then `@CLI@ move <id> inbox`. Don't widen your current ticket.
 
 ## Hard rules
 
