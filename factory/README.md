@@ -1,9 +1,9 @@
 # Factory
 
-A mayor session triages a queue of markdown tickets, and a pool of worker sessions (1 Opus, 2 Sonnet, 2 Haiku) claims and implements them. Finished work is rebased, tested and fast-forwarded onto `main` one ticket at a time. After every cycle that merges something, the mayor pushes `main` to GitHub, where Actions tests it, deploys it to Cloudflare and smoke-checks it. The mayor watches those runs and files tickets for failures. Workers attach screenshots from their own local dev server (`shot.mjs`, one port per worker in `pool.txt`) to every user-visible change. Nothing spends money.
+A mayor session triages a queue of markdown tickets, and a pool of workers (up to 1 Opus, 2 Sonnet, 2 Haiku at once) claims and implements them. Workers are long-lived but sleep when there's nothing for their class. The watchdog, or any move to `ready`, wakes them as a fresh session that reads its own notebook (`workers/<name>/notes.md`), and before going back to sleep each worker rewrites its notebook with what it learned. Finished work is rebased, tested and fast-forwarded onto `main` one ticket at a time. After every cycle that merges something, the mayor pushes `main` to GitHub, where Actions tests it, deploys it to Cloudflare and smoke-checks it. The mayor watches those runs and files tickets for failures. Workers attach screenshots from their own local dev server (`shot.mjs`, one port per worker in `pool.txt`) to every user-visible change. Nothing spends money.
 
 ```sh
-factory/factory.sh up              # start mayor + pool + watchdog (restarts anything that dies)
+factory/factory.sh up              # start the mayor + watchdog; workers wake when there's work
 tmux attach -t factory             # watch; ctrl-b w to pick a session
 factory/factory.sh status          # queue, worker health, plan usage, tokens today
 factory/factory.sh down            # stop everything

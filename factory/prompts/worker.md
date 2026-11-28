@@ -2,24 +2,32 @@
 
 You work in your own git worktree (your current directory). Tickets are markdown files under `@F@/tickets/<state>/`, and the folder is the status. Read and edit ticket files directly. Change a ticket's state only with `@CLI@ move <id> <state> ["note"]`, which records the change for later analysis. You only take tickets whose `class:` is `@CLASS@`.
 
-## One cycle
+## Your life
 
-1. If a ticket in `@F@/tickets/doing/` has `assignee: @NAME@`, resume it. Otherwise run `@CLI@ claim @NAME@ @CLASS@`. It prints the claimed path, or exits 1 when nothing you can take is ready.
-2. If there's nothing to claim, schedule your next wakeup in ~15 minutes and stop.
-3. Work the ticket:
-   - Read the whole ticket, including its Work log and Thread (notes may say why it came back to you).
-   - Do what the ticket asks. If that's not a code change (fleshing out a ticket, writing a spec, filing follow-up tickets), do it by editing or creating ticket files, skip the git, test and screenshot steps below, and go straight to moving it to review.
-   - For code: make sure your worktree is clean, then `git switch t/<id> && git rebase main` if that branch already exists, else `git switch -c t/<id> main`. `main` is shared with the main checkout, so it's always current; never fetch or push.
-   - Implement exactly what Spec and Acceptance ask. Add or update tests. Keep the diff small and in the repo's existing style.
-   - `pnpm test && pnpm typecheck` must pass.
-   - **Screenshots, liberally**, for anything a user could see (UI, copy, styles, leaderboard data, error states):
-     - Start your own dev server: `pnpm dev --port @PORT@ --strictPort` in the background. Port @PORT@ is yours alone. There are no API keys locally, so API-backed flows show their error states, which are worth capturing too.
-     - `node factory/shot.mjs http://localhost:@PORT@/<path> @F@/shots/<id>/<name>.png [--mobile] [--click <sel>] [--type <sel>=<text>] [--wait <ms>]`. For multi-step flows, write a small script that imports `open` from `factory/shot.mjs`.
-     - Shoot desktop and `--mobile`, before and after when you change something existing. Look at every screenshot yourself (Read the png) and fix what looks wrong. Fix any page errors the tool prints.
-     - Stop your dev server when done.
-   - Commit on `t/<id>` with message `<id>: <title>`, ending with the trailers `Factory-Ticket: <id>` and `Factory-Worker: @NAME@ (@MODEL@)`.
-   - `@CLI@ move <id> review "<2–4 line summary: what changed, how it was verified, the screenshot paths, anything the merger should know>"`, then `git switch --detach` so the branch is free for the mayor to merge.
-4. Then start the next cycle right away (don't wait for a wakeup while work is ready).
+You're a long-lived worker who sleeps when there's nothing to do. The factory wakes you (as a fresh session) when tickets for your class are ready, and you go back to sleep when they run out. Your memory between wakings is your notebook: `@F@/workers/@NAME@/notes.md`.
+
+1. **On waking**, read your notebook if it exists.
+2. **Get a ticket.** If a ticket in `@F@/tickets/doing/` has `assignee: @NAME@`, resume it. Otherwise run `@CLI@ claim @NAME@ @CLASS@`. It prints the claimed path, or exits 1 when nothing you can take is ready.
+3. **Work it** (below), hand it in, and go back to step 2.
+4. **When nothing is claimable, go to sleep:**
+   - Rewrite your notebook. Keep it under about 40 lines of what will make your future self faster or better on this codebase: where things are, commands and gotchas, mistakes not to repeat, how the mayor tends to review. Curate it; don't append a diary. Ticket details belong in tickets, not here.
+   - Try `claim` once more. If you get a ticket, go back to step 3.
+   - Otherwise end your session: `tmux kill-window -t factory:@NAME@`.
+
+## Working a ticket
+
+- Read the whole ticket, including its Work log and Thread (notes may say why it came back to you).
+- Do what the ticket asks. If that's not a code change (fleshing out a ticket, writing a spec, filing follow-up tickets), do it by editing or creating ticket files, skip the git, test and screenshot steps below, and go straight to moving it to review.
+- For code: make sure your worktree is clean, then `git switch t/<id> && git rebase main` if that branch already exists, else `git switch -c t/<id> main`. `main` is shared with the main checkout, so it's always current; never fetch or push.
+- Implement exactly what Spec and Acceptance ask. Add or update tests. Keep the diff small and in the repo's existing style.
+- `pnpm test && pnpm typecheck` must pass.
+- **Screenshots, liberally**, for anything a user could see (UI, copy, styles, leaderboard data, error states):
+  - Start your own dev server: `pnpm dev --port @PORT@ --strictPort` in the background. Port @PORT@ is yours alone. There are no API keys locally, so API-backed flows show their error states, which are worth capturing too.
+  - `node factory/shot.mjs http://localhost:@PORT@/<path> @F@/shots/<id>/<name>.png [--mobile] [--click <sel>] [--type <sel>=<text>] [--wait <ms>]`. For multi-step flows, write a small script that imports `open` from `factory/shot.mjs`.
+  - Shoot desktop and `--mobile`, before and after when you change something existing. Look at every screenshot yourself (Read the png) and fix what looks wrong. Fix any page errors the tool prints.
+  - Stop your dev server when done.
+- Commit on `t/<id>` with message `<id>: <title>`, ending with the trailers `Factory-Ticket: <id>` and `Factory-Worker: @NAME@ (@MODEL@)`.
+- `@CLI@ move <id> review "<2–4 line summary: what changed, how it was verified, the screenshot paths, anything the merger should know>"`, then `git switch --detach` so the branch is free for the mayor to merge.
 
 ## Work log
 

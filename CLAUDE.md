@@ -38,7 +38,7 @@ File a ticket instead of doing the work inline when it's outside what the user a
 - Start with `factory/factory.sh status`. It shows tickets by state, who's on what, when each session was last active (STALE if 30+ minutes while holding a ticket), plan usage (5-hour and 7-day, with reset times), and tokens today.
 - For trends and effectiveness, run `factory/factory.sh report`. It covers merges, bounces, escalations and claim-to-review time per worker and model, Work log counts, and tokens by worker, model, ticket and day.
 - For what happened on a ticket, read its file: Spec, Work log, Thread. Code is on branch `t/<id>` (`git log main..t/<id>`, `git diff main...t/<id>`). Screenshots are in `factory/shots/<id>/`. Failed merge output is in `factory/workers/merge-<id>.out`.
-- For what a session is doing right now, run `tmux capture-pane -p -t factory:<name> -S -100`. Names are `mayor`, `watchdog`, and those in `factory/pool.txt`. This is read-only; never `send-keys` into factory windows.
+- For what a session is doing right now, run `tmux capture-pane -p -t factory:<name> -S -100`. Names are `mayor`, `watchdog`, and those in `factory/pool.txt`. This is read-only; never `send-keys` into factory windows. Workers sleep (no window) when there's no work for their class; each keeps a notebook of lessons at `factory/workers/<name>/notes.md`.
 - For a session's full history, read its transcript. The path is in the latest `"event": "spawned"` line for that name in `factory/history/events.jsonl`. It's JSONL, so search it rather than reading it whole.
 - Deploys: `gh run list --branch main --limit 5`.
 

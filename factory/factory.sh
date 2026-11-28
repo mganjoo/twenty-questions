@@ -88,6 +88,8 @@ cmd_move() { # id state [note]
   [[ -n "${3:-}" ]] && add_note "$p" "$3"
   [[ "$s" == ready || "$s" == inbox ]] && set_field "$p" assignee ""
   mv "$p" "$T/$s/"
+  [[ "$s" == ready ]] && { (FACTORY_ACTOR=ensure "$F/factory.sh" ensure >/dev/null 2>&1 &) ; }
+  return 0
 }
 
 running() { tmux list-windows -t "$SESSION" -F '#W' 2>/dev/null || true; }
@@ -120,7 +122,7 @@ cmd_status() {
     [[ -f "$tr" ]] && age=$(( ($(date +%s) - $(stat -f %m "$tr")) / 60 ))
     holding=$(grep -l "^assignee: $name$" "$T"/doing/*.md 2>/dev/null | head -1 || true)
     [[ -n "$holding" && -n "$age" && "$age" -ge "$STALE_MIN" ]] && flag=" STALE"
-    printf '  %-13s %-6s %-4s %s%s\n' "$name" "$model" "$(grep -qx "$name" <<<"$live" && echo up || echo down)" \
+    printf '  %-13s %-6s %-6s %s%s\n' "$name" "$model" "$(grep -qx "$name" <<<"$live" && echo awake || echo asleep)" \
       "${age:+last active ${age}m ago}${holding:+, on $(tid "$holding")}" "$flag"
   done <"$F/pool.txt"
 }
@@ -158,7 +160,8 @@ cmd_spawn() { # name (model from pool.txt)
     (cd "$wt" && pnpm install --frozen-lockfile --silent)
   fi
   local port; port=$(awk -v n="$name" '$1==n{print $3}' "$F/pool.txt")
-  launch "$name" "$model" "$wt" "$F/prompts/worker.md" "/loop Run one worker cycle as described in your system prompt." "$port"
+  mkdir -p "$F/workers/$name"
+  launch "$name" "$model" "$wt" "$F/prompts/worker.md" "You're awake. Read your notebook, then work as described in your system prompt." "$port"
 }
 
 cmd_ensure() { # start whatever in the roster (mayor + pool.txt) isn't running; idempotent
@@ -171,14 +174,28 @@ _ensure() {
   local live; live=$(running)
   grep -qx mayor <<<"$live" ||
     launch mayor opus "$ROOT" "$F/prompts/mayor.md" "/loop Run one mayor cycle as described in your system prompt."
-  local name
-  while read -r -u 3 name _; do   # fd 3: spawn runs pnpm/tmux, which must not eat the loop's input
+  # Workers sleep when there's nothing for them. Wake one if it died holding a ticket, or if its
+  # class has more claimable tickets than it has awake workers without a ticket.
+  local name model class claimable idle f
+  declare -A want=()
+  for f in "$T"/ready/*.md; do
+    [[ -e "$f" ]] && deps_done "$f" && want[$(field "$f" class)]=$(( ${want[$(field "$f" class)]:-0} + 1 ))
+  done
+  while read -r name model _; do   # awake workers without a ticket will claim first
     [[ -z "$name" || "$name" == \#* ]] && continue
-    grep -qx "$name" <<<"$live" || cmd_spawn "$name"
+    grep -qx "$name" <<<"$live" && ! grep -q "^assignee: $name$" "$T"/doing/*.md 2>/dev/null &&
+      want[$model]=$(( ${want[$model]:-0} - 1 ))
+  done <"$F/pool.txt"
+  while read -r -u 3 name model _; do   # fd 3: spawn runs pnpm/tmux, which must not eat the loop's input
+    [[ -z "$name" || "$name" == \#* ]] && continue
+    grep -qx "$name" <<<"$live" && continue
+    if grep -q "^assignee: $name$" "$T"/doing/*.md 2>/dev/null; then cmd_spawn "$name"
+    elif (( ${want[$model]:-0} > 0 )); then cmd_spawn "$name"; want[$model]=$(( want[$model] - 1 ))
+    fi
   done 3<"$F/pool.txt"
 }
 
-cmd_up() { # start the roster plus a watchdog window that re-runs ensure every 5 minutes
+cmd_up() { # start the mayor, any workers with work, and a watchdog that re-runs ensure every 5 minutes
   cmd_ensure
   grep -qx watchdog <<<"$(running)" ||
     tmux new-window -d -t "$SESSION" -n watchdog -c "$ROOT" \
@@ -222,7 +239,7 @@ cmd_down() { tmux kill-session -t "$SESSION" 2>/dev/null || echo "not running"; 
 
 usage() {
   cat <<EOF
-factory.sh up                        start mayor + pool + a watchdog that restarts anything that dies
+factory.sh up                        start the mayor and a watchdog; workers wake when there's work for them
 factory.sh down                      stop everything
 factory.sh status                    tickets by state, sessions and who's on what
 factory.sh report [--since D]        per-worker / per-model effectiveness and tokens
