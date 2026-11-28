@@ -6,8 +6,9 @@ import { fetchArticle, fetchRedirects, searchArticles, type SearchHit } from "..
 import { useApiKey, signIn } from "../lib/auth";
 import { FREE_MODEL, MODELS, classify, classifyHits, freeClient, freeStatus, modelName, userClient } from "../lib/clients";
 import { useHumanGame, type Secret } from "../lib/humanGame";
-import { Back, CATEGORY_COLORS, CategoryPill, Confetti, Exchange, Thinking, TurnTrack } from "../ui";
+import { CATEGORY_COLORS, CategoryPill, Confetti, Exchange, Thinking, TurnTrack } from "../ui";
 import type { Category } from "../../../src/engine/types";
+import { Home } from "./Home";
 
 const HUMAN_ANSWERS: Answer[] = ["yes", "no", "not_sure"];
 
@@ -51,35 +52,38 @@ function Pick({ onPick }: { onPick: (s: Secret) => void }) {
     }
   }
 
-  return (
-    <div>
-      <input className="search" autoFocus placeholder="Think of something…" value={q} onChange={(e) => setQ(e.target.value)} />
-      <div className="hits">
-        <AnimatePresence>
-          {hits.map((h, i) => (
-            <motion.button
-              key={h.title}
-              className={`hit panel ${cats[h.title] === null ? "off" : ""}`}
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: busy && busy !== h.title ? 0.35 : 1, y: 0, x: nope === h.title ? [0, -10, 10, -6, 6, 0] : 0 }}
-              exit={{ opacity: 0 }}
-              transition={{ delay: i * 0.03 }}
-              onClick={() => choose(h)}
-              disabled={!!busy || !cats[h.title]}
-            >
-              <div className="thumb" style={h.thumbnail ? { backgroundImage: `url(${h.thumbnail})` } : undefined} />
-              <div className="hit-text">
-                <div style={{ fontWeight: 600 }}>{h.title}</div>
-                <div className="muted" style={{ fontSize: 14 }}>
-                  {h.description}
-                </div>
+  const list = (
+    <div className="hits">
+      <AnimatePresence>
+        {hits.map((h, i) => (
+          <motion.button
+            key={h.title}
+            className={`hit panel ${cats[h.title] === null ? "off" : ""}`}
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: busy && busy !== h.title ? 0.35 : 1, y: 0, x: nope === h.title ? [0, -10, 10, -6, 6, 0] : 0 }}
+            exit={{ opacity: 0 }}
+            transition={{ delay: i * 0.03 }}
+            onClick={() => choose(h)}
+            disabled={!!busy || !cats[h.title]}
+          >
+            <div className="thumb" style={h.thumbnail ? { backgroundImage: `url(${h.thumbnail})` } : undefined} />
+            <div className="hit-text">
+              <div style={{ fontWeight: 600 }}>{h.title}</div>
+              <div className="muted" style={{ fontSize: 14 }}>
+                {h.description}
               </div>
-              {busy === h.title ? <Thinking /> : <CategoryPill category={cats[h.title]} />}
-            </motion.button>
-          ))}
-        </AnimatePresence>
-      </div>
+            </div>
+            {busy === h.title ? <Thinking /> : <CategoryPill category={cats[h.title]} />}
+          </motion.button>
+        ))}
+      </AnimatePresence>
     </div>
+  );
+
+  return (
+    <Home results={hits.length ? list : null}>
+      <input className="search" autoFocus placeholder="Type something for the bot to guess" value={q} onChange={(e) => setQ(e.target.value)} />
+    </Home>
   );
 }
 
@@ -220,7 +224,6 @@ export function Play() {
 
   return (
     <div>
-      {!game && <Back />}
       {!secret && <Pick onPick={setSecret} />}
       {secret && !game && <Setup secret={secret} onBack={() => setSecret(null)} onStart={(client, model, reveal) => setGame({ client, model, reveal, n: round + 1 })} />}
       {secret && game && (
