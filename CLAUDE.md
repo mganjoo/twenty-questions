@@ -20,7 +20,7 @@ File a ticket instead of doing the work inline when it's outside what the user a
 
 - Ticket files live in `factory/tickets/<state>/`; the folder is the state. Read and edit them directly. Change state only with `factory/factory.sh move <id> <state>`, which records it for analysis.
 - The user doesn't run CLI commands. If they answer a blocked ticket's question in chat with you, add it to that ticket's Thread in their words (`**milind** (<date>): ...`) and `move` it to `ready`.
-- `factory/factory.sh status` shows what's queued, in progress and blocked, today's spend, and plan usage (5-hour and 7-day). `factory/factory.sh report` shows how each worker and model has done, with tokens and API-equivalent cost by worker, model, ticket and day.
+- `factory/factory.sh status` shows what's queued, in progress and blocked, plan usage (5-hour and 7-day) and tokens today. `factory/factory.sh report` shows how each worker and model has done, with tokens by worker, model, ticket and day.
 - Judgment calls are lines like `- **call** (who, date): ...` in each ticket's Work log: `grep -rn '^- \*\*call' factory/tickets`.
 
 Tickets don't have to be code. A ticket asking a worker to flesh out another ticket, write a spec, or split work into new tickets works the same way.
