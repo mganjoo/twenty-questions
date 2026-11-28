@@ -30,7 +30,7 @@ The site and its API run as one Cloudflare Worker (`cloudflare.config.ts`, deplo
 
 ```sh
 pnpm dev      # cf dev on http://localhost:5173, reads secrets from .dev.vars
-pnpm deploy   # cf deploy --secrets-file <file with OPENROUTER_API_KEY and JEV_API_KEY>
+pnpm run deploy   # cf deploy --secrets-file <file with OPENROUTER_API_KEY and JEV_API_KEY>
 ```
 
 `.dev.vars` holds `OPENROUTER_API_KEY=...` and `JEV_API_KEY=...` and is gitignored.
