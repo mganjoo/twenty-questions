@@ -2,6 +2,18 @@
 
 Rules and settled decisions: `REQUIREMENTS.md`. Don't re-open them. Setup and commands: `README.md`.
 
+## Getting context
+
+When a task needs project context you don't have yet (a new session about to discuss, specify, review or change something), get it quickly. That's about ten tool calls, in parallel where possible, skipping what you already know:
+
+1. Read `README.md` (what it is) and `REQUIREMENTS.md` (what's settled).
+2. Run `git log --oneline -20` to see what's actively changing.
+3. Read `package.json` scripts and list `src/`, `web/src/` and `test/`, without reading files yet.
+4. Run `factory/factory.sh status` and skim open and recently done ticket titles, so you don't propose what's already queued or done.
+5. Find and read only the code (and its tests) for the topic at hand.
+
+Stop when you can explain what the product is, how the parts fit, what's settled, what's in flight, and where the relevant code lives. Don't recap all of it to the user unless they ask.
+
 ## Work tracking: the factory
 
 Work in this repo goes through a ticket queue (`factory/README.md`). A mayor session triages it and a pool of worker sessions implements it. If you're a factory worker or the mayor, your role prompt has the details; the rest of this section is for everyone else.

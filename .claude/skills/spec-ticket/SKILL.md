@@ -11,7 +11,7 @@ The conversation often starts with no ticket at all, just "I want to add X". Dis
 
 ## How to run the conversation
 
-- **Get context first.** If you're new to the project in this session, use the `catch-up` skill before discussing anything.
+- **Get context first.** If you're new to the project in this session, follow "Getting context" in `CLAUDE.md` before discussing anything.
 - **Read before you ask.** Read the ticket and the code it touches. Don't ask the user anything the repo already answers.
 - **Propose, don't interrogate.** For each open point, offer a concrete answer with your recommendation and let the user correct it. Ask one or two things at a time, the ones that change the design most first.
 - **Grill when it helps.** If the idea is still fuzzy, has big trade-offs, or the user wants it stress-tested, use the `grilling` skill for that part of the conversation, then come back here to write the ticket.
