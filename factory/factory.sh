@@ -51,7 +51,10 @@ transcript_age() { # name -> minutes since that session last wrote to its transc
 }
 wake() { # [mayor] : run ensure now, in the background; "mayor" also flags work for the mayor
   [[ "${1:-}" == mayor ]] && touch "$F/workers/.mayor-wanted"
-  (FACTORY_ACTOR=ensure "$F/factory.sh" ensure >/dev/null 2>&1 &)
+  # Run it under the tmux server, not as a child of the caller: agents' shells kill their
+  # background processes when a command ends, which used to leave ensure's lock behind.
+  tmux run-shell -b "FACTORY_ACTOR=ensure '$F/factory.sh' ensure >/dev/null 2>&1" 2>/dev/null ||
+    (FACTORY_ACTOR=ensure "$F/factory.sh" ensure >/dev/null 2>&1 &)
 }
 
 cmd_new() { # title [class]
@@ -178,9 +181,10 @@ cmd_spawn() { # name (model from pool.txt)
 
 cmd_ensure() { # start whatever in the roster (mayor + pool.txt) isn't running; idempotent
   local lock="$F/workers/.ensure.lock"   # one ensure at a time (the watchdog and a human can race)
-  [[ -d "$lock" && -n "$(find "$lock" -maxdepth 0 -mmin +10)" ]] && rmdir "$lock"
+  [[ -d "$lock" && -n "$(find "$lock" -maxdepth 0 -mmin +2)" ]] && rmdir "$lock"
   mkdir "$lock" 2>/dev/null || return 0
-  _ensure; rmdir "$lock"
+  trap "rmdir '$lock' 2>/dev/null" EXIT   # expanded now: $lock is local
+  _ensure
 }
 _ensure() {
   local live name model age; live=$(running)
