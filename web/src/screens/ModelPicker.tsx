@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { signIn, signOut, useConnectError } from "../lib/auth";
+import { signIn, signOut } from "../lib/auth";
 import { FREE_PAIR, MODELS, modelName, type Pair } from "../lib/clients";
 import { roundsLeft, type FreeStatus } from "../lib/picker";
 
@@ -110,7 +110,6 @@ export function ModelPicker({
   free: FreeStatus | null;
   beside: "rounds" | "connect" | "connected" | "none";
 }) {
-  const connectError = useConnectError();
   return (
     <div className="model-row">
       <ModelSelect side="guesser" model={pair.guesser} onModel={(guesser) => onPair({ ...pair, guesser })} />
@@ -118,12 +117,9 @@ export function ModelPicker({
       <span className="model-gap" />
       {beside === "rounds" && <span className="badge badge-free">{roundsLeft(free)} rounds left</span>}
       {beside === "connect" && (
-        <>
-          {connectError && <span className="connect-error">{connectError === "needs_limit" ? "Needs a spending limit and expiry" : "Couldn't connect"}</span>}
-          <button type="button" className="connect" onClick={signIn}>
-            Connect OpenRouter
-          </button>
-        </>
+        <button type="button" className="connect" onClick={signIn}>
+          Connect OpenRouter
+        </button>
       )}
       {beside === "connected" && (
         <button type="button" className="badge badge-free" onClick={signOut} title="Disconnect">

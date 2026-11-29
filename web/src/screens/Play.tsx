@@ -1,10 +1,10 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useReducer, useRef, useState } from "react";
 import { fetchArticle, searchArticles, type SearchHit } from "../../../src/engine/wiki";
-import { useAuth } from "../lib/auth";
-import { FREE_PAIR, classify, classifyHits, freeStatus, isModel, modelName, type Pair } from "../lib/clients";
-import { pickerState, type FreeStatus } from "../lib/picker";
-import { emptyWatch, endLabel, startGame, turnsShown, watchGame, watchReducer } from "../lib/watch";
+import { signIn, signOut, useAuth, useConnectError } from "../lib/auth";
+import { FREE_PAIR, classify, classifyHits, freeStatus, isFreePair, isModel, modelName, type Pair } from "../lib/clients";
+import { keyNote, keyWorks, pickerState, type FreeStatus, type KeyNote } from "../lib/picker";
+import { emptyWatch, endLabel, forgetGame, rememberGame, rememberedGame, resumeGame, startGame, turnsShown, watchGame, watchReducer } from "../lib/watch";
 import { CATEGORY_COLORS, CategoryPill, Confetti, Exchange, Thinking, TurnTrack } from "../ui";
 import type { Category } from "../../../src/engine/types";
 import { Home } from "./Home";
@@ -26,6 +26,12 @@ function savePair(p: Pair) {
   } catch {}
 }
 
+const KEY_NOTES: Record<KeyNote, { text: string; bad: boolean }> = {
+  needs_limit: { text: "The key needs a spending limit and an expiry.", bad: false },
+  out_of_credit: { text: "Your key is out of credit. Connect again for a new one.", bad: true },
+  failed: { text: "Couldn't connect.", bad: true },
+};
+
 interface Secret {
   title: string;
   thumbnail?: string;
@@ -34,7 +40,8 @@ interface Secret {
 
 function Pick({ onPick, pair, onPair, free }: { onPick: (s: Secret) => void; pair: Pair; onPair: (p: Pair) => void; free: FreeStatus | null }) {
   const auth = useAuth();
-  const { beside, locked } = pickerState(auth ? auth.connected : null, pair, free);
+  const { beside, locked } = pickerState(keyWorks(auth), pair, free);
+  const note = keyNote(auth, useConnectError(), beside);
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [cats, setCats] = useState<Record<string, Category | null>>({});
@@ -105,6 +112,7 @@ function Pick({ onPick, pair, onPair, free }: { onPick: (s: Secret) => void; pai
   return (
     <Home results={hits.length && !locked ? list : null}>
       <ModelPicker pair={pair} onPair={onPair} free={free} beside={beside} />
+      {note && <p className={`key-note ${KEY_NOTES[note].bad ? "bad" : ""}`}>{KEY_NOTES[note].text}</p>}
       <input
         className={`search ${locked ? "locked" : ""}`}
         autoFocus
@@ -157,14 +165,56 @@ function Setup({ secret, pair, onStart, onBack }: { secret: Secret; pair: Pair; 
   );
 }
 
-function Watch({ id, secret, onAgain }: { id: string; secret: Secret; onAgain: () => void }) {
+function Paused({ id, secret, reason }: { id: string; secret: Secret; reason: "key_invalid" | "key_out_of_credit" }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const connectError = useConnectError();
+
+  async function retry() {
+    setBusy(true);
+    setError(null);
+    const r = await resumeGame(id);
+    setBusy(false);
+    if ("message" in r) setError(r.message);
+  }
+  function reconnect() {
+    rememberGame(id, secret);
+    signIn();
+  }
+
+  const text = connectError ? KEY_NOTES[connectError].text : error ?? (reason === "key_out_of_credit" ? "Your key is out of credit." : "Your key has expired.");
+  return (
+    <motion.div className="paused" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+      <p className="key-note">{text}</p>
+      {reason === "key_out_of_credit" && (
+        <button type="button" className="btn primary" onClick={retry} disabled={busy}>
+          Retry
+        </button>
+      )}
+      <button type="button" className="connect" onClick={reconnect} disabled={busy}>
+        Connect OpenRouter
+      </button>
+    </motion.div>
+  );
+}
+
+function Watch({ id, secret, onAgain, back }: { id: string; secret: Secret; onAgain: () => void; back: boolean }) {
   const [s, dispatch] = useReducer(watchReducer, undefined, emptyWatch);
   const [lost, setLost] = useState(false);
+  const works = keyWorks(useAuth());
+  // Back from reconnecting with a fresh key: carry on once without another click.
+  const autoResume = useRef(back);
+  useEffect(() => {
+    if (autoResume.current && works && s.paused) {
+      autoResume.current = false;
+      resumeGame(id);
+    }
+  }, [works, s.paused, id]);
   const bottom = useRef<HTMLDivElement>(null);
   useEffect(() => watchGame(id, dispatch, () => setLost(true)), [id]);
   useEffect(() => {
     bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [s.events.length, s.thinking, s.result]);
+  }, [s.events.length, s.thinking, s.result, s.paused]);
 
   const end = s.result ? endLabel(s.result) : lost ? { text: "Game over", win: false } : null;
   const won = s.result?.outcome === "won";
@@ -188,7 +238,8 @@ function Watch({ id, secret, onAgain }: { id: string; secret: Secret; onAgain: (
           <Exchange key={i} e={e} showReason />
         ))}
       </div>
-      {!end && <Thinking />}
+      {!end && s.paused && <Paused id={id} secret={secret} reason={s.paused} />}
+      {!end && !s.paused && <Thinking />}
       {end && (
         <motion.div className="result" initial={{ opacity: 0, scale: 0.7 }} animate={{ opacity: 1, scale: 1 }} transition={{ type: "spring", stiffness: 200, damping: 15 }}>
           <div className={`big ${end.win ? "win" : "lose"}`}>{end.text}</div>
@@ -204,10 +255,18 @@ function Watch({ id, secret, onAgain }: { id: string; secret: Secret; onAgain: (
 }
 
 export function Play() {
-  const [secret, setSecret] = useState<Secret | null>(null);
-  const [game, setGame] = useState<string | null>(null);
-  const connected = !!useAuth()?.connected;
+  // Set when coming back from reconnecting for a paused game.
+  const [away] = useState(() => rememberedGame<Secret>());
+  const [secret, setSecret] = useState<Secret | null>(away?.secret ?? null);
+  const [game, setGame] = useState<string | null>(away?.id ?? null);
+  useEffect(forgetGame, []);
+  const auth = useAuth();
+  const connected = !!keyWorks(auth);
   const [pair, setPair] = useState(savedPair);
+  // An out-of-credit key would pay for the free pair too and stall at once; drop it.
+  useEffect(() => {
+    if (auth?.error === "key_out_of_credit" && isFreePair(pair) && !secret) signOut();
+  }, [auth, pair, secret]);
   const [free, setFree] = useState<FreeStatus | null>(null);
   // Refresh on the way back to Home so the count reflects the round just played.
   useEffect(() => {
@@ -233,6 +292,7 @@ export function Play() {
           key={game}
           id={game}
           secret={secret}
+          back={game === away?.id}
           onAgain={() => {
             setGame(null);
             setSecret(null);

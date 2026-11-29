@@ -19,3 +19,20 @@ export function pickerState(connected: boolean | null, pair: Pair, free: FreeSta
   if (isFree && roundsLeft(free) > 0) return { beside: "rounds", locked: false };
   return { beside: "connect", locked: true };
 }
+
+type KeyAuth = { connected: boolean; error?: "key_invalid" | "key_out_of_credit" } | null;
+
+/**
+ * Whether the player's key can pay for games: null until the server has said.
+ * An out-of-credit key counts as disconnected; an invalid one already comes back disconnected.
+ */
+export const keyWorks = (auth: KeyAuth): boolean | null => (auth ? auth.connected && !auth.error : null);
+
+export type KeyNote = "needs_limit" | "out_of_credit" | "failed";
+
+/** The line between the model row and the search box, while Connect is showing. */
+export function keyNote(auth: KeyAuth, connectError: "needs_limit" | "failed" | null, beside: ReturnType<typeof pickerState>["beside"]): KeyNote | null {
+  if (beside !== "connect") return null;
+  if (auth?.error === "key_out_of_credit") return "out_of_credit";
+  return connectError;
+}

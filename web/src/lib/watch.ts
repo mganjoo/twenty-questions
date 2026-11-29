@@ -65,3 +65,37 @@ export function watchGame(id: string, on: (e: StreamEvent) => void, onLost: () =
   };
   return () => src.close();
 }
+
+// Carries on a paused game with the key in the current cookie. The stream
+// then says `resumed`, or `paused` again if the key still fails.
+export async function resumeGame(id: string): Promise<{ ok: true } | { message: string }> {
+  try {
+    const r = await fetch(`/api/games/${id}/resume`, { method: "POST" });
+    if (r.ok || r.status === 409) return { ok: true };
+    const body = (await r.json().catch(() => null)) as { message?: string } | null;
+    return { message: body?.message || "Couldn't carry on. Try again." };
+  } catch {
+    return { message: "Couldn't carry on. Try again." };
+  }
+}
+
+// A paused game survives the OpenRouter sign-in redirect, so reconnecting lands back on it.
+const AWAY_KEY = "paused-game";
+export function rememberGame<T>(id: string, secret: T) {
+  try {
+    sessionStorage.setItem(AWAY_KEY, JSON.stringify({ id, secret }));
+  } catch {}
+}
+export function rememberedGame<T>(): { id: string; secret: T } | null {
+  try {
+    const g = JSON.parse(sessionStorage.getItem(AWAY_KEY) ?? "null");
+    return typeof g?.id === "string" && g.secret ? g : null;
+  } catch {
+    return null;
+  }
+}
+export function forgetGame() {
+  try {
+    sessionStorage.removeItem(AWAY_KEY);
+  } catch {}
+}

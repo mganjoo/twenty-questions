@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FREE_PAIR } from "../src/engine/models";
-import { pickerState, roundsLeft } from "../web/src/lib/picker";
+import { keyNote, keyWorks, pickerState, roundsLeft } from "../web/src/lib/picker";
 
 const some = { available: true, gamesLeft: 5 };
 const paid = { guesser: "anthropic/claude-opus-5.5", answerer: FREE_PAIR.answerer };
@@ -38,5 +38,34 @@ describe("roundsLeft", () => {
     expect(roundsLeft({ available: false, gamesLeft: 4 })).toBe(0);
     expect(roundsLeft(null)).toBe(0);
     expect(roundsLeft(some)).toBe(5);
+  });
+});
+
+describe("key problems on Home", () => {
+  const ok = { connected: true };
+  const invalid = { connected: false, error: "key_invalid" as const };
+  const broke = { connected: true, error: "key_out_of_credit" as const };
+  const state = (auth: Parameters<typeof keyWorks>[0], pair = paid) => pickerState(keyWorks(auth), pair, some);
+
+  it("rejected at sign-in: Connect stays, box locked, yellow note", () => {
+    expect(state({ connected: false })).toEqual({ beside: "connect", locked: true });
+    expect(keyNote({ connected: false }, "needs_limit", "connect")).toBe("needs_limit");
+  });
+  it("invalid key: back to Connect with no note", () => {
+    expect(state(invalid)).toEqual({ beside: "connect", locked: true });
+    expect(keyNote(invalid, null, "connect")).toBeNull();
+  });
+  it("out of credit: back to Connect with the credit note", () => {
+    expect(state(broke)).toEqual({ beside: "connect", locked: true });
+    expect(keyNote(broke, null, "connect")).toBe("out_of_credit");
+  });
+  it("the note goes once connected or on the free pair", () => {
+    expect(state(ok)).toEqual({ beside: "connected", locked: false });
+    expect(keyNote(ok, null, state(ok).beside)).toBeNull();
+    expect(keyNote(broke, "needs_limit", state(broke, FREE_PAIR).beside)).toBeNull();
+  });
+  it("waits for the server before deciding", () => {
+    expect(keyWorks(null)).toBeNull();
+    expect(keyNote(null, null, "none")).toBeNull();
   });
 });
