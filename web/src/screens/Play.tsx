@@ -1,12 +1,10 @@
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ANSWER_TEXT, type Answer } from "../../../src/engine/rules";
-import type { ChatClient } from "../../../src/engine/openrouter";
-import { fetchArticle, fetchRedirects, searchArticles, type SearchHit } from "../../../src/engine/wiki";
+import { useEffect, useReducer, useRef, useState } from "react";
+import { fetchArticle, searchArticles, type SearchHit } from "../../../src/engine/wiki";
 import { useApiKey } from "../lib/auth";
-import { FREE_MODEL, MODELS, classify, classifyHits, freeClient, freeStatus, modelName, userClient } from "../lib/clients";
+import { FREE_MODEL, MODELS, classify, classifyHits, freeStatus, modelName } from "../lib/clients";
 import { pickerState, type FreeStatus } from "../lib/picker";
-import { useHumanGame, type Secret } from "../lib/humanGame";
+import { emptyWatch, endLabel, startGame, turnsShown, watchGame, watchReducer } from "../lib/watch";
 import { CATEGORY_COLORS, CategoryPill, Confetti, Exchange, Thinking, TurnTrack } from "../ui";
 import type { Category } from "../../../src/engine/types";
 import { Home } from "./Home";
@@ -28,7 +26,11 @@ function saveModel(m: string) {
   } catch {}
 }
 
-const HUMAN_ANSWERS: Answer[] = ["yes", "no", "not_sure"];
+interface Secret {
+  title: string;
+  thumbnail?: string;
+  category: Category;
+}
 
 function Pick({ onPick, model, onModel, free }: { onPick: (s: Secret) => void; model: string; onModel: (m: string) => void; free: FreeStatus | null }) {
   const key = useApiKey();
@@ -60,13 +62,13 @@ function Pick({ onPick, model, onModel, free }: { onPick: (s: Secret) => void; m
     setNope(null);
     try {
       const article = await fetchArticle(h.title);
-      const [redirects, c] = await Promise.all([fetchRedirects(article.title), classify(article.title, article.summary)]);
+      const c = await classify(article.title, article.summary);
       if (!c.category) {
         setNope(h.title);
         setCats((prev) => ({ ...prev, [h.title]: null }));
         return;
       }
-      onPick({ title: article.title, summary: article.summary, thumbnail: h.thumbnail, redirects, category: c.category });
+      onPick({ title: article.title, thumbnail: h.thumbnail, category: c.category });
     } finally {
       setBusy(null);
     }
@@ -115,17 +117,18 @@ function Pick({ onPick, model, onModel, free }: { onPick: (s: Secret) => void; m
   );
 }
 
-function Setup({ secret, model, onStart, onBack, onNoFree }: { secret: Secret; model: string; onStart: (client: ChatClient, model: string, reveal: boolean) => void; onBack: () => void; onNoFree: () => void }) {
-  const key = useApiKey();
+function Setup({ secret, onStart, onBack }: { secret: Secret; onStart: (id: string) => void; onBack: () => void }) {
   const [reveal, setReveal] = useState(true);
   const [starting, setStarting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   async function start() {
     setStarting(true);
-    const client = key ? userClient(key) : await freeClient().catch(() => null);
+    setError(null);
+    const r = await startGame(secret.title, reveal);
     setStarting(false);
-    if (client) onStart(client, key ? model : FREE_MODEL, reveal);
-    else onNoFree();
+    if ("id" in r) onStart(r.id);
+    else setError(r.message);
   }
 
   return (
@@ -149,65 +152,46 @@ function Setup({ secret, model, onStart, onBack, onNoFree }: { secret: Secret; m
           Start
         </button>
       </div>
+      {error && <div className="start-error">{error}</div>}
     </motion.div>
   );
 }
 
-function Game({ secret, client, model, reveal, onAgain }: { secret: Secret; client: ChatClient; model: string; reveal: boolean; onAgain: () => void }) {
-  const { events, question, phase, result, answer } = useHumanGame(secret, client, model, reveal);
+function Watch({ id, secret, onAgain }: { id: string; secret: Secret; onAgain: () => void }) {
+  const [s, dispatch] = useReducer(watchReducer, undefined, emptyWatch);
+  const [lost, setLost] = useState(false);
   const bottom = useRef<HTMLDivElement>(null);
-  const shown = events.filter((e) => e.type !== "nudge");
-  const used = shown.length ? (shown.at(-1) as { turn: number }).turn : 0;
+  useEffect(() => watchGame(id, dispatch, () => setLost(true)), [id]);
   useEffect(() => {
     bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [shown.length, phase]);
+  }, [s.events.length, s.thinking, s.result]);
 
-  useEffect(() => {
-    if (phase !== "asking") return;
-    const keys: Record<string, Answer> = { y: "yes", n: "no", s: "not_sure" };
-    const onKey = (e: KeyboardEvent) => keys[e.key] && answer(keys[e.key]!);
-    addEventListener("keydown", onKey);
-    return () => removeEventListener("keydown", onKey);
-  }, [phase, answer]);
-
-  const won = result?.outcome === "won";
+  const end = s.result ? endLabel(s.result) : lost ? { text: "Game over", win: false } : null;
+  const won = s.result?.outcome === "won";
   return (
     <div>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-        <h2 style={{ fontSize: 26 }}>{modelName(model)}</h2>
+      <div className="watch-head">
+        <h2>
+          {s.start ? (
+            <>
+              <span>{modelName(s.start.guesser)} asks ·</span> <span>{modelName(s.start.answerer)} answers</span>
+            </>
+          ) : (
+            "\u00a0"
+          )}
+        </h2>
         <span className="chip">🤫 {secret.title}</span>
       </div>
-      <TurnTrack used={used} won={won} />
+      <TurnTrack used={turnsShown(s.events)} won={won} />
       <div className="feed">
-        {shown.map((e, i) => (
-          <Exchange key={i} e={e} />
+        {s.events.map((e, i) => (
+          <Exchange key={i} e={e} showReason />
         ))}
       </div>
-      <AnimatePresence mode="wait">
-        {phase === "asking" && question && (
-          <motion.div key={question} initial={{ opacity: 0, y: 30, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -20 }}>
-            <div className="ask-card panel" style={{ marginTop: 18 }}>
-              {question}
-            </div>
-            <div className="answer-pad">
-              {HUMAN_ANSWERS.map((a) => (
-                <button key={a} className={`a-${a}`} onClick={() => answer(a)}>
-                  {ANSWER_TEXT[a]}
-                </button>
-              ))}
-            </div>
-          </motion.div>
-        )}
-        {phase === "judging" && question && (
-          <motion.div key="judging" className="ask-card panel" style={{ marginTop: 18 }} initial={{ rotateX: 90 }} animate={{ rotateX: 0 }}>
-            {question}?
-          </motion.div>
-        )}
-        {phase === "thinking" && <Thinking key="thinking" />}
-      </AnimatePresence>
-      {result && (
+      {!end && <Thinking />}
+      {end && (
         <motion.div className="result" initial={{ opacity: 0, scale: 0.7 }} animate={{ opacity: 1, scale: 1 }} transition={{ type: "spring", stiffness: 200, damping: 15 }}>
-          <div className={`big ${won ? "win" : "lose"}`}>{won ? `Got it in ${result.turnsUsed}` : result.outcome === "lost" ? "You win" : "Game over"}</div>
+          <div className={`big ${end.win ? "win" : "lose"}`}>{end.text}</div>
           <button className="btn primary" onClick={onAgain}>
             Again
           </button>
@@ -221,8 +205,7 @@ function Game({ secret, client, model, reveal, onAgain }: { secret: Secret; clie
 
 export function Play() {
   const [secret, setSecret] = useState<Secret | null>(null);
-  const [game, setGame] = useState<{ client: ChatClient; model: string; reveal: boolean; n: number } | null>(null);
-  const round = useMemo(() => game?.n ?? 0, [game]);
+  const [game, setGame] = useState<string | null>(null);
   const key = useApiKey();
   const [model, setModel] = useState(savedModel);
   const [free, setFree] = useState<FreeStatus | null>(null);
@@ -244,25 +227,12 @@ export function Play() {
           free={free}
         />
       )}
-      {secret && !game && (
-        <Setup
-          secret={secret}
-          model={model}
-          onBack={() => setSecret(null)}
-          onNoFree={() => {
-            setFree({ available: false, gamesLeft: 0 });
-            setSecret(null);
-          }}
-          onStart={(client, model, reveal) => setGame({ client, model, reveal, n: round + 1 })}
-        />
-      )}
+      {secret && !game && <Setup secret={secret} onBack={() => setSecret(null)} onStart={setGame} />}
       {secret && game && (
-        <Game
-          key={game.n}
+        <Watch
+          key={game}
+          id={game}
           secret={secret}
-          client={game.client}
-          model={game.model}
-          reveal={game.reveal}
           onAgain={() => {
             setGame(null);
             setSecret(null);

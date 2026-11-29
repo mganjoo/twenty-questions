@@ -1,18 +1,15 @@
 import type { JevClient } from "../engine/jev";
-import { JevJudge, checkQuestion, classifyCategory, classifyMany } from "../engine/judge";
+import { classifyCategory, classifyMany } from "../engine/judge";
 import { fetchArticle, fetchRedirects } from "../engine/wiki";
 import type { GameConfig } from "../server/runner";
-import { FREE_PAIR, sanitizeFreeRequest } from "./caps";
+import { FREE_PAIR } from "./caps";
 
 type Awaitable<T> = T | Promise<T>;
 
 export interface CapsApi {
   status(visitor: string): Awaitable<{ available: boolean; gamesLeft: number }>;
-  startGame(visitor: string): Awaitable<{ token: string } | { error: string }>;
   claimGame(visitor: string): Awaitable<{ ok: true } | { error: string }>;
-  useCall(token: string): Awaitable<boolean>;
   useJudge(visitor: string): Awaitable<boolean>;
-  addCost(dollars: number): Awaitable<void>;
 }
 
 export interface GamesApi {
@@ -24,7 +21,6 @@ export interface RelayDeps {
   caps: CapsApi;
   games: GamesApi;
   jev: JevClient;
-  openrouterKey: string;
   fetch?: typeof fetch;
 }
 
@@ -79,7 +75,7 @@ async function startGame(body: any, visitor: string, d: RelayDeps): Promise<Resp
   return json(200, { id });
 }
 
-const JEV_ROUTES = new Set(["/api/classify", "/api/judge", "/api/validate", "/api/classify-hits"]);
+const JEV_ROUTES = new Set(["/api/classify", "/api/classify-hits"]);
 
 export async function handleApi(req: Request, visitor: string, d: RelayDeps): Promise<Response> {
   const path = new URL(req.url).pathname;
@@ -99,33 +95,8 @@ export async function handleApi(req: Request, visitor: string, d: RelayDeps): Pr
 
   if (path === "/api/games") return startGame(body, visitor, d);
 
-  if (path === "/api/free/start") {
-    const r = await d.caps.startGame(visitor);
-    return json("error" in r ? 429 : 200, r);
-  }
-
-  if (path === "/api/free/chat/completions") {
-    const clean = sanitizeFreeRequest(body);
-    if (!clean.ok) return json(400, { error: clean.error });
-    if (!(await d.caps.useCall(req.headers.get("x-game-token") ?? ""))) return json(429, { error: "limit" });
-    const upstream = await (d.fetch ?? fetch)("https://openrouter.ai/api/v1/chat/completions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${d.openrouterKey}`, "Content-Type": "application/json", "X-Title": "Twenty Questions" },
-      body: JSON.stringify(clean.body),
-    });
-    const text = await upstream.text();
-    try {
-      await d.caps.addCost(JSON.parse(text).usage?.cost ?? 0);
-    } catch {}
-    return new Response(text, { status: upstream.status, headers: { "Content-Type": "application/json" } });
-  }
-
   if (JEV_ROUTES.has(path)) {
     if (!(await d.caps.useJudge(visitor))) return json(429, { error: "limit" });
-    if (path === "/api/validate") {
-      const { invalid, pInvalid } = await checkQuestion(d.jev, String(body.question ?? "").slice(0, 500));
-      return json(200, { invalid, pInvalid });
-    }
     if (path === "/api/classify-hits") {
       const hits = (Array.isArray(body.hits) ? body.hits : []).slice(0, 8).map((h: any) => ({
         title: String(h?.title ?? "").slice(0, 200),
@@ -135,13 +106,8 @@ export async function handleApi(req: Request, visitor: string, d: RelayDeps): Pr
     }
     const title = String(body.title ?? "").slice(0, 300);
     const summary = String(body.summary ?? "").slice(0, 4000);
-    if (path === "/api/classify") {
-      const { category, confidence } = await classifyCategory(d.jev, title, summary);
-      return json(200, { category, confidence });
-    }
-    const redirects = Array.isArray(body.redirects) ? body.redirects.slice(0, 500).map(String) : [];
-    const judge = new JevJudge(d.jev, { title, redirects, category: "person" }, summary);
-    return json(200, await judge.judge(String(body.guess ?? "").slice(0, 300)));
+    const { category, confidence } = await classifyCategory(d.jev, title, summary);
+    return json(200, { category, confidence });
   }
 
   return json(404, { error: "not_found" });

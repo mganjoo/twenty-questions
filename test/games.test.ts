@@ -34,7 +34,6 @@ function setup(caps = new Caps()) {
     handleApi(new Request("https://x/api/games", { method: "POST", body: JSON.stringify(body) }), "1.2.3.4", {
       caps,
       jev,
-      openrouterKey: "k",
       fetch: wikipedia,
       games: { start: async (c) => void started.push(c), events: async () => new Response("") },
     });

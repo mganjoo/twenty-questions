@@ -36,14 +36,8 @@ export class CapsStore extends DurableObject<Env> {
   status(visitor: string) {
     return this.caps.status(visitor);
   }
-  startGame(visitor: string) {
-    return this.save(this.caps.startGame(visitor));
-  }
   claimGame(visitor: string) {
     return this.save(this.caps.claimGame(visitor));
-  }
-  useCall(token: string) {
-    return this.save(this.caps.useCall(token));
   }
   useJudge(visitor: string) {
     return this.save(this.caps.useJudge(visitor));
@@ -108,7 +102,6 @@ export default {
       return await handleApi(req, visitor, {
         caps,
         jev: jevFor(env),
-        openrouterKey: env.OPENROUTER_API_KEY,
         games: {
           start: (config) => env.GAMES.getByName(config.id).start(config),
           events: (id, r) => env.GAMES.getByName(id).fetch(r),

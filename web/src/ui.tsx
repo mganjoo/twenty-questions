@@ -120,7 +120,8 @@ function Reasoning({ text }: { text: string }) {
 
 const Brain = () => <span style={{ fontSize: 14 }}>💭</span>;
 
-export function Exchange({ e, showNotes }: { e: GameEvent; showNotes?: boolean }) {
+// showReason puts the answerer's reason under the exchange instead of behind the 💭 toggle.
+export function Exchange({ e, showNotes, showReason }: { e: GameEvent; showNotes?: boolean; showReason?: boolean }) {
   const [open, setOpen] = useState(false);
   if (e.type === "nudge") return null;
   const note = e.type === "question" ? e.reason : "";
@@ -145,6 +146,7 @@ export function Exchange({ e, showNotes }: { e: GameEvent; showNotes?: boolean }
           <div style={{ width: 30 }} />
         )}
       </div>
+      {showReason && note && <div className="reason">{note}</div>}
       <AnimatePresence>
         {open && (
           <motion.div className="note" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }}>
