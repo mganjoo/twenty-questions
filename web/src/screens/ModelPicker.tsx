@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { signIn, signOut } from "../lib/auth";
-import { FREE_MODEL, MODELS, modelName } from "../lib/clients";
+import { FREE_PAIR, MODELS, modelName, type Pair } from "../lib/clients";
 import { roundsLeft, type FreeStatus } from "../lib/picker";
 
 const Chevron = () => (
@@ -15,22 +15,14 @@ const Check = () => (
   </svg>
 );
 
-export function ModelPicker({
-  model,
-  onModel,
-  free,
-  beside,
-}: {
-  model: string;
-  onModel: (id: string) => void;
-  free: FreeStatus | null;
-  beside: "rounds" | "connect" | "connected" | "none";
-}) {
+type Side = keyof Pair;
+const ROLE: Record<Side, string> = { guesser: "asks", answerer: "answers" };
+
+function ModelSelect({ side, model, onModel }: { side: Side; model: string; onModel: (id: string) => void }) {
   const [open, setOpen] = useState(false);
-  const wrap = useRef<HTMLDivElement>(null);
+  const wrap = useRef<HTMLSpanElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const options = useRef<Array<HTMLButtonElement | null>>([]);
-  const rounds = `${roundsLeft(free)} rounds left`;
 
   useEffect(() => {
     if (!open) return;
@@ -60,13 +52,14 @@ export function ModelPicker({
   }
 
   return (
-    <div className="model-row" ref={wrap}>
+    <span className={`model-pick model-pick-${side}`} ref={wrap}>
       <button
         ref={button}
         type="button"
         className="model-button"
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-label={`${modelName(model)} ${ROLE[side]}`}
         onClick={() => setOpen(!open)}
         onKeyDown={(e) => {
           if (e.key === "ArrowDown" && !open) {
@@ -78,20 +71,9 @@ export function ModelPicker({
         {modelName(model)}
         <Chevron />
       </button>
-      {beside === "rounds" && <span className="badge badge-free">{rounds}</span>}
-      {beside === "connect" && (
-        <button type="button" className="connect" onClick={signIn}>
-          Connect OpenRouter
-        </button>
-      )}
-      {beside === "connected" && (
-        <button type="button" className="badge badge-free" onClick={signOut} title="Disconnect">
-          <Check />
-          OpenRouter
-        </button>
-      )}
+      <span className="model-role">{ROLE[side]}</span>
       {open && (
-        <div className="model-menu" role="listbox" aria-label="Model" onKeyDown={onKey}>
+        <div className="model-menu" role="listbox" aria-label={side === "guesser" ? "Guesser" : "Answerer"} onKeyDown={onKey}>
           {MODELS.map((m, i) => (
             <button
               key={m.id}
@@ -108,10 +90,42 @@ export function ModelPicker({
               }}
             >
               {m.name}
-              {m.id === FREE_MODEL ? <span className="badge badge-free">{rounds}</span> : <span className="badge badge-paid">OpenRouter</span>}
+              {m.id === FREE_PAIR[side] && <span className="badge badge-free">free</span>}
             </button>
           ))}
         </div>
+      )}
+    </span>
+  );
+}
+
+export function ModelPicker({
+  pair,
+  onPair,
+  free,
+  beside,
+}: {
+  pair: Pair;
+  onPair: (p: Pair) => void;
+  free: FreeStatus | null;
+  beside: "rounds" | "connect" | "connected" | "none";
+}) {
+  return (
+    <div className="model-row">
+      <ModelSelect side="guesser" model={pair.guesser} onModel={(guesser) => onPair({ ...pair, guesser })} />
+      <ModelSelect side="answerer" model={pair.answerer} onModel={(answerer) => onPair({ ...pair, answerer })} />
+      <span className="model-gap" />
+      {beside === "rounds" && <span className="badge badge-free">{roundsLeft(free)} rounds left</span>}
+      {beside === "connect" && (
+        <button type="button" className="connect" onClick={signIn}>
+          Connect OpenRouter
+        </button>
+      )}
+      {beside === "connected" && (
+        <button type="button" className="badge badge-free" onClick={signOut} title="Disconnect">
+          <Check />
+          OpenRouter
+        </button>
       )}
     </div>
   );

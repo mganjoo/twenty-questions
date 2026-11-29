@@ -2,7 +2,7 @@ import type { JevClient } from "../engine/jev";
 import { classifyCategory, classifyMany } from "../engine/judge";
 import { fetchArticle, fetchRedirects } from "../engine/wiki";
 import type { GameConfig } from "../server/runner";
-import { FREE_PAIR } from "./caps";
+import { FREE_PAIR, isFreePair, isModel } from "../engine/models";
 
 type Awaitable<T> = T | Promise<T>;
 
@@ -39,6 +39,11 @@ const GAME_EVENTS = /^\/api\/games\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 async function startGame(body: any, visitor: string, d: RelayDeps): Promise<Response> {
   const title = String(body.title ?? "").trim().slice(0, 300);
   if (!title) return gameError(400, "bad_title", "Pick something first.");
+  const guesser = body.guesser ?? FREE_PAIR.guesser;
+  const answerer = body.answerer ?? FREE_PAIR.answerer;
+  if (!isModel(guesser) || !isModel(answerer)) return gameError(400, "bad_model", "Pick a model from the list.");
+  // Only the free pair runs on the site's key until players can bring their own (0008).
+  if (!isFreePair({ guesser, answerer })) return gameError(402, "needs_key", "Connect OpenRouter to play.");
   const status = await d.caps.status(visitor);
   if (!status.available) return gameError(429, "daily_budget", CAPS_MESSAGES.daily_budget!);
   if (status.gamesLeft <= 0) return gameError(429, "visitor_limit", CAPS_MESSAGES.visitor_limit!);
@@ -68,8 +73,8 @@ async function startGame(body: any, visitor: string, d: RelayDeps): Promise<Resp
     redirects,
     article: article.markdown,
     revealCategory: body.reveal === true,
-    guesser: FREE_PAIR.guesser,
-    answerer: FREE_PAIR.answerer,
+    guesser,
+    answerer,
     payer: { kind: "free", visitor },
   });
   return json(200, { id });

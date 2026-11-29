@@ -1,3 +1,4 @@
+import type { Pair } from "../../../src/engine/models";
 import type { StartEvent, StartGameResponse, StreamEvent, ThinkingEvent } from "../../../src/server/events";
 import type { GameEvent, GameResult } from "../../../src/engine/types";
 
@@ -33,9 +34,9 @@ export function endLabel(r: GameResult): { text: string; win: boolean } {
   return { text: "Game over", win: false };
 }
 
-export async function startGame(title: string, reveal: boolean): Promise<{ id: string } | { message: string }> {
+export async function startGame(title: string, reveal: boolean, pair: Pair): Promise<{ id: string } | { message: string }> {
   try {
-    const r = await fetch("/api/games", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title, reveal }) });
+    const r = await fetch("/api/games", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title, reveal, ...pair }) });
     const body = (await r.json().catch(() => null)) as StartGameResponse | null;
     if (body && "id" in body) return body;
     return { message: body && "message" in body && body.message ? body.message : "Couldn't start. Try again." };

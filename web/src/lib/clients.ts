@@ -1,16 +1,7 @@
+import { MODELS } from "../../../src/engine/models";
 import type { Category } from "../../../src/engine/types";
 
-export const FREE_MODEL = "google/gemini-3.8-flash";
-
-export const MODELS = [
-  { id: "google/gemini-3.8-flash", name: "Gemini 3.8 Flash" },
-  { id: "anthropic/claude-opus-5.5", name: "Claude Opus 5.5" },
-  { id: "anthropic/claude-haiku-5.5", name: "Claude Haiku 5.5" },
-  { id: "openai/gpt-5.6-sol", name: "GPT-5.6 Sol" },
-  { id: "openai/gpt-5.6-luna", name: "GPT-5.6 Luna" },
-  { id: "google/gemini-4-hydrogen", name: "Gemini 4 Hydrogen" },
-  { id: "google/gemini-4-neon", name: "Gemini 4 Neon" },
-];
+export { FREE_PAIR, MODELS, isFreePair, isModel, type Pair } from "../../../src/engine/models";
 
 export const modelName = (id: string) => MODELS.find((m) => m.id === id)?.name ?? id.split("/").pop()!;
 

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { JevClient } from "../src/engine/jev";
 import { emptyUsage } from "../src/engine/types";
-import { Caps, FREE_PAIR } from "../src/relay/caps";
+import { FREE_PAIR } from "../src/engine/models";
+import { Caps, DEFAULT_LIMITS } from "../src/relay/caps";
 import { handleApi } from "../src/relay/handler";
 import type { GameConfig } from "../src/server/runner";
 
@@ -43,7 +44,7 @@ function setup(caps = new Caps()) {
 describe("POST /api/games", () => {
   it("starts a free game from the server's own copy of the article", async () => {
     const { post, started, caps } = setup();
-    const res = await post({ title: "Eiffel Tower", reveal: true, summary: "ignored", category: "person" });
+    const res = await post({ title: "Eiffel Tower", reveal: true, summary: "ignored", category: "person", ...FREE_PAIR });
     expect(res.status).toBe(200);
     const { id } = await res.json();
     expect(id).toMatch(/^[0-9a-f-]{36}$/);
@@ -91,5 +92,43 @@ describe("POST /api/games", () => {
     other.caps.addCost(5);
     expect(await (await other.post({ title: "Eiffel Tower" })).json()).toMatchObject({ error: "daily_budget" });
     expect(caps.status("1.2.3.4").gamesLeft).toBe(0);
+  });
+
+  it("refuses any pair but the free one without a key, without using up a game", async () => {
+    const { post, started, caps } = setup();
+    for (const pair of [
+      { guesser: "anthropic/claude-opus-5.5", answerer: FREE_PAIR.answerer },
+      { guesser: FREE_PAIR.answerer, answerer: FREE_PAIR.guesser },
+    ]) {
+      const res = await post({ title: "Eiffel Tower", ...pair });
+      expect(res.status).toBe(402);
+      expect(await res.json()).toMatchObject({ error: "needs_key" });
+    }
+    expect(started).toHaveLength(0);
+    expect(caps.status("1.2.3.4").gamesLeft).toBe(5);
+  });
+
+  it("refuses model ids that aren't in the list", async () => {
+    const { post, started } = setup();
+    for (const pair of [
+      { guesser: "openai/gpt-4o", answerer: FREE_PAIR.answerer },
+      { guesser: FREE_PAIR.guesser, answerer: 7 },
+    ]) {
+      const res = await post({ title: "Eiffel Tower", ...pair });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ error: "bad_model" });
+    }
+    expect(started).toHaveLength(0);
+  });
+});
+
+describe("free tier limits", () => {
+  it("spends up to $2 a day", () => {
+    expect(DEFAULT_LIMITS.dailyBudget).toBe(2);
+    const caps = new Caps();
+    caps.addCost(1.5);
+    expect(caps.budgetLeft()).toBe(true);
+    caps.addCost(0.5);
+    expect(caps.budgetLeft()).toBe(false);
   });
 });

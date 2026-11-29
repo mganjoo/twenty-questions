@@ -110,7 +110,7 @@ export function Home({ children, results }: { children: ReactNode; results: Reac
                 ?
               </motion.span>
             </motion.div>
-            <p className="premise">Can you stump the bot in 20 Questions?</p>
+            <p className="premise">Can the bot be stumped in 20 Questions?</p>
           </motion.div>
         )}
       </AnimatePresence>

@@ -54,7 +54,7 @@ describe("Caps snapshot", () => {
     a.addCost(0.4);
     const b = new Caps(undefined, now).restore(JSON.parse(JSON.stringify(a.snapshot())));
     expect(b.status("ip")).toEqual({ available: true, gamesLeft: 4 });
-    b.addCost(0.7);
+    b.addCost(1.7);
     expect(b.status("other").available).toBe(false);
   });
 });

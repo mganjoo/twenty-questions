@@ -1,5 +1,3 @@
-export const FREE_PAIR = { guesser: "google/gemini-4-hydrogen", answerer: "google/gemini-3.8-flash" } as const;
-
 export interface Limits {
   dailyBudget: number;
   gamesPerVisitor: number;
@@ -7,7 +5,7 @@ export interface Limits {
   judgeCallsPerVisitor: number;
 }
 
-export const DEFAULT_LIMITS: Limits = { dailyBudget: 1, gamesPerVisitor: 5, callsPerGame: 45, judgeCallsPerVisitor: 400 };
+export const DEFAULT_LIMITS: Limits = { dailyBudget: 2, gamesPerVisitor: 5, callsPerGame: 45, judgeCallsPerVisitor: 400 };
 
 export interface CapsSnapshot {
   today: string;

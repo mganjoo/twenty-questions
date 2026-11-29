@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useReducer, useRef, useState } from "react";
 import { fetchArticle, searchArticles, type SearchHit } from "../../../src/engine/wiki";
 import { useApiKey } from "../lib/auth";
-import { FREE_MODEL, MODELS, classify, classifyHits, freeStatus, modelName } from "../lib/clients";
+import { FREE_PAIR, classify, classifyHits, freeStatus, isModel, modelName, type Pair } from "../lib/clients";
 import { pickerState, type FreeStatus } from "../lib/picker";
 import { emptyWatch, endLabel, startGame, turnsShown, watchGame, watchReducer } from "../lib/watch";
 import { CATEGORY_COLORS, CategoryPill, Confetti, Exchange, Thinking, TurnTrack } from "../ui";
@@ -10,19 +10,19 @@ import type { Category } from "../../../src/engine/types";
 import { Home } from "./Home";
 import { ModelPicker } from "./ModelPicker";
 
-// The pick survives the OpenRouter sign-in redirect, which leaves the page.
-const MODEL_KEY = "model";
-function savedModel() {
+// The picks survive the OpenRouter sign-in redirect, which leaves the page.
+const PAIR_KEY = "pair";
+function savedPair(): Pair {
   try {
-    const m = sessionStorage.getItem(MODEL_KEY);
-    return m && MODELS.some((x) => x.id === m) ? m : FREE_MODEL;
+    const p = JSON.parse(sessionStorage.getItem(PAIR_KEY) ?? "null");
+    return isModel(p?.guesser) && isModel(p?.answerer) ? { guesser: p.guesser, answerer: p.answerer } : FREE_PAIR;
   } catch {
-    return FREE_MODEL;
+    return FREE_PAIR;
   }
 }
-function saveModel(m: string) {
+function savePair(p: Pair) {
   try {
-    sessionStorage.setItem(MODEL_KEY, m);
+    sessionStorage.setItem(PAIR_KEY, JSON.stringify(p));
   } catch {}
 }
 
@@ -32,9 +32,9 @@ interface Secret {
   category: Category;
 }
 
-function Pick({ onPick, model, onModel, free }: { onPick: (s: Secret) => void; model: string; onModel: (m: string) => void; free: FreeStatus | null }) {
+function Pick({ onPick, pair, onPair, free }: { onPick: (s: Secret) => void; pair: Pair; onPair: (p: Pair) => void; free: FreeStatus | null }) {
   const key = useApiKey();
-  const { beside, locked } = pickerState(!!key, model === FREE_MODEL, free);
+  const { beside, locked } = pickerState(!!key, pair, free);
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [cats, setCats] = useState<Record<string, Category | null>>({});
@@ -104,7 +104,7 @@ function Pick({ onPick, model, onModel, free }: { onPick: (s: Secret) => void; m
 
   return (
     <Home results={hits.length && !locked ? list : null}>
-      <ModelPicker model={model} onModel={onModel} free={free} beside={beside} />
+      <ModelPicker pair={pair} onPair={onPair} free={free} beside={beside} />
       <input
         className={`search ${locked ? "locked" : ""}`}
         autoFocus
@@ -117,7 +117,7 @@ function Pick({ onPick, model, onModel, free }: { onPick: (s: Secret) => void; m
   );
 }
 
-function Setup({ secret, onStart, onBack }: { secret: Secret; onStart: (id: string) => void; onBack: () => void }) {
+function Setup({ secret, pair, onStart, onBack }: { secret: Secret; pair: Pair; onStart: (id: string) => void; onBack: () => void }) {
   const [reveal, setReveal] = useState(true);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -125,7 +125,7 @@ function Setup({ secret, onStart, onBack }: { secret: Secret; onStart: (id: stri
   async function start() {
     setStarting(true);
     setError(null);
-    const r = await startGame(secret.title, reveal);
+    const r = await startGame(secret.title, reveal, pair);
     setStarting(false);
     if ("id" in r) onStart(r.id);
     else setError(r.message);
@@ -207,7 +207,7 @@ export function Play() {
   const [secret, setSecret] = useState<Secret | null>(null);
   const [game, setGame] = useState<string | null>(null);
   const key = useApiKey();
-  const [model, setModel] = useState(savedModel);
+  const [pair, setPair] = useState(savedPair);
   const [free, setFree] = useState<FreeStatus | null>(null);
   // Refresh on the way back to Home so the count reflects the round just played.
   useEffect(() => {
@@ -219,15 +219,15 @@ export function Play() {
       {!secret && (
         <Pick
           onPick={setSecret}
-          model={model}
-          onModel={(m) => {
-            setModel(m);
-            saveModel(m);
+          pair={pair}
+          onPair={(p) => {
+            setPair(p);
+            savePair(p);
           }}
           free={free}
         />
       )}
-      {secret && !game && <Setup secret={secret} onBack={() => setSecret(null)} onStart={setGame} />}
+      {secret && !game && <Setup secret={secret} pair={pair} onBack={() => setSecret(null)} onStart={setGame} />}
       {secret && game && (
         <Watch
           key={game}
