@@ -253,9 +253,12 @@ _ensure() {
 
 cmd_up() { # start a watchdog that re-runs ensure every 5 minutes; ensure wakes whoever has work
   cmd_ensure
-  grep -qx watchdog <<<"$(running)" ||
-    tmux new-window -d -t "$SESSION" -n watchdog -c "$ROOT" \
-      "while true; do FACTORY_ACTOR=watchdog '$F/factory.sh' ensure; sleep 300; done"
+  local wd="while true; do FACTORY_ACTOR=watchdog '$F/factory.sh' ensure; sleep 300; done"
+  if ! tmux has-session -t "$SESSION" 2>/dev/null; then  # nothing spawned (empty queue): the watchdog starts the session
+    tmux new-session -d -s "$SESSION" -n watchdog -c "$ROOT" "$wd"
+  elif ! grep -qx watchdog <<<"$(running)"; then
+    tmux new-window -d -t "$SESSION" -n watchdog -c "$ROOT" "$wd"
+  fi
   echo "factory up. watch: tmux attach -t $SESSION"
 }
 
