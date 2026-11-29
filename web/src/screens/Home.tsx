@@ -84,50 +84,53 @@ export function Home({ children, results }: { children: ReactNode; results: Reac
   const where = (slot: string) => CATEGORIES.filter((c) => (narrow ? SPOTS[c].narrow : SPOTS[c].wide) === slot);
 
   return (
-    <div className={`hero home ${searching ? "searching" : ""}`}>
-      <AnimatePresence initial={false}>
-        {!searching && (
-          <motion.div
-            key="intro"
-            className="intro"
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: "auto" }}
-            exit={{ opacity: 0, height: 0 }}
-            transition={{ duration: 0.3 }}
-          >
-            <motion.div
-              className="logo"
-              initial={{ scale: 0.6, opacity: 0, rotate: -6 }}
-              animate={{ scale: 1, opacity: 1, rotate: 0 }}
-              transition={{ type: "spring", stiffness: 160, damping: 14 }}
-            >
-              20
-              <motion.span
-                className="logo-q"
-                animate={{ y: [0, -14, 0], rotate: [0, 10, -6, 0] }}
-                transition={{ duration: 2.6, repeat: Infinity, ease: "easeInOut" }}
-              >
-                ?
-              </motion.span>
-            </motion.div>
-            <p className="premise">Can the bot be stumped in 20 Questions?</p>
-          </motion.div>
-        )}
-      </AnimatePresence>
-      <motion.div className="stage" layout transition={{ duration: 0.3 }}>
-        <Cluster slot="top" cats={where("top")} still={still} />
-        {!narrow && <Cluster slot="left" cats={where("left")} still={still} />}
-        <div className="stage-box">{children}</div>
-        {!narrow && <Cluster slot="right" cats={where("right")} still={still} />}
+    <>
+      <div className={`hero home ${searching ? "searching" : ""}`}>
         <AnimatePresence initial={false}>
           {!searching && (
-            <motion.div key="bottom" className="cluster-wrap" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}>
-              <Cluster slot="bottom" cats={where("bottom")} still={still} />
+            <motion.div
+              key="intro"
+              className="intro"
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.3 }}
+            >
+              <motion.div
+                className="logo"
+                initial={{ scale: 0.6, opacity: 0, rotate: -6 }}
+                animate={{ scale: 1, opacity: 1, rotate: 0 }}
+                transition={{ type: "spring", stiffness: 160, damping: 14 }}
+              >
+                20
+                <motion.span
+                  className="logo-q"
+                  animate={{ y: [0, -14, 0], rotate: [0, 10, -6, 0] }}
+                  transition={{ duration: 2.6, repeat: Infinity, ease: "easeInOut" }}
+                >
+                  ?
+                </motion.span>
+              </motion.div>
+              <p className="premise">Can the bot be stumped in 20 Questions?</p>
             </motion.div>
           )}
         </AnimatePresence>
-      </motion.div>
-      {results}
-    </div>
+        <motion.div className="stage" layout transition={{ duration: 0.3 }}>
+          <Cluster slot="top" cats={where("top")} still={still} />
+          {!narrow && <Cluster slot="left" cats={where("left")} still={still} />}
+          <div className="stage-box">{children}</div>
+          {!narrow && <Cluster slot="right" cats={where("right")} still={still} />}
+          <AnimatePresence initial={false}>
+            {!searching && (
+              <motion.div key="bottom" className="cluster-wrap" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}>
+                <Cluster slot="bottom" cats={where("bottom")} still={still} />
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </motion.div>
+        {results}
+      </div>
+      <p className="saved-note">Every game is saved. Nothing that identifies you is.</p>
+    </>
   );
 }

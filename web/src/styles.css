@@ -341,6 +341,7 @@ select.chip option { color: #000; }
 .searching .cluster { opacity: 0.3; }
 .floater { font-size: 14px; padding: 7px 14px; user-select: none; }
 .home .hits { width: 100%; max-width: 720px; margin-top: 6px; }
+.saved-note { margin: 40px 0 -40px; text-align: center; color: var(--muted); font-size: 13px; }
 @media (max-width: 640px) {
   .stage { grid-template-columns: minmax(0, 1fr); grid-template-areas: "top" "box" "bottom"; }
   .cluster { gap: 12px 16px; padding: 16px 0; }

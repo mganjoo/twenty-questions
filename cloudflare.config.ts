@@ -18,6 +18,9 @@ export default defineConfig({
       ASSETS: bindings.assets(),
       CAPS: bindings.durableObject({ worker: "twenty-questions", exportName: "CapsStore" }),
       GAMES: bindings.durableObject({ worker: "twenty-questions", exportName: "GameRunner" }),
+      // Finished games (migrations/). Created on first deploy; the worker applies the schema itself.
+      DB: bindings.d1({ name: "twenty-questions-games" }),
+      VERSION: bindings.versionMetadata(),
       OPENROUTER_API_KEY: bindings.secret(),
       JEV_API_KEY: bindings.secret(),
       DEV_UPSTREAM: devUpstream ? bindings.text(devUpstream) : null,

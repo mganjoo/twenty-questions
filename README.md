@@ -70,6 +70,18 @@ Once per deploy that touches sign-in, on the live site:
 4. Click "✓ OpenRouter" to sign out. Home shows Connect again. (Signing out only drops the cookie; OpenRouter has no way to revoke the key, so it lives until its limit or expiry. Delete it on openrouter.ai if you want it gone now.)
 5. Connect again, but remove the limit on the consent screen. Home shows "Needs a spending limit and expiry" and stays disconnected.
 
+### Game data
+
+Every finished game (won, lost, forfeit or error) is saved as one row in the `games` table of the D1 database `twenty-questions-games` (binding `DB`). The row has the target, the models, the outcome and cost, the deployed git sha (`app_version`), and the whole `GameResult` as `result_json`. Nothing that identifies the player is stored. The schema is `migrations/0001_games.sql`. The first deploy creates the database and the Worker applies the schema itself, so there's no manual step.
+
+```sh
+cf d1 list --name twenty-questions-games --fields uuid           # the database id
+cf d1 query <id> --sql "SELECT outcome, count(*) FROM games GROUP BY outcome"
+cf d1 query <id> --sql "SELECT * FROM games" > games.json         # everything, as JSON
+```
+
+Locally, `cf dev` keeps its own copy: `curl -X POST localhost:5173/cdn-cgi/local/explorer/api/d1/database/DB-twenty-questions/raw -H 'Content-Type: application/json' -d '{"sql":"SELECT * FROM games"}'`.
+
 ## License
 
 MIT

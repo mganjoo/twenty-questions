@@ -5,12 +5,16 @@ import { TypeSafeJev } from "../engine/jev";
 import { OpenRouterClient } from "../engine/openrouter";
 import { Caps, DEFAULT_LIMITS, type CapsSnapshot } from "../relay/caps";
 import { handleApi } from "../relay/handler";
+import { D1Archive } from "../server/archive";
 import { GameRun, type GameConfig, type RunDeps, type RunnerStore } from "../server/runner";
 
 interface Env {
   ASSETS: Fetcher;
   CAPS: DurableObjectNamespace<CapsStore>;
   GAMES: DurableObjectNamespace<GameRunner>;
+  DB: D1Database;
+  // Deploys are tagged with the git sha (deploy.yml); the version id otherwise.
+  VERSION: WorkerVersionMetadata;
   OPENROUTER_API_KEY: string;
   JEV_API_KEY: string;
   // Seals the session cookie that holds a player's OpenRouter key. To rotate,
@@ -124,7 +128,7 @@ export class GameRunner extends DurableObject<Env> {
       put: (k, v) => s.put(k, v),
       list: (prefix) => s.list({ prefix }),
     };
-    this.game = new GameRun(store);
+    this.game = new GameRun(store, new D1Archive(env.DB, env.VERSION.tag || env.VERSION.id || "dev"));
   }
 
   async start(config: GameConfig, key?: string) {

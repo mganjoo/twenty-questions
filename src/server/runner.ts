@@ -43,6 +43,11 @@ export interface RunDeps {
   timeoutMs?: number;
 }
 
+// Where finished games are kept (D1 in production). Saving is best-effort.
+export interface Archive {
+  save(config: GameConfig, result: GameResult): Promise<void>;
+}
+
 export interface RunnerStore {
   get<T>(key: string): Promise<T | undefined>;
   put(key: string, value: unknown): Promise<void>;
@@ -103,7 +108,10 @@ export class GameRun {
   private subs = new Set<(seq: number, e: StreamEvent) => void>();
   private running = false;
 
-  constructor(private readonly store: RunnerStore) {}
+  constructor(
+    private readonly store: RunnerStore,
+    private readonly archive?: Archive,
+  ) {}
 
   async init(config: GameConfig): Promise<void> {
     if (await this.store.get("config")) throw new Error(`game ${config.id} already exists`);
@@ -125,10 +133,16 @@ export class GameRun {
     for (const s of this.subs) s(seq, e);
   }
 
-  private async finish(result: GameResult) {
+  private async finish(config: GameConfig, result: GameResult) {
     this.emit({ type: "result", result });
     await Promise.all(this.writes);
     await this.store.put("status", "done" satisfies Status);
+    // After the result is out, so a failed save never changes what the viewer sees.
+    try {
+      await this.archive?.save(config, result);
+    } catch (e) {
+      console.error("couldn't save game", config.id, (e as Error).message);
+    }
   }
 
   // Plays the game until it ends or pauses. Called from the Durable Object's
@@ -144,15 +158,15 @@ export class GameRun {
       const status = await this.store.get<Status>("status");
       await this.load();
       if (!config || status === "done") return;
-      if (status === "running") return void (await this.finish(this.abandoned(config, "interrupted")));
+      if (status === "running") return void (await this.finish(config, this.abandoned(config, "interrupted")));
       const paused = await this.store.get<Paused>("paused");
       if (status === "paused") {
         if (now() - paused!.at < PAUSE_MS) return paused!.at + PAUSE_MS;
-        return void (await this.finish(this.abandoned(config, "paused too long", paused)));
+        return void (await this.finish(config, this.abandoned(config, "paused too long", paused)));
       }
       const deps = depsFor(config);
       if (!deps) {
-        if (status === "pending") return void (await this.finish(this.abandoned(config, "interrupted")));
+        if (status === "pending") return void (await this.finish(config, this.abandoned(config, "interrupted")));
         await this.store.put("status", "paused" satisfies Status);
         return paused!.at + PAUSE_MS;
       }
@@ -160,10 +174,10 @@ export class GameRun {
       if (status === "resuming") this.emit({ type: "resumed" });
       const session = this.session(config, deps, status === "resuming" ? paused : undefined);
       try {
-        await this.finish(this.redact(config, await session.play()));
+        await this.finish(config, this.redact(config, await session.play()));
       } catch (e) {
         if (!(e instanceof KeyError) || config.payer.kind !== "user") {
-          await this.finish(this.redact(config, this.abandoned(config, `unexpected: ${(e as Error).stack ?? e}`, session.saved())));
+          await this.finish(config, this.redact(config, this.abandoned(config, `unexpected: ${(e as Error).stack ?? e}`, session.saved())));
           return;
         }
         const saved = session.saved()!;
@@ -196,7 +210,7 @@ export class GameRun {
     const paused = (await this.store.get<Paused>("paused"))!;
     if (now() - paused.at >= PAUSE_MS) {
       await this.load();
-      await this.finish(this.abandoned(config, "paused too long", paused));
+      await this.finish(config, this.abandoned(config, "paused too long", paused));
       return "expired";
     }
     await this.store.put("status", "resuming" satisfies Status);
