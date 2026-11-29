@@ -1,6 +1,6 @@
 import { MAX_NUDGES, MAX_TURNS } from "./rules";
 import { type ChatClient, type Message, ModelError, type Tool } from "./openrouter";
-import { emptyUsage, addUsage, type NudgeEvent } from "./types";
+import { emptyUsage, addUsage, type NudgeEvent, type Usage } from "./types";
 
 export type GuesserAction =
   | { kind: "question"; text: string; reasoning?: string }
@@ -66,10 +66,25 @@ function parseArgs(raw: string): Record<string, unknown> {
   }
 }
 
+export interface GuesserSnapshot {
+  usage: Usage;
+  messages: Message[];
+  pendingCallId: string | null;
+}
+
 export class LlmGuesser implements Guesser {
-  readonly usage = emptyUsage();
-  readonly messages: Message[] = [{ role: "system", content: GUESSER_SYSTEM }];
+  usage = emptyUsage();
+  messages: Message[] = [{ role: "system", content: GUESSER_SYSTEM }];
   private pendingCallId: string | null = null;
+
+  snapshot(): GuesserSnapshot {
+    return structuredClone({ usage: this.usage, messages: this.messages, pendingCallId: this.pendingCallId });
+  }
+
+  restore(s: GuesserSnapshot): this {
+    ({ usage: this.usage, messages: this.messages, pendingCallId: this.pendingCallId } = structuredClone(s));
+    return this;
+  }
 
   constructor(
     private readonly client: ChatClient,

@@ -1,6 +1,6 @@
 import { MAX_TURNS, ANSWER_TEXT } from "./rules";
-import { InfraError, ModelError } from "./openrouter";
-import { openingMessage, remainingNote, type Guesser } from "./guesser";
+import { InfraError, KeyError, ModelError } from "./openrouter";
+import { openingMessage, remainingNote, type Guesser, type GuesserAction } from "./guesser";
 import type { Answerer } from "./answerer";
 import type { Judge } from "./judge";
 import { emptyUsage, type GameEvent, type GameResult, type Side, type Target, type Usage } from "./types";
@@ -17,28 +17,51 @@ export interface PlayOptions {
   onEvent?: (e: GameEvent) => void;
   usage?: () => Partial<Record<Side | "judge", Usage>>;
   now?: () => number;
+  // Resumable games: a KeyError ends play() by throwing instead of ending the
+  // game, and `onCheckpoint` gets the loop state before each model's move, so
+  // play() can carry on from it later with `from`.
+  pausable?: boolean;
+  onCheckpoint?: (s: PlayState) => void;
+  from?: PlayState;
+}
+
+export interface PlayState {
+  turn: number;
+  // What the guesser is told next.
+  input: string;
+  // The guesser's move, set while the answerer or judge deals with it.
+  action?: GuesserAction;
+  events: GameEvent[];
+  startedAt: number;
 }
 
 export async function play(o: PlayOptions): Promise<GameResult> {
   const now = o.now ?? Date.now;
-  const started = now();
-  const events: GameEvent[] = [];
+  const from = o.from ? structuredClone(o.from) : undefined;
+  const started = from?.startedAt ?? now();
+  const events: GameEvent[] = from?.events ?? [];
   const emit = (e: GameEvent) => {
     events.push(e);
     o.onEvent?.(e);
   };
-  let turn = 0;
-  let input = openingMessage(o.revealCategory ? o.target.category : null);
+  let turn = from?.turn ?? 0;
+  let input = from?.input ?? openingMessage(o.revealCategory ? o.target.category : null);
+  let action: GuesserAction | undefined = from?.action;
   let outcome: GameResult["outcome"] = "lost";
   let forfeitBy: Side | undefined;
   let reason: string | undefined;
   let side: Side | "judge" = "guesser";
+  const checkpoint = () => o.onCheckpoint?.(structuredClone({ turn, input, action, events, startedAt: started }));
 
   try {
-    while (turn < MAX_TURNS) {
-      side = "guesser";
-      const action = await o.guesser.next(input, emit);
-      turn++;
+    while (action || turn < MAX_TURNS) {
+      if (!action) {
+        side = "guesser";
+        checkpoint();
+        action = await o.guesser.next(input, emit);
+        turn++;
+      }
+      checkpoint();
       if (action.kind === "question") {
         side = "answerer";
         const a = await o.answerer.answer(action.text);
@@ -55,8 +78,10 @@ export async function play(o: PlayOptions): Promise<GameResult> {
         o.answerer.noteWrongGuess(action.text);
         input = "No, that's not it." + remainingNote(turn);
       }
+      action = undefined;
     }
   } catch (e) {
+    if (o.pausable && e instanceof KeyError) throw e;
     if (e instanceof ModelError && side !== "judge") {
       outcome = "forfeit";
       forfeitBy = side;

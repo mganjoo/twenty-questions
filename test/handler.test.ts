@@ -6,6 +6,7 @@ import { emptyUsage } from "../src/engine/types";
 
 const games: GamesApi = {
   start: async () => {},
+  resume: async () => "not_paused",
   events: async () => new Response(null, { status: 404 }),
 };
 
@@ -17,7 +18,7 @@ const jev: JevClient = {
 
 function setup(caps: CapsApi = new Caps()) {
   return (path: string, body?: unknown) =>
-    handleApi(new Request(`https://x${path}`, body === undefined ? { method: "GET" } : { method: "POST", body: JSON.stringify(body) }), "1.2.3.4", { caps, games, jev });
+    handleApi(new Request(`https://x${path}`, body === undefined ? { method: "GET" } : { method: "POST", headers: { Origin: "https://x" }, body: JSON.stringify(body) }), "1.2.3.4", { caps, games, jev });
 }
 
 describe("handleApi", () => {
@@ -40,7 +41,7 @@ describe("handleApi", () => {
 
   it("rejects malformed bodies and unknown routes", async () => {
     const call = setup();
-    const bad = await handleApi(new Request("https://x/api/classify", { method: "POST", body: "{nope" }), "v", { caps: new Caps(), games, jev });
+    const bad = await handleApi(new Request("https://x/api/classify", { method: "POST", headers: { Origin: "https://x" }, body: "{nope" }), "v", { caps: new Caps(), games, jev });
     expect(bad.status).toBe(400);
     expect((await call("/api/whatever", {})).status).toBe(404);
   });

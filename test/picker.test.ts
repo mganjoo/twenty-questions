@@ -27,6 +27,10 @@ describe("pickerState", () => {
     expect(pickerState(false, FREE_PAIR, null)).toEqual({ beside: "none", locked: false });
     expect(pickerState(false, paid, null)).toEqual({ beside: "connect", locked: true });
   });
+  it("holds a paid pair, without Connect, until it's known whether we're connected", () => {
+    expect(pickerState(null, paid, some)).toEqual({ beside: "none", locked: true });
+    expect(pickerState(null, FREE_PAIR, some)).toEqual({ beside: "rounds", locked: false });
+  });
 });
 
 describe("roundsLeft", () => {

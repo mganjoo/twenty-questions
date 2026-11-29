@@ -32,11 +32,11 @@ const jev: JevClient = {
 function setup(caps = new Caps()) {
   const started: GameConfig[] = [];
   const post = (body: unknown) =>
-    handleApi(new Request("https://x/api/games", { method: "POST", body: JSON.stringify(body) }), "1.2.3.4", {
+    handleApi(new Request("https://x/api/games", { method: "POST", headers: { Origin: "https://x" }, body: JSON.stringify(body) }), "1.2.3.4", {
       caps,
       jev,
       fetch: wikipedia,
-      games: { start: async (c) => void started.push(c), events: async () => new Response("") },
+      games: { start: async (c) => void started.push(c), resume: async () => "not_paused", events: async () => new Response("") },
     });
   return { post, started, caps };
 }

@@ -1,15 +1,17 @@
 import type { Pair } from "../../../src/engine/models";
-import type { StartEvent, StartGameResponse, StreamEvent, ThinkingEvent } from "../../../src/server/events";
+import type { PausedEvent, StartEvent, StartGameResponse, StreamEvent, ThinkingEvent } from "../../../src/server/events";
 import type { GameEvent, GameResult } from "../../../src/engine/types";
 
 export interface WatchState {
   start: StartEvent | null;
   events: GameEvent[];
   thinking: ThinkingEvent["side"] | null;
+  // Why the game is waiting on the player's key, while it is.
+  paused: PausedEvent["reason"] | null;
   result: GameResult | null;
 }
 
-export const emptyWatch = (): WatchState => ({ start: null, events: [], thinking: null, result: null });
+export const emptyWatch = (): WatchState => ({ start: null, events: [], thinking: null, paused: null, result: null });
 
 export function watchReducer(s: WatchState, e: StreamEvent): WatchState {
   switch (e.type) {
@@ -17,8 +19,12 @@ export function watchReducer(s: WatchState, e: StreamEvent): WatchState {
       return { ...s, start: e };
     case "thinking":
       return { ...s, thinking: e.side };
+    case "paused":
+      return { ...s, thinking: null, paused: e.reason };
+    case "resumed":
+      return { ...s, paused: null };
     case "result":
-      return { ...s, thinking: null, result: e.result };
+      return { ...s, thinking: null, paused: null, result: e.result };
     case "nudge":
       return s;
     default:

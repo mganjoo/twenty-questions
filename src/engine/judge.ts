@@ -19,7 +19,7 @@ export function aliasMatch(guess: string, target: Pick<Target, "title" | "redire
 }
 
 export class JevJudge implements Judge {
-  readonly usage: Usage = emptyUsage();
+  usage: Usage = emptyUsage();
 
   constructor(
     private readonly jev: JevClient,

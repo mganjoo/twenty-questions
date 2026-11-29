@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useReducer, useRef, useState } from "react";
 import { fetchArticle, searchArticles, type SearchHit } from "../../../src/engine/wiki";
-import { useApiKey } from "../lib/auth";
+import { useAuth } from "../lib/auth";
 import { FREE_PAIR, classify, classifyHits, freeStatus, isModel, modelName, type Pair } from "../lib/clients";
 import { pickerState, type FreeStatus } from "../lib/picker";
 import { emptyWatch, endLabel, startGame, turnsShown, watchGame, watchReducer } from "../lib/watch";
@@ -33,8 +33,8 @@ interface Secret {
 }
 
 function Pick({ onPick, pair, onPair, free }: { onPick: (s: Secret) => void; pair: Pair; onPair: (p: Pair) => void; free: FreeStatus | null }) {
-  const key = useApiKey();
-  const { beside, locked } = pickerState(!!key, pair, free);
+  const auth = useAuth();
+  const { beside, locked } = pickerState(auth ? auth.connected : null, pair, free);
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [cats, setCats] = useState<Record<string, Category | null>>({});
@@ -206,13 +206,13 @@ function Watch({ id, secret, onAgain }: { id: string; secret: Secret; onAgain: (
 export function Play() {
   const [secret, setSecret] = useState<Secret | null>(null);
   const [game, setGame] = useState<string | null>(null);
-  const key = useApiKey();
+  const connected = !!useAuth()?.connected;
   const [pair, setPair] = useState(savedPair);
   const [free, setFree] = useState<FreeStatus | null>(null);
   // Refresh on the way back to Home so the count reflects the round just played.
   useEffect(() => {
-    if (!key && !secret) freeStatus().then(setFree);
-  }, [key, secret]);
+    if (!connected && !secret) freeStatus().then(setFree);
+  }, [connected, secret]);
 
   return (
     <div>

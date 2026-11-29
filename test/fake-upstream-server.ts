@@ -1,0 +1,41 @@
+// Serves FakeUpstream for local dev:
+//   pnpm exec tsx test/fake-upstream-server.ts 5399
+//   TQ_DEV_UPSTREAM=http://localhost:5399 pnpm dev
+// Then "Connect OpenRouter" signs in at once with a fake key. To change what
+// happens next:
+//   POST /control?status=invalid|out_of_credit|ok   every issued key starts failing (or works again)
+//   POST /control?next=no_limit|no_expiry|ok        terms of the next sign-in's key
+//   POST /control?questions=<n>                     questions before the guesser guesses
+//   POST /control?delay=<ms>                        slow each chat reply down, to watch a game play
+import { createServer } from "node:http";
+import { FakeUpstream, type KeyStatus } from "./fake-upstream";
+
+const port = Number(process.argv[2] ?? 5399);
+const fake = new FakeUpstream();
+let delay = 0;
+
+createServer(async (req, res) => {
+  const url = new URL(req.url ?? "/", `http://localhost:${port}`);
+  const chunks: Buffer[] = [];
+  for await (const c of req) chunks.push(c as Buffer);
+  if (url.pathname === "/control") {
+    const status = url.searchParams.get("status");
+    if (status) fake.setStatus(status as KeyStatus);
+    const next = url.searchParams.get("next");
+    if (next) fake.next = next === "no_limit" ? { limit: null } : next === "no_expiry" ? { expiresAt: null } : {};
+    const q = url.searchParams.get("questions");
+    if (q) fake.questions = Number(q);
+    const d = url.searchParams.get("delay");
+    if (d) delay = Number(d);
+    res.end("ok\n");
+    return;
+  }
+  if (delay && url.pathname.endsWith("/chat/completions")) await new Promise((r) => setTimeout(r, delay));
+  const headers = new Headers();
+  for (const [k, v] of Object.entries(req.headers)) if (typeof v === "string") headers.set(k, v);
+  const r = await fake.handle(
+    new Request(url, { method: req.method, headers, body: req.method === "GET" || req.method === "HEAD" ? undefined : Buffer.concat(chunks) }),
+  );
+  res.writeHead(r.status, Object.fromEntries(r.headers));
+  res.end(Buffer.from(await r.arrayBuffer()));
+}).listen(port, () => console.log(`fake upstream on http://localhost:${port}`));

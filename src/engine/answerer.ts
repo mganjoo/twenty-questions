@@ -1,7 +1,7 @@
 import { Bash } from "just-bash";
 import { type Answer, MAX_ANSWER_TRIES, parseCitations, parseReply } from "./rules";
 import { type ChatClient, type Message, ModelError, type Tool } from "./openrouter";
-import { addUsage, emptyUsage, type Command, type Target } from "./types";
+import { addUsage, emptyUsage, type Command, type Target, type Usage } from "./types";
 
 export interface AnswerResult {
   answer: Answer;
@@ -60,8 +60,15 @@ export function unseenCitations(cited: number[], articleLines: string[], outputs
   });
 }
 
+export interface AnswererSnapshot {
+  usage: Usage;
+  messages: Message[];
+  seenOutputs: string;
+  pending: string[];
+}
+
 export class LlmAnswerer implements Answerer {
-  readonly usage = emptyUsage();
+  usage = emptyUsage();
   messages: Message[] = [];
   private readonly system: string;
   private readonly lines: string[];
@@ -80,6 +87,16 @@ export class LlmAnswerer implements Answerer {
     this.lines = article.split("\n");
     this.system = answererSystem(target, this.lines.length);
     this.bash = this.freshBash();
+  }
+
+  // The bash sandbox isn't saved: a restored answerer starts with a fresh copy of the article.
+  snapshot(): AnswererSnapshot {
+    return structuredClone({ usage: this.usage, messages: this.messages, seenOutputs: this.seenOutputs, pending: this.pending });
+  }
+
+  restore(s: AnswererSnapshot): this {
+    ({ usage: this.usage, messages: this.messages, seenOutputs: this.seenOutputs, pending: this.pending } = structuredClone(s));
+    return this;
   }
 
   private freshBash(): Bash {

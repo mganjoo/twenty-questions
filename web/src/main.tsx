@@ -2,7 +2,7 @@ import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AnimatePresence, motion } from "motion/react";
 import "./styles.css";
-import { finishSignIn } from "./lib/auth";
+import { initAuth } from "./lib/auth";
 import { Sky } from "./ui";
 import { Leaderboard } from "./screens/Leaderboard";
 import { Replay } from "./screens/Replay";
@@ -30,7 +30,7 @@ function App() {
   const route = useRoute();
   const [round, setRound] = useState(0); // bumped by the wordmark so it resets a game in progress
   useEffect(() => {
-    finishSignIn();
+    initAuth();
   }, []);
 
   let screen = <Play key={round} />;

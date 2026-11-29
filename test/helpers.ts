@@ -1,5 +1,6 @@
 import type { ChatClient, ChatRequest, ChatResponse, ToolCall } from "../src/engine/openrouter";
 import { emptyUsage } from "../src/engine/types";
+import type { RunnerStore } from "../src/server/runner";
 
 let n = 0;
 export const toolCall = (name: string, args: Record<string, unknown>): ToolCall => ({
@@ -22,5 +23,19 @@ export class ScriptedClient implements ChatClient {
     const next = this.script.shift();
     if (!next) throw new Error("script exhausted");
     return typeof next === "function" ? next(req) : next;
+  }
+}
+
+export class MemoryStore implements RunnerStore {
+  readonly data = new Map<string, unknown>();
+  async get<T>(k: string) {
+    return structuredClone(this.data.get(k)) as T | undefined;
+  }
+  async put(k: string, v: unknown) {
+    this.data.set(k, structuredClone(v));
+  }
+  async list<T>(prefix: string) {
+    const keys = [...this.data.keys()].filter((k) => k.startsWith(prefix)).sort();
+    return new Map(keys.map((k) => [k, structuredClone(this.data.get(k)) as T]));
   }
 }

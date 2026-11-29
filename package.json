@@ -13,6 +13,7 @@
     "deploy": "cf deploy"
   },
   "dependencies": {
+    "jose": "^6.2.18",
     "just-bash": "3.6.1",
     "motion": "^14.14.0",
     "react": "19.3.1",

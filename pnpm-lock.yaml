@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      jose:
+        specifier: ^6.2.18
+        version: 6.2.18
       just-bash:
         specifier: 3.6.1
         version: 3.6.1(supports-color@10.2.2)
@@ -940,6 +943,9 @@ packages:
 
   is-unsafe@2.0.3:
     resolution: {integrity: sha512-ZBllczCCO267vgdFb6Tq3pv+LhHaCiGMdr+ZsuL+OopruAg7S+3ZDs1vD0RPC0uSrkjzbraxaGjtX1YBxjPeFQ==}
+
+  jose@6.2.18:
+    resolution: {integrity: sha512-doV4thUwgkrycJH4yLeqwTGIIZphHl+pk7CPReuMIhYhncmgzdko85MaCG4YQFTxqMFr1/oEH32tZuKKovcDEg==}
 
   just-bash@3.6.1:
     resolution: {integrity: sha512-+osGKzPqnX4sdOBsaHFJvg1cr3izbkj3c3cyxnK6TLEHUOQrGdtylsrg8p5QjiWqBpyzylAyAY0CPd4KCQ9EUw==}
@@ -2092,6 +2098,8 @@ snapshots:
   ipaddr.js@2.2.0: {}
 
   is-unsafe@2.0.3: {}
+
+  jose@6.2.18: {}
 
   just-bash@3.6.1(supports-color@10.2.2):
     dependencies:

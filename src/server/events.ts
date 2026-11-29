@@ -27,12 +27,27 @@ export interface ResultEvent {
   result: GameResult;
 }
 
-export type StreamEvent = StartEvent | ThinkingEvent | GameEvent | ResultEvent;
+// A game on the player's key stopped because the key did: it's invalid or
+// expired, or out of credit. `POST /api/games/<id>/resume` carries on from
+// `turn` with the key in the current cookie, within an hour.
+export interface PausedEvent {
+  type: "paused";
+  reason: "key_invalid" | "key_out_of_credit";
+  turn: number;
+}
+
+export interface ResumedEvent {
+  type: "resumed";
+}
+
+export type StreamEvent = StartEvent | ThinkingEvent | GameEvent | PausedEvent | ResumedEvent | ResultEvent;
 
 // POST /api/games
 export interface StartGameRequest {
   title: string;
   reveal: boolean;
+  guesser?: string;
+  answerer?: string;
 }
 
 export type StartGameResponse = { id: string } | { error: string; message: string };

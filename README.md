@@ -37,7 +37,38 @@ pnpm run deploy   # cf deploy --secrets-file <file with OPENROUTER_API_KEY and J
 
 `.dev.vars` holds `OPENROUTER_API_KEY=...` and `JEV_API_KEY=...` and is gitignored.
 
-Signed-in players use their own OpenRouter account and the game runs entirely in their browser. Everyone else gets a few games a day on the free tier, capped at $1/day overall.
+Games run on the server. Players who connect OpenRouter play any pair of models on their own key; everyone else gets a few games a day of the free pair on the site's key.
+
+### OpenRouter sign-in
+
+"Connect OpenRouter" goes through the Worker (`src/auth/`): it asks OpenRouter for a key with a $2 limit and a 1-day expiry, rejects keys whose limit or expiry the player removed, and keeps the key only in an encrypted, HttpOnly cookie. Nothing is stored on our side and the browser never sees the key. If a key stops working mid-game, the game pauses for up to an hour; `POST /api/games/<id>/resume` carries on with the key in the current cookie.
+
+The cookie is sealed with `SESSION_SECRET`, a Worker secret of at least 32 characters. Without it, sign-in is off (`/api/auth/*` answers 503) and the free tier works as before.
+
+```sh
+openssl rand -base64 48      # a value to paste
+cf workers secrets update --worker twenty-questions --type secret_text SESSION_SECRET
+```
+
+To rotate: set `SESSION_SECRET_PREVIOUS` to the current value, then set a new `SESSION_SECRET`. Cookies sealed with either are accepted and new ones use the new secret. Delete `SESSION_SECRET_PREVIOUS` a day later, once every old cookie has expired.
+
+Locally, run the sign-in against a fake OpenRouter (it also fakes the models and Jev, so it costs nothing):
+
+```sh
+pnpm exec tsx test/fake-upstream-server.ts 5399
+TQ_DEV_UPSTREAM=http://localhost:5399 pnpm dev
+curl -X POST 'localhost:5399/control?status=out_of_credit'   # make keys fail mid-game; see the file for more
+```
+
+### Manual check
+
+Once per deploy that touches sign-in, on the live site:
+
+1. Pick a paid model, click Connect OpenRouter and approve. The button turns into "✓ OpenRouter". Reload: it stays connected.
+2. Play one game to the end.
+3. On openrouter.ai/settings/keys, the new "20 Questions" key shows a $2 limit and expires in a day.
+4. Click "✓ OpenRouter" to sign out. Home shows Connect again. (Signing out only drops the cookie; OpenRouter has no way to revoke the key, so it lives until its limit or expiry. Delete it on openrouter.ai if you want it gone now.)
+5. Connect again, but remove the limit on the consent screen. Home shows "Needs a spending limit and expiry" and stays disconnected.
 
 ## License
 

@@ -1,45 +1,52 @@
 import { useSyncExternalStore } from "react";
 
-let apiKey: string | null = null;
+// Whether this browser is connected to OpenRouter. The key itself stays on the
+// server, sealed in an HttpOnly cookie; the page only ever learns this much.
+export interface AuthState {
+  connected: boolean;
+  limitRemaining: number | null;
+  expiresAt: string | null;
+  error?: "key_invalid" | "key_out_of_credit";
+}
+
+// Why the last sign-in didn't take, from the callback's `?connect=` redirect.
+export type ConnectError = "needs_limit" | "failed";
+
+let state: AuthState | null = null;
+let connectError: ConnectError | null = null;
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((l) => l());
+const subscribe = (l: () => void) => (listeners.add(l), () => listeners.delete(l));
 
-export const useApiKey = () =>
-  useSyncExternalStore(
-    (l) => (listeners.add(l), () => listeners.delete(l)),
-    () => apiKey,
-  );
+export const useAuth = () => useSyncExternalStore(subscribe, () => state);
+export const useConnectError = () => useSyncExternalStore(subscribe, () => connectError);
 
-export function signOut() {
-  apiKey = null;
+export async function refreshAuth(): Promise<void> {
+  try {
+    const r = await fetch("/api/auth/me");
+    state = r.ok ? await r.json() : { connected: false, limitRemaining: null, expiresAt: null };
+  } catch {
+    state = { connected: false, limitRemaining: null, expiresAt: null };
+  }
   notify();
 }
 
-const b64url = (bytes: ArrayBuffer | Uint8Array) =>
-  btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-
-export async function signIn() {
-  const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
-  const challenge = b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
-  sessionStorage.setItem("pkce_verifier", verifier);
-  sessionStorage.setItem("pkce_return", location.hash || "#/");
-  const callback = `${location.origin}${location.pathname}`;
-  location.href = `https://openrouter.ai/auth?${new URLSearchParams({ callback_url: callback, code_challenge: challenge, code_challenge_method: "S256" })}`;
+// Picks up the callback's verdict and tidies the URL, then asks the server.
+export function initAuth() {
+  const c = new URLSearchParams(location.search).get("connect");
+  if (c) {
+    connectError = c === "needs_limit" ? "needs_limit" : "failed";
+    history.replaceState(null, "", `${location.pathname}${location.hash || "#/"}`);
+  }
+  return refreshAuth();
 }
 
-export async function finishSignIn(): Promise<void> {
-  const code = new URLSearchParams(location.search).get("code");
-  const verifier = sessionStorage.getItem("pkce_verifier");
-  if (!code || !verifier) return;
-  sessionStorage.removeItem("pkce_verifier");
-  const back = sessionStorage.getItem("pkce_return") ?? "#/";
-  history.replaceState(null, "", `${location.pathname}${back}`);
-  const res = await fetch("https://openrouter.ai/api/v1/auth/keys", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ code, code_verifier: verifier, code_challenge_method: "S256" }),
-  });
-  if (!res.ok) return;
-  apiKey = (await res.json()).key ?? null;
-  notify();
+export function signIn() {
+  location.href = "/api/auth/start";
+}
+
+export async function signOut() {
+  await fetch("/api/auth/signout", { method: "POST" }).catch(() => {});
+  connectError = null;
+  await refreshAuth();
 }

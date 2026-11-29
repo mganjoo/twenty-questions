@@ -1,12 +1,13 @@
 import { LlmAnswerer } from "../engine/answerer";
-import { play } from "../engine/game";
-import { LlmGuesser } from "../engine/guesser";
+import { type AnswererSnapshot } from "../engine/answerer";
+import { type PlayState, play } from "../engine/game";
+import { type GuesserSnapshot, LlmGuesser } from "../engine/guesser";
 import type { JevClient } from "../engine/jev";
 import { JevJudge } from "../engine/judge";
-import { type ChatClient, type ChatRequest, InfraError } from "../engine/openrouter";
+import { type ChatClient, type ChatRequest, InfraError, KeyError, type KeyProblem } from "../engine/openrouter";
 import { providerFor } from "../engine/providers";
 import { firstParagraph } from "../engine/wiki";
-import { type Category, type GameEvent, type GameResult, type Side, emptyUsage } from "../engine/types";
+import { type Category, type GameEvent, type GameResult, type Side, type Usage, emptyUsage } from "../engine/types";
 import type { StreamEvent } from "./events";
 
 type Awaitable<T> = T | Promise<T>;
@@ -21,8 +22,11 @@ export interface GameConfig {
   revealCategory: boolean;
   guesser: string;
   answerer: string;
-  // Who pays for the model calls. 0008 adds the player's own key here.
-  payer: { kind: "free"; visitor: string };
+  // Who pays for the model calls: the site's key (capped) or the player's own
+  // OpenRouter key. The player's key is never part of the config; the Durable
+  // Object holds it in memory while the game plays.
+  // `owner` is a hash of the player's OpenRouter user id, so only they can resume it.
+  payer: { kind: "free"; visitor: string } | { kind: "user"; owner: string };
 }
 
 export interface Budget {
@@ -45,19 +49,32 @@ export interface RunnerStore {
   list<T>(prefix: string): Promise<Map<string, T>>;
 }
 
-type Status = "pending" | "running" | "done";
+// pending → running → done, or running → paused (the player's key stopped
+// working) → resuming (a new or topped-up key came in) → running.
+type Status = "pending" | "running" | "paused" | "resuming" | "done";
 
+// Everything needed to carry on a paused game, minus the key.
+interface Paused {
+  at: number;
+  problem: KeyProblem;
+  play: PlayState;
+  guesser: GuesserSnapshot;
+  answerer: AnswererSnapshot;
+  judge: Usage;
+}
+
+export const PAUSE_MS = 60 * 60_000;
 const GAME_TIMEOUT_MS = 12 * 60_000;
 const HEARTBEAT_MS = 15_000;
 const eventKey = (seq: number) => `e:${String(seq).padStart(5, "0")}`;
 
 class MeteredClient implements ChatClient {
-  private calls = 0;
   constructor(
     private readonly inner: ChatClient,
     private readonly side: Side,
     private readonly cap: number,
     private readonly budget?: Budget,
+    private calls = 0,
   ) {}
 
   async chat(req: ChatRequest, signal?: AbortSignal) {
@@ -114,10 +131,12 @@ export class GameRun {
     await this.store.put("status", "done" satisfies Status);
   }
 
-  // Plays the game to the end. Called from the Durable Object's alarm, so it
-  // runs whether or not anyone is watching. If a previous attempt died midway
-  // (the isolate was restarted), the game can't be resumed, so it ends as an error.
-  async run(depsFor: (config: GameConfig) => RunDeps): Promise<void> {
+  // Plays the game until it ends or pauses. Called from the Durable Object's
+  // alarm, so it runs whether or not anyone is watching. If a previous attempt
+  // died midway (the isolate was restarted), the game can't be picked up, so it
+  // ends as an error. `depsFor` returns null when the player's key is gone from
+  // memory. Returns when to be called again, if ever.
+  async run(depsFor: (config: GameConfig) => RunDeps | null, now = Date.now): Promise<number | undefined> {
     if (this.running) return;
     this.running = true;
     try {
@@ -125,53 +144,119 @@ export class GameRun {
       const status = await this.store.get<Status>("status");
       await this.load();
       if (!config || status === "done") return;
-      if (status === "running") return await this.finish(this.abandoned(config, "interrupted"));
+      if (status === "running") return void (await this.finish(this.abandoned(config, "interrupted")));
+      const paused = await this.store.get<Paused>("paused");
+      if (status === "paused") {
+        if (now() - paused!.at < PAUSE_MS) return paused!.at + PAUSE_MS;
+        return void (await this.finish(this.abandoned(config, "paused too long", paused)));
+      }
+      const deps = depsFor(config);
+      if (!deps) {
+        if (status === "pending") return void (await this.finish(this.abandoned(config, "interrupted")));
+        await this.store.put("status", "paused" satisfies Status);
+        return paused!.at + PAUSE_MS;
+      }
       await this.store.put("status", "running" satisfies Status);
+      if (status === "resuming") this.emit({ type: "resumed" });
+      const session = this.session(config, deps, status === "resuming" ? paused : undefined);
       try {
-        await this.finish(await this.play(config, depsFor(config)));
+        await this.finish(this.redact(config, await session.play()));
       } catch (e) {
-        await this.finish(this.abandoned(config, `unexpected: ${(e as Error).stack ?? e}`));
+        if (!(e instanceof KeyError) || config.payer.kind !== "user") {
+          await this.finish(this.redact(config, this.abandoned(config, `unexpected: ${(e as Error).stack ?? e}`, session.saved())));
+          return;
+        }
+        const saved = session.saved()!;
+        // A resume that got nowhere keeps the first pause's clock, so the hour can't be stretched.
+        const stuck = status === "resuming" && paused && saved.play.events.length === paused.play.events.length;
+        const p = { ...saved, at: stuck ? paused.at : now(), problem: e.problem };
+        this.emit({ type: "paused", reason: e.problem, turn: p.play.turn + (p.play.action ? 0 : 1) });
+        await Promise.all(this.writes);
+        await this.store.put("paused", p);
+        await this.store.put("status", "paused" satisfies Status);
+        return p.at + PAUSE_MS;
       }
     } finally {
       this.running = false;
     }
   }
 
-  private async play(config: GameConfig, deps: RunDeps): Promise<GameResult> {
+  // On the player's key, upstream error text (account details, stack traces)
+  // stays out of the public result: only the error's first clause is kept.
+  private redact(config: GameConfig, r: GameResult): GameResult {
+    if (config.payer.kind !== "user" || !r.reason) return r;
+    return { ...r, reason: r.reason.split(/[:(\n]/)[0]!.trim().slice(0, 80) };
+  }
+
+  // Asks a paused game to carry on. The caller then hands the runner a key and runs it.
+  async resume(owner: string, now = Date.now): Promise<"ok" | "not_paused" | "expired" | "forbidden"> {
+    if ((await this.store.get<Status>("status")) !== "paused") return "not_paused";
+    const config = (await this.store.get<GameConfig>("config"))!;
+    if (config.payer.kind !== "user" || config.payer.owner !== owner) return "forbidden";
+    const paused = (await this.store.get<Paused>("paused"))!;
+    if (now() - paused.at >= PAUSE_MS) {
+      await this.load();
+      await this.finish(this.abandoned(config, "paused too long", paused));
+      return "expired";
+    }
+    await this.store.put("status", "resuming" satisfies Status);
+    return "ok";
+  }
+
+  private session(config: GameConfig, deps: RunDeps, from?: Paused) {
     const signal = AbortSignal.timeout(deps.timeoutMs ?? GAME_TIMEOUT_MS);
     const article = config.article;
     const target = { id: config.title, title: config.title, category: config.category, revid: config.revid, redirects: config.redirects };
-    const guesser = new LlmGuesser(new MeteredClient(deps.chat, "guesser", deps.callsPerSide, deps.budget), config.guesser, signal);
-    const answerer = new LlmAnswerer(new MeteredClient(deps.chat, "answerer", deps.callsPerSide, deps.budget), config.answerer, target, article, true, signal);
+    const metered = (side: Side, done = 0) => new MeteredClient(deps.chat, side, deps.callsPerSide, deps.budget, done);
+    const guesser = new LlmGuesser(metered("guesser", from?.guesser.usage.calls), config.guesser, signal);
+    const answerer = new LlmAnswerer(metered("answerer", from?.answerer.usage.calls), config.answerer, target, article, true, signal);
     const judge = new JevJudge(meteredJev(deps.jev, deps.budget), target, firstParagraph(article));
+    if (from) {
+      guesser.restore(from.guesser);
+      answerer.restore(from.answerer);
+      judge.usage = structuredClone(from.judge);
+    }
+    let checkpoint: Omit<Paused, "at" | "problem"> | undefined = from;
     const turn = () => this.events.filter(isMove).length + 1;
     const thinking = (side: Side | "judge") => this.emit({ type: "thinking", side, turn: turn() });
 
-    this.emit({
-      type: "start",
-      id: config.id,
-      title: config.title,
-      category: config.category,
-      revealCategory: config.revealCategory,
-      guesser: config.guesser,
-      answerer: config.answerer,
-    });
-    return play({
-      id: config.id,
-      target,
-      guesser: { next: (input, onNudge) => (thinking("guesser"), guesser.next(input, onNudge)) },
-      answerer: { answer: (q) => (thinking("answerer"), answerer.answer(q)), noteWrongGuess: (g) => answerer.noteWrongGuess(g) },
-      judge: { judge: (g) => (thinking("judge"), judge.judge(g)) },
-      guesserModel: config.guesser,
-      answererModel: config.answerer,
-      revealCategory: config.revealCategory,
-      onEvent: (e) => this.emit(e),
-      usage: () => ({ guesser: guesser.usage, answerer: answerer.usage, judge: judge.usage }),
-    });
+    return {
+      // The last checkpoint, with usage as of now so calls since then still count.
+      saved: () => checkpoint && { ...checkpoint, guesser: { ...checkpoint.guesser, usage: guesser.usage }, answerer: { ...checkpoint.answerer, usage: answerer.usage }, judge: judge.usage },
+      play: () => {
+        if (!from)
+          this.emit({
+            type: "start",
+            id: config.id,
+            title: config.title,
+            category: config.category,
+            revealCategory: config.revealCategory,
+            guesser: config.guesser,
+            answerer: config.answerer,
+          });
+        return play({
+          id: config.id,
+          target,
+          guesser: { next: (input, onNudge) => (thinking("guesser"), guesser.next(input, onNudge)) },
+          answerer: { answer: (q) => (thinking("answerer"), answerer.answer(q)), noteWrongGuess: (g) => answerer.noteWrongGuess(g) },
+          judge: { judge: (g) => (thinking("judge"), judge.judge(g)) },
+          guesserModel: config.guesser,
+          answererModel: config.answerer,
+          revealCategory: config.revealCategory,
+          onEvent: (e) => this.emit(e),
+          usage: () => ({ guesser: guesser.usage, answerer: answerer.usage, judge: judge.usage }),
+          pausable: config.payer.kind === "user",
+          from: from?.play,
+          onCheckpoint: (p) => {
+            checkpoint = { play: p, guesser: guesser.snapshot(), answerer: answerer.snapshot(), judge: structuredClone(judge.usage) };
+          },
+        });
+      },
+    };
   }
 
-  private abandoned(config: GameConfig, reason: string): GameResult {
-    const events = this.events.filter((e): e is GameEvent => e.type === "question" || e.type === "guess" || e.type === "nudge");
+  private abandoned(config: GameConfig, reason: string, saved?: Omit<Paused, "at" | "problem">): GameResult {
+    const events = saved?.play.events ?? this.events.filter((e): e is GameEvent => e.type === "question" || e.type === "guess" || e.type === "nudge");
     const now = new Date().toISOString();
     return {
       id: config.id,
@@ -183,9 +268,9 @@ export class GameRun {
       reason,
       turnsUsed: events.filter((e) => e.type !== "nudge").length,
       events,
-      usage: { guesser: emptyUsage(), answerer: emptyUsage(), judge: emptyUsage() },
+      usage: saved ? { guesser: saved.guesser.usage, answerer: saved.answerer.usage, judge: saved.judge } : { guesser: emptyUsage(), answerer: emptyUsage(), judge: emptyUsage() },
       durationMs: 0,
-      startedAt: now,
+      startedAt: saved ? new Date(saved.play.startedAt).toISOString() : now,
     };
   }
 

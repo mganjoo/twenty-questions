@@ -43,6 +43,18 @@ export interface ChatClient {
 export class ModelError extends Error {}
 export class InfraError extends Error {}
 
+// The API key stopped working: revoked or expired (401), or out of credit (402).
+// A game on a player's key pauses on this instead of ending.
+export type KeyProblem = "key_invalid" | "key_out_of_credit";
+export class KeyError extends InfraError {
+  constructor(readonly problem: KeyProblem) {
+    super(problem === "key_invalid" ? "API key is invalid or expired" : "API key is out of credit");
+  }
+}
+// OpenRouter may answer a key that hit its own limit with 403 "Key limit exceeded".
+const keyProblem = (code: number, text = ""): KeyProblem | null =>
+  code === 401 ? "key_invalid" : code === 402 || (code === 403 && /key limit/i.test(text)) ? "key_out_of_credit" : null;
+
 interface Options {
   apiKey?: string;
   baseUrl?: string;
@@ -134,10 +146,18 @@ export class OpenRouterClient implements ChatClient {
         if (res.status === 429) rateLimited();
         continue;
       }
+      let message = "";
+      try {
+        message = String(JSON.parse(text)?.error?.message ?? "");
+      } catch {}
+      const problem = keyProblem(res.status, message);
+      if (problem) throw new KeyError(problem);
       if (!res.ok) throw new ModelError(`${res.status}: ${text.slice(0, 500)}`);
       const data = JSON.parse(text);
       if (data.error) {
         const code = Number(data.error.code);
+        const problem = keyProblem(code, String(data.error.message ?? ""));
+        if (problem) throw new KeyError(problem);
         lastError = `provider error ${data.error.code}: ${data.error.message}`;
         if (code === 429) rateLimited();
         if (code === 429 || code >= 500 || !code) continue;

@@ -1,3 +1,4 @@
+import { type AuthDeps, type Session, handleAuth, readSession } from "../auth/session";
 import type { JevClient } from "../engine/jev";
 import { classifyCategory, classifyMany } from "../engine/judge";
 import { fetchArticle, fetchRedirects } from "../engine/wiki";
@@ -12,8 +13,12 @@ export interface CapsApi {
   useJudge(visitor: string): Awaitable<boolean>;
 }
 
+export type ResumeResult = "ok" | "not_paused" | "expired" | "forbidden";
+
 export interface GamesApi {
-  start(config: GameConfig): Promise<void>;
+  // `key` is the player's OpenRouter key, for games they pay for. The runner keeps it in memory only.
+  start(config: GameConfig, key?: string): Promise<void>;
+  resume(id: string, key: string, owner: string): Promise<ResumeResult>;
   events(id: string, req: Request): Promise<Response>;
 }
 
@@ -21,6 +26,8 @@ export interface RelayDeps {
   caps: CapsApi;
   games: GamesApi;
   jev: JevClient;
+  // Unset when the session secret isn't configured: then nobody can connect.
+  auth?: AuthDeps;
   fetch?: typeof fetch;
 }
 
@@ -34,19 +41,21 @@ const CAPS_MESSAGES: Record<string, string> = {
   daily_budget: "Free games are done for today.",
 };
 
-const GAME_EVENTS = /^\/api\/games\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/events$/;
+const GAME = /^\/api\/games\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(events|resume)$/;
 
-async function startGame(body: any, visitor: string, d: RelayDeps): Promise<Response> {
+async function startGame(body: any, visitor: string, session: Session | null, d: RelayDeps): Promise<Response> {
   const title = String(body.title ?? "").trim().slice(0, 300);
   if (!title) return gameError(400, "bad_title", "Pick something first.");
   const guesser = body.guesser ?? FREE_PAIR.guesser;
   const answerer = body.answerer ?? FREE_PAIR.answerer;
   if (!isModel(guesser) || !isModel(answerer)) return gameError(400, "bad_model", "Pick a model from the list.");
-  // Only the free pair runs on the site's key until players can bring their own (0008).
-  if (!isFreePair({ guesser, answerer })) return gameError(402, "needs_key", "Connect OpenRouter to play.");
-  const status = await d.caps.status(visitor);
-  if (!status.available) return gameError(429, "daily_budget", CAPS_MESSAGES.daily_budget!);
-  if (status.gamesLeft <= 0) return gameError(429, "visitor_limit", CAPS_MESSAGES.visitor_limit!);
+  // A connected player's games all run on their key; otherwise only the free pair, on the site's.
+  if (!session && !isFreePair({ guesser, answerer })) return gameError(402, "needs_key", "Connect OpenRouter to play.");
+  if (!session) {
+    const status = await d.caps.status(visitor);
+    if (!status.available) return gameError(429, "daily_budget", CAPS_MESSAGES.daily_budget!);
+    if (status.gamesLeft <= 0) return gameError(429, "visitor_limit", CAPS_MESSAGES.visitor_limit!);
+  }
   if (!(await d.caps.useJudge(visitor))) return gameError(429, "limit", "Too many tries today.");
 
   let article;
@@ -62,10 +71,12 @@ async function startGame(body: any, visitor: string, d: RelayDeps): Promise<Resp
   ]);
   if (!category) return gameError(422, "unsupported", "That one can't be played.");
 
-  const claim = await d.caps.claimGame(visitor);
-  if ("error" in claim) return gameError(429, claim.error, CAPS_MESSAGES[claim.error] ?? "No free games right now.");
+  if (!session) {
+    const claim = await d.caps.claimGame(visitor);
+    if ("error" in claim) return gameError(429, claim.error, CAPS_MESSAGES[claim.error] ?? "No free games right now.");
+  }
   const id = crypto.randomUUID();
-  await d.games.start({
+  const config: GameConfig = {
     id,
     title: article.title,
     revid: article.revid,
@@ -75,18 +86,37 @@ async function startGame(body: any, visitor: string, d: RelayDeps): Promise<Resp
     revealCategory: body.reveal === true,
     guesser,
     answerer,
-    payer: { kind: "free", visitor },
-  });
+    payer: session ? { kind: "user", owner: session.owner } : { kind: "free", visitor },
+  };
+  await d.games.start(config, session?.key);
   return json(200, { id });
 }
+
+async function resumeGame(id: string, session: Session | null, d: RelayDeps): Promise<Response> {
+  if (!session) return gameError(401, "needs_key", "Connect OpenRouter to carry on.");
+  const r = await d.games.resume(id, session.key, session.owner);
+  if (r === "ok") return json(200, { ok: true });
+  if (r === "forbidden") return gameError(403, "forbidden", "That game isn't yours.");
+  if (r === "expired") return gameError(410, "expired", "That game timed out.");
+  return gameError(409, "not_paused", "That game isn't paused.");
+}
+
+// State-changing requests must come from our own pages.
+const sameOrigin = (req: Request) => req.headers.get("Origin") === new URL(req.url).origin;
 
 const JEV_ROUTES = new Set(["/api/classify", "/api/classify-hits"]);
 
 export async function handleApi(req: Request, visitor: string, d: RelayDeps): Promise<Response> {
   const path = new URL(req.url).pathname;
+  if (req.method === "POST" && !sameOrigin(req)) return json(403, { error: "origin" });
+  if (path.startsWith("/api/auth/")) {
+    if (!d.auth) return json(503, { error: "auth_unavailable" });
+    return (await handleAuth(req, path, d.auth)) ?? json(404, { error: "not_found" });
+  }
   if (req.method === "GET" && path === "/api/free/status") return json(200, await d.caps.status(visitor));
-  const events = req.method === "GET" && path.match(GAME_EVENTS);
-  if (events) return d.games.events(events[1]!, req);
+  const game = path.match(GAME);
+  if (game && req.method === "GET" && game[2] === "events") return d.games.events(game[1]!, req);
+  if (game && req.method === "POST" && game[2] === "resume") return resumeGame(game[1]!, d.auth ? await readSession(req, d.auth) : null, d);
   if (req.method !== "POST") return json(405, { error: "method" });
 
   const raw = await req.text();
@@ -97,8 +127,9 @@ export async function handleApi(req: Request, visitor: string, d: RelayDeps): Pr
   } catch {
     return json(400, { error: "bad_json" });
   }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return json(400, { error: "bad_json" });
 
-  if (path === "/api/games") return startGame(body, visitor, d);
+  if (path === "/api/games") return startGame(body, visitor, d.auth ? await readSession(req, d.auth) : null, d);
 
   if (JEV_ROUTES.has(path)) {
     if (!(await d.caps.useJudge(visitor))) return json(429, { error: "limit" });

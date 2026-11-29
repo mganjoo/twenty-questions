@@ -4,22 +4,8 @@ import type { ChatClient, ChatRequest, ChatResponse } from "../src/engine/openro
 import { emptyUsage } from "../src/engine/types";
 import { Caps } from "../src/relay/caps";
 import type { StreamEvent } from "../src/server/events";
-import { type GameConfig, GameRun, type RunnerStore } from "../src/server/runner";
-import { ScriptedClient, reply, toolCall } from "./helpers";
-
-class MemoryStore implements RunnerStore {
-  readonly data = new Map<string, unknown>();
-  async get<T>(k: string) {
-    return structuredClone(this.data.get(k)) as T | undefined;
-  }
-  async put(k: string, v: unknown) {
-    this.data.set(k, structuredClone(v));
-  }
-  async list<T>(prefix: string) {
-    const keys = [...this.data.keys()].filter((k) => k.startsWith(prefix)).sort();
-    return new Map(keys.map((k) => [k, structuredClone(this.data.get(k)) as T]));
-  }
-}
+import { type GameConfig, GameRun } from "../src/server/runner";
+import { MemoryStore, ScriptedClient, reply, toolCall } from "./helpers";
 
 const jev: JevClient = {
   async decide(_s, questions) {

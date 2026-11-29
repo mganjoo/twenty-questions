@@ -1,4 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
+import { Sealer } from "../auth/seal";
+import type { AuthDeps } from "../auth/session";
 import { TypeSafeJev } from "../engine/jev";
 import { OpenRouterClient } from "../engine/openrouter";
 import { Caps, DEFAULT_LIMITS, type CapsSnapshot } from "../relay/caps";
@@ -11,12 +13,53 @@ interface Env {
   GAMES: DurableObjectNamespace<GameRunner>;
   OPENROUTER_API_KEY: string;
   JEV_API_KEY: string;
-  // Local dev only: base URL of a fake OpenRouter (<base>/openrouter) and Jev (<base>/jev).
+  // Seals the session cookie that holds a player's OpenRouter key. To rotate,
+  // move the old value to SESSION_SECRET_PREVIOUS and set a new one.
+  SESSION_SECRET?: string;
+  SESSION_SECRET_PREVIOUS?: string;
+  // Local dev only: base URL of a fake OpenRouter (<base>/openrouter, <base>/auth) and Jev (<base>/jev).
   DEV_UPSTREAM?: string;
 }
 
-const jevFor = (env: Env) =>
-  new TypeSafeJev(env.JEV_API_KEY, undefined, env.DEV_UPSTREAM ? `${env.DEV_UPSTREAM}/jev` : undefined);
+// DEV_UPSTREAM is honoured only when it points at this machine, so a deploy
+// from a shell that happens to have TQ_DEV_UPSTREAM set can't send keys elsewhere.
+const isLocal = (url: string) => {
+  try {
+    return ["localhost", "127.0.0.1", "[::1]"].includes(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+};
+const devUpstream = (env: Env) => (env.DEV_UPSTREAM && isLocal(env.DEV_UPSTREAM) ? env.DEV_UPSTREAM : undefined);
+
+const jevFor = (env: Env) => {
+  const dev = devUpstream(env);
+  return new TypeSafeJev(env.JEV_API_KEY, undefined, dev ? `${dev}/jev` : undefined);
+};
+
+const DEV_SESSION_SECRET = "local dev only, not a secret, 32+ chars";
+
+const openrouterBase = (env: Env) => {
+  const dev = devUpstream(env);
+  return dev ? `${dev}/openrouter` : undefined;
+};
+
+let sealer: { id: string; sealer: Promise<Sealer> } | undefined;
+// Sign-in is off (auth routes answer 503) without a usable secret; the rest of the API carries on.
+async function authFor(env: Env, req: Request): Promise<AuthDeps | undefined> {
+  const dev = devUpstream(env);
+  // The fixed dev secret only for a local fake upstream and a request to this machine.
+  const current = env.SESSION_SECRET || (dev && isLocal(req.url) ? DEV_SESSION_SECRET : undefined);
+  if (!current) return undefined;
+  const id = `${current}\n${env.SESSION_SECRET_PREVIOUS ?? ""}`;
+  if (sealer?.id !== id) sealer = { id, sealer: Sealer.from(current, env.SESSION_SECRET_PREVIOUS || undefined) };
+  try {
+    return { sealer: await sealer.sealer, apiBase: openrouterBase(env), authUrl: dev ? `${dev}/auth` : undefined };
+  } catch {
+    console.error("SESSION_SECRET is unusable; sign-in is off");
+    return undefined;
+  }
+}
 
 export class CapsStore extends DurableObject<Env> {
   private caps = new Caps();
@@ -51,12 +94,14 @@ export class CapsStore extends DurableObject<Env> {
   }
 }
 
-// Which key pays for a game's model calls. Every game is a free game on the
-// server key for now; 0008 adds the player's own key.
-function depsFor(env: Env, config: GameConfig): RunDeps {
+// Which key pays for a game's model calls: the site's key for free games
+// (charged to the daily budget), or the player's own. Null when the player's
+// key should be there but isn't (the object was restarted and lost it).
+function depsFor(env: Env, config: GameConfig, userKey: string | undefined): RunDeps | null {
+  if (config.payer.kind === "user" && !userKey) return null;
   const chat = new OpenRouterClient({
-    apiKey: env.OPENROUTER_API_KEY,
-    baseUrl: env.DEV_UPSTREAM ? `${env.DEV_UPSTREAM}/openrouter` : undefined,
+    apiKey: config.payer.kind === "user" ? userKey : env.OPENROUTER_API_KEY,
+    baseUrl: openrouterBase(env),
     headers: { "X-Title": "Twenty Questions" },
   });
   const budget = config.payer.kind === "free" ? env.CAPS.getByName("global") : undefined;
@@ -65,6 +110,11 @@ function depsFor(env: Env, config: GameConfig): RunDeps {
 
 export class GameRunner extends DurableObject<Env> {
   private readonly game: GameRun;
+  // The player's OpenRouter key, in memory only, for the run in progress or
+  // about to start. Never written to storage.
+  private key: string | undefined;
+  // Bumped whenever a key is handed over, so a run that's ending doesn't drop a newer one.
+  private handoff = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -77,13 +127,31 @@ export class GameRunner extends DurableObject<Env> {
     this.game = new GameRun(store);
   }
 
-  async start(config: GameConfig) {
+  async start(config: GameConfig, key?: string) {
     await this.game.init(config);
+    this.key = key;
+    this.handoff++;
     await this.ctx.storage.setAlarm(Date.now());
   }
 
+  async resume(key: string, owner: string) {
+    const r = await this.game.resume(owner);
+    if (r === "ok") {
+      this.key = key;
+      this.handoff++;
+      await this.ctx.storage.setAlarm(Date.now());
+    }
+    return r;
+  }
+
   async alarm() {
-    await this.game.run((config) => depsFor(this.env, config));
+    const handoff = this.handoff;
+    try {
+      const again = await this.game.run((config) => depsFor(this.env, config, this.key));
+      if (again !== undefined && handoff === this.handoff) await this.ctx.storage.setAlarm(again);
+    } finally {
+      if (handoff === this.handoff) this.key = undefined;
+    }
   }
 
   async fetch(req: Request): Promise<Response> {
@@ -102,13 +170,17 @@ export default {
       return await handleApi(req, visitor, {
         caps,
         jev: jevFor(env),
+        auth: await authFor(env, req),
         games: {
-          start: (config) => env.GAMES.getByName(config.id).start(config),
+          start: (config, key) => env.GAMES.getByName(config.id).start(config, key),
+          resume: (id, key, owner) => env.GAMES.getByName(id).resume(key, owner),
           events: (id, r) => env.GAMES.getByName(id).fetch(r),
         },
       });
     } catch (e) {
-      return Response.json({ error: (e as Error).message }, { status: 500 });
+      // Only the error's name: a message could carry request details.
+      console.error("api error", (e as Error).name);
+      return Response.json({ error: "internal" }, { status: 500 });
     }
   },
 } satisfies ExportedHandler<Env>;

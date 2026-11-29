@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { InfraError, ModelError, OpenRouterClient, buildBody } from "../src/engine/openrouter";
+import { InfraError, KeyError, ModelError, OpenRouterClient, buildBody } from "../src/engine/openrouter";
 import { providerFor } from "../src/engine/providers";
 
 const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
@@ -79,6 +79,22 @@ describe("OpenRouterClient", () => {
     await expect(client(bad.fn).chat(req)).rejects.toBeInstanceOf(ModelError);
     const refused = fakeFetch([ok({ choices: [{ finish_reason: "stop", native_finish_reason: "refusal", message: {} }] })]);
     await expect(client(refused.fn).chat(req)).rejects.toBeInstanceOf(ModelError);
+  });
+});
+
+describe("a key that stops working", () => {
+  const answering = (status: number, body: unknown) => (async () => Response.json(body, { status })) as unknown as typeof fetch;
+  const problem = (status: number, body: unknown) =>
+    client(answering(status, body)).chat({ model: "m", messages: [] }).then(
+      () => null,
+      (e) => (e instanceof KeyError ? e.problem : `other: ${e.constructor.name}`),
+    );
+  it("tells revoked or expired keys from ones out of credit", async () => {
+    expect(await problem(401, { error: { code: 401, message: "User not found." } })).toBe("key_invalid");
+    expect(await problem(402, { error: { code: 402, message: "Insufficient credits" } })).toBe("key_out_of_credit");
+    expect(await problem(403, { error: { code: 403, message: "Key limit exceeded" } })).toBe("key_out_of_credit");
+    expect(await problem(200, { error: { code: 402, message: "Insufficient credits" } })).toBe("key_out_of_credit");
+    expect(await problem(403, { error: { code: 403, message: "Input flagged by moderation", metadata: { flagged_input: "what's the key limit?" } } })).toBe("other: ModelError");
   });
 });
 
