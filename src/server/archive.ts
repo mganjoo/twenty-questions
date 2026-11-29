@@ -10,6 +10,12 @@ export interface SqlDb {
 export interface SqlStatement {
   bind(...values: unknown[]): SqlStatement;
   run(): Promise<unknown>;
+  first<T = Record<string, unknown>>(): Promise<T | null>;
+}
+
+export interface GameStats {
+  played: number;
+  stumped: number;
 }
 
 export interface GameRow {
@@ -78,5 +84,16 @@ export class D1Archive implements Archive {
       .prepare(`INSERT OR IGNORE INTO games (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`)
       .bind(...Object.values(row))
       .run();
+  }
+
+  // Only games that were played out count: forfeits and errors say nothing
+  // about how hard the thing is. Stumped = the guesser used every turn.
+  async stats(title: string): Promise<GameStats> {
+    await this.schema();
+    const row = await this.db
+      .prepare("SELECT COUNT(*) AS played, COALESCE(SUM(outcome = 'lost'), 0) AS stumped FROM games WHERE target_title = ? AND outcome IN ('won', 'lost')")
+      .bind(title)
+      .first<{ played: number; stumped: number }>();
+    return { played: Number(row?.played ?? 0), stumped: Number(row?.stumped ?? 0) };
   }
 }

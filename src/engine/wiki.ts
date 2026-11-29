@@ -62,6 +62,12 @@ export async function fetchArticle(title: string, fetchFn: Fetch = fetch): Promi
   return { title: page.title, revid: page.revisions[0].revid, markdown, summary: firstParagraph(markdown) };
 }
 
+// The article a title lands on after Wikipedia's redirects and normalisation.
+export async function resolveTitle(title: string, fetchFn: Fetch = fetch): Promise<string> {
+  const data = await getJson(apiUrl({ action: "query", redirects: "1", titles: title }), fetchFn, 1);
+  return data.query.pages[0]?.title ?? title;
+}
+
 export async function fetchRedirects(title: string, fetchFn: Fetch = fetch): Promise<string[]> {
   const names: string[] = [];
   let cont: Record<string, string> = {};

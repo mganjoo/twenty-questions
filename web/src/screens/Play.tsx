@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useReducer, useRef, useState } from "react";
 import { fetchArticle, searchArticles, type SearchHit } from "../../../src/engine/wiki";
 import { signIn, signOut, useAuth, useConnectError } from "../lib/auth";
-import { FREE_PAIR, classify, classifyHits, freeStatus, isFreePair, isModel, modelName, type Pair } from "../lib/clients";
+import { FREE_PAIR, classify, classifyHits, fetchStats, freeStatus, statsLine, isFreePair, isModel, modelName, type Pair } from "../lib/clients";
 import { keyNote, keyWorks, pickerState, type FreeStatus, type KeyNote } from "../lib/picker";
 import { emptyWatch, endLabel, forgetGame, rememberGame, rememberedGame, resumeGame, startGame, turnsShown, watchGame, watchReducer } from "../lib/watch";
 import { CATEGORY_COLORS, CategoryPill, Confetti, Exchange, Thinking, TurnTrack } from "../ui";
@@ -129,6 +129,14 @@ function Setup({ secret, pair, onStart, onBack }: { secret: Secret; pair: Pair; 
   const [reveal, setReveal] = useState(true);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [stats, setStats] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    fetchStats(secret.title).then((s) => live && setStats(statsLine(s)));
+    return () => {
+      live = false;
+    };
+  }, [secret.title]);
 
   async function start() {
     setStarting(true);
@@ -143,6 +151,7 @@ function Setup({ secret, pair, onStart, onBack }: { secret: Secret; pair: Pair; 
     <motion.div className="secret panel" initial={{ opacity: 0, scale: 0.92 }} animate={{ opacity: 1, scale: 1 }}>
       <div className="thumb" style={secret.thumbnail ? { backgroundImage: `url(${secret.thumbnail})` } : undefined} />
       <div className="secret-title">{secret.title}</div>
+      {stats && <div className="secret-stats">{stats}</div>}
       <div className="chips">
         <button
           className="chip"

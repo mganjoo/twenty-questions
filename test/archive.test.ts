@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import type { JevClient } from "../src/engine/jev";
 import { ModelError } from "../src/engine/openrouter";
 import { emptyUsage } from "../src/engine/types";
+import { handleApi } from "../src/relay/handler";
+import { Caps } from "../src/relay/caps";
 import { D1Archive, type GameRow, type SqlDb, type SqlStatement } from "../src/server/archive";
 import { type GameConfig, GameRun } from "../src/server/runner";
 import { MemoryStore, ScriptedClient, reply, toolCall } from "./helpers";
@@ -18,6 +20,10 @@ class LocalD1 implements SqlDb {
       async run() {
         if (db.fail) throw new Error("D1_ERROR: database unavailable");
         return db.sqlite.prepare(sql).run(...(values as never[]));
+      },
+      async first<T>() {
+        if (db.fail) throw new Error("D1_ERROR: database unavailable");
+        return (db.sqlite.prepare(sql).get(...(values as never[])) ?? null) as T | null;
       },
     });
     return stmt([]);
@@ -156,5 +162,66 @@ describe("saving finished games", () => {
     const { run } = await play([guess("Eiffel Tower")], { db });
     await archive.save(config, (await run.result())!);
     expect(db.rows()).toHaveLength(1);
+  });
+});
+
+describe("stats for a thing", () => {
+  async function seeded(rows: Array<[title: string, outcome: string]>) {
+    const db = new LocalD1();
+    const archive = new D1Archive(db, "v");
+    await archive.stats("warm-up"); // creates the table
+    const insert = db.sqlite.prepare(
+      "INSERT INTO games VALUES (?, '2026-11-29T00:00:00Z', ?, 1, 'city', 'g', 'a', 0, ?, 20, 0, 1, 'v', '{}')",
+    );
+    rows.forEach(([title, outcome], i) => insert.run(`id${i}`, title, outcome));
+    return archive;
+  }
+
+  it("counts won and lost games, and lost ones as stumped", async () => {
+    const archive = await seeded([
+      ["Paris", "won"],
+      ["Paris", "won"],
+      ["Paris", "lost"],
+      ["Paris", "forfeit"],
+      ["Paris", "error"],
+      ["London", "lost"],
+    ]);
+    expect(await archive.stats("Paris")).toEqual({ played: 3, stumped: 1 });
+    expect(await archive.stats("London")).toEqual({ played: 1, stumped: 1 });
+  });
+
+  it("returns zeros for a thing never played, or only forfeited", async () => {
+    const archive = await seeded([["Paris", "forfeit"]]);
+    expect(await archive.stats("Paris")).toEqual({ played: 0, stumped: 0 });
+    expect(await archive.stats("Nowhere")).toEqual({ played: 0, stumped: 0 });
+  });
+
+  it("serves them at /api/stats, counted under the title a redirect lands on", async () => {
+    const archive = await seeded([
+      ["Eiffel Tower", "won"],
+      ["Eiffel Tower", "lost"],
+    ]);
+    const asked: string[] = [];
+    const wiki = (async (url: string) => {
+      const title = new URL(url).searchParams.get("titles")!;
+      asked.push(title);
+      return Response.json({ query: { pages: [{ title: title === "Tour Eiffel" ? "Eiffel Tower" : title }] } });
+    }) as typeof fetch;
+    const deps = { caps: new Caps(), games: {} as never, jev, stats: (t: string) => archive.stats(t), fetch: wiki };
+    const get = (title: string) => handleApi(new Request(`https://x/api/stats?title=${encodeURIComponent(title)}`), "v", deps);
+
+    const res = await get("Tour Eiffel");
+    expect(await res.json()).toEqual({ played: 2, stumped: 1 });
+    expect(res.headers.get("Cache-Control")).toBe("public, max-age=60");
+    expect(asked).toEqual(["Tour Eiffel"]);
+    expect(await (await get("Big Ben")).json()).toEqual({ played: 0, stumped: 0 });
+  });
+
+  it("falls back to the title as given when Wikipedia is down", async () => {
+    const archive = await seeded([["Paris", "lost"]]);
+    const down = (async () => new Response("", { status: 503 })) as unknown as typeof fetch;
+    const deps = { caps: new Caps(), games: {} as never, jev, stats: (t: string) => archive.stats(t), fetch: down };
+    const res = await handleApi(new Request("https://x/api/stats?title=Paris"), "v", deps);
+    expect(await res.json()).toEqual({ played: 1, stumped: 1 });
   });
 });

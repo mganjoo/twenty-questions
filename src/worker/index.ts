@@ -165,26 +165,44 @@ export class GameRunner extends DurableObject<Env> {
   }
 }
 
+// One per isolate, so the schema check runs once.
+let archive: D1Archive | undefined;
+const archiveFor = (env: Env) => (archive ??= new D1Archive(env.DB, env.VERSION.tag || env.VERSION.id || "dev"));
+
+async function api(req: Request, env: Env): Promise<Response> {
+  const caps = env.CAPS.getByName("global");
+  const visitor = req.headers.get("CF-Connecting-IP") ?? "local";
+  try {
+    return await handleApi(req, visitor, {
+      caps,
+      jev: jevFor(env),
+      auth: await authFor(env, req),
+      stats: (title) => archiveFor(env).stats(title),
+      games: {
+        start: (config, key) => env.GAMES.getByName(config.id).start(config, key),
+        resume: (id, key, owner) => env.GAMES.getByName(id).resume(key, owner),
+        events: (id, r) => env.GAMES.getByName(id).fetch(r),
+      },
+    });
+  } catch (e) {
+    // Only the error's name: a message could carry request details.
+    console.error("api error", (e as Error).name);
+    return Response.json({ error: "internal" }, { status: 500 });
+  }
+}
+
 export default {
-  async fetch(req: Request, env: Env): Promise<Response> {
-    if (!new URL(req.url).pathname.startsWith("/api/")) return env.ASSETS.fetch(req);
-    const caps = env.CAPS.getByName("global");
-    const visitor = req.headers.get("CF-Connecting-IP") ?? "local";
-    try {
-      return await handleApi(req, visitor, {
-        caps,
-        jev: jevFor(env),
-        auth: await authFor(env, req),
-        games: {
-          start: (config, key) => env.GAMES.getByName(config.id).start(config, key),
-          resume: (id, key, owner) => env.GAMES.getByName(id).resume(key, owner),
-          events: (id, r) => env.GAMES.getByName(id).fetch(r),
-        },
-      });
-    } catch (e) {
-      // Only the error's name: a message could carry request details.
-      console.error("api error", (e as Error).name);
-      return Response.json({ error: "internal" }, { status: 500 });
+  async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const path = new URL(req.url).pathname;
+    if (!path.startsWith("/api/")) return env.ASSETS.fetch(req);
+    // Stats are the same for everyone: serve them from the edge cache for a minute.
+    const cacheable = req.method === "GET" && path === "/api/stats";
+    if (cacheable) {
+      const hit = await caches.default.match(req);
+      if (hit) return hit;
     }
+    const res = await api(req, env);
+    if (cacheable && res.ok) ctx.waitUntil(caches.default.put(req, res.clone()));
+    return res;
   },
 } satisfies ExportedHandler<Env>;

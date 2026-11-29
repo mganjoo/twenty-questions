@@ -1,7 +1,8 @@
 import { type AuthDeps, type Session, handleAuth, readSession } from "../auth/session";
 import type { JevClient } from "../engine/jev";
 import { classifyCategory, classifyMany } from "../engine/judge";
-import { fetchArticle, fetchRedirects } from "../engine/wiki";
+import { fetchArticle, fetchRedirects, resolveTitle } from "../engine/wiki";
+import type { GameStats } from "../server/archive";
 import type { GameConfig } from "../server/runner";
 import { FREE_PAIR, isFreePair, isModel } from "../engine/models";
 
@@ -28,6 +29,7 @@ export interface RelayDeps {
   jev: JevClient;
   // Unset when the session secret isn't configured: then nobody can connect.
   auth?: AuthDeps;
+  stats?: (title: string) => Promise<GameStats>;
   fetch?: typeof fetch;
 }
 
@@ -104,6 +106,16 @@ async function resumeGame(id: string, session: Session | null, d: RelayDeps): Pr
 // State-changing requests must come from our own pages.
 const sameOrigin = (req: Request) => req.headers.get("Origin") === new URL(req.url).origin;
 
+// How a thing has gone before, counted under the article the title redirects to.
+async function gameStats(title: string, d: RelayDeps): Promise<Response> {
+  title = title.trim().slice(0, 300);
+  if (!title || !d.stats) return json(200, { played: 0, stumped: 0 });
+  const target = await resolveTitle(title, d.fetch).catch(() => title);
+  return new Response(JSON.stringify(await d.stats(target)), {
+    headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=60" },
+  });
+}
+
 const JEV_ROUTES = new Set(["/api/classify", "/api/classify-hits"]);
 
 export async function handleApi(req: Request, visitor: string, d: RelayDeps): Promise<Response> {
@@ -114,6 +126,7 @@ export async function handleApi(req: Request, visitor: string, d: RelayDeps): Pr
     return (await handleAuth(req, path, d.auth)) ?? json(404, { error: "not_found" });
   }
   if (req.method === "GET" && path === "/api/free/status") return json(200, await d.caps.status(visitor));
+  if (req.method === "GET" && path === "/api/stats") return gameStats(new URL(req.url).searchParams.get("title") ?? "", d);
   const game = path.match(GAME);
   if (game && req.method === "GET" && game[2] === "events") return d.games.events(game[1]!, req);
   if (game && req.method === "POST" && game[2] === "resume") return resumeGame(game[1]!, d.auth ? await readSession(req, d.auth) : null, d);

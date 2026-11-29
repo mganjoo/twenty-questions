@@ -25,3 +25,26 @@ export const classifyHits = (hits: Array<{ title: string; description: string }>
 
 export const classify = (title: string, summary: string) =>
   post<{ category: Category | null; confidence: number }>("/api/classify", { title, summary });
+
+export type Stats = { played: number; stumped: number };
+
+/** How a thing has gone before. Null on any failure, or if it takes over 2 s, so the line just doesn't show. */
+export async function fetchStats(title: string): Promise<Stats | null> {
+  try {
+    const r = await fetch(`/api/stats?title=${encodeURIComponent(title)}`, { signal: AbortSignal.timeout(2000) });
+    if (!r.ok) return null;
+    const s = await r.json();
+    return typeof s?.played === "number" && typeof s?.stumped === "number" ? s : null;
+  } catch {
+    return null;
+  }
+}
+
+const times = (n: number) => (n === 1 ? "once" : `${n} times`);
+
+/** "Played 12 times · stumped 3", or null when never played. */
+export function statsLine(s: Stats | null): string | null {
+  if (!s || s.played <= 0) return null;
+  const stumped = s.stumped <= 0 ? "" : ` · stumped ${s.stumped === 1 ? "once" : s.stumped}`;
+  return `Played ${times(s.played)}${stumped}`;
+}
