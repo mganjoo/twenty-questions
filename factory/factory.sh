@@ -46,7 +46,11 @@ add_note() { printf '\n**%s** (%s): %s\n' "$ACTOR" "$(now)" "$2" >>"$1"; }
 transcript_age() { # name -> minutes since that session last wrote to its transcript (empty if unknown)
   local tr
   tr=$(grep '"event": "spawned"' "$H/events.jsonl" 2>/dev/null | grep "\"worker\": \"$1\"" | tail -1 | sed -n 's/.*"transcript": "\([^"]*\)".*/\1/p' || true)
-  [[ -f "$tr" ]] && echo $(( ($(date +%s) - $(stat -f %m "$tr")) / 60 ))
+  if [[ -f "$tr" ]]; then echo $(( ($(date +%s) - $(stat -f %m "$tr")) / 60 ))
+  else  # no transcript yet (e.g. hung at startup): count from the spawn
+    local ts; ts=$(grep '"event": "spawned"' "$H/events.jsonl" 2>/dev/null | grep "\"worker\": \"$1\"" | tail -1 | sed -n 's/.*"ts": "\([^"]\{19\}\).*/\1/p' || true)
+    [[ -n "$ts" ]] && echo $(( ($(date +%s) - $(date -j -f '%Y-%m-%dT%H:%M:%S' "$ts" +%s)) / 60 ))
+  fi
   return 0
 }
 wake() { # [mayor] : run ensure now, in the background; "mayor" also flags work for the mayor
@@ -211,16 +215,20 @@ cmd_ensure() { # start whatever in the roster (mayor + pool.txt) isn't running; 
 }
 _ensure() {
   local live name model age; live=$(running)
-  # A worker that holds a ticket but has been silent for STALE_MIN is hung: close it, and the
-  # pass below wakes it fresh on the same ticket (branch + Work log carry the state).
+  # An awake session that has work but has been silent for STALE_MIN is hung (or idling at its
+  # prompt): close it, and the passes below wake it fresh. Tickets, branches and notebooks carry
+  # the state. A worker has work if it holds a ticket; the mayor if inbox/ or review/ has any.
   while read -r name model _; do
     [[ -z "$name" || "$name" == \#* ]] && continue
-    grep -qx "$name" <<<"$live" && grep -q "^assignee: $name$" "$T"/doing/*.md 2>/dev/null || continue
+    grep -qx "$name" <<<"$live" || continue
+    if [[ "$name" == mayor ]]; then
+      compgen -G "$T/inbox/*.md" >/dev/null || compgen -G "$T/review/*.md" >/dev/null || continue
+    else grep -q "^assignee: $name$" "$T"/doing/*.md 2>/dev/null || continue; fi
     age=$(transcript_age "$name")
     if [[ -n "$age" && "$age" -ge "$STALE_MIN" ]]; then
       tmux kill-window -t "$SESSION:$name"; ev restarted worker="$name" reason="silent ${age}m"
     fi
-  done <"$F/pool.txt"
+  done < <(echo "mayor opus"; cat "$F/pool.txt")
   live=$(running)
   # The mayor sleeps too. Wake it when something was flagged for it (filed, handed in, blocked)
   # or when inbox/review has files (catches tickets dropped in by hand).

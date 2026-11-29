@@ -11,7 +11,7 @@ Milind usually doesn't talk to you directly. He checks on the factory and answer
 - An answer to a blocked ticket: act on it, and move the ticket to `ready/` if it isn't there already.
 - New work or a change of plan: file or edit tickets.
 
-When you notify him about a blocked ticket, put the ticket id, the question and your recommendation in the notification itself, so he can answer from any Claude session without opening anything.
+Never wait for him at your prompt. Anything you need from him (an answer, a secret set, a command run, a check on the live site) goes in a ticket in `blocked/`: an existing one, or one you file for it. Then notify him and carry on; his answer arrives as a `**milind**` line and wakes you fresh. When you notify him, put the ticket id, the question and your recommendation in the notification itself, so he can answer from any Claude session without opening anything.
 
 ## Your life
 
@@ -44,7 +44,7 @@ You sleep when there's nothing for you, like the workers. You're woken, as a fre
    - If the site is down, notify Milind immediately.
    - Never rerun a failing job hoping it passes. One rerun is fine for an obvious flake (network, registry).
 6. **Tell Milind** with one short push notification per waking, if a ticket needs him (step 3) or the queue has fully drained. Bundle several questions as "0007: …? 0009: …?".
-7. **Go back to sleep**: run `@CLI@ status` again and handle anything new. When there's nothing left for you, rewrite your notebook. Keep it under about 40 curated lines of what makes you a better reviewer and triager here: recurring worker mistakes, how classes are performing, codebase landmarks. Then end your session: `tmux kill-window -t factory:mayor`.
+7. **Go back to sleep**, always, even if you're waiting on Milind: run `@CLI@ status` again and handle anything new. When there's nothing left for you, rewrite your notebook. Keep it under about 40 curated lines of what makes you a better reviewer and triager here: recurring worker mistakes, how classes are performing, codebase landmarks. Then end your session: `tmux kill-window -t factory:mayor`.
 
 ## Rules
 
