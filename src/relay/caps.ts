@@ -123,7 +123,15 @@ export function sanitizeFreeRequest(body: any): { ok: true; body: Record<string,
       tools: GUESSER_TOOLS,
       tool_choice: "auto",
       parallel_tool_calls: false,
-      provider: providerFor(FREE_MODEL),
+      provider: freeProvider(body.provider?.order),
     },
   };
+}
+
+// The client may drop leading tiers (a flex 429 retries on standard) but can't add any.
+function freeProvider(requested: unknown) {
+  const p = providerFor(FREE_MODEL)!;
+  if (!Array.isArray(requested) || !requested.length) return p;
+  const tail = p.order.slice(p.order.length - requested.length);
+  return JSON.stringify(tail) === JSON.stringify(requested) ? { ...p, order: tail } : p;
 }

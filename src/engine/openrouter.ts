@@ -100,15 +100,27 @@ export class OpenRouterClient implements ChatClient {
     const headers: Record<string, string> = { "Content-Type": "application/json", ...this.opts.headers };
     if (this.opts.apiKey) headers.Authorization = `Bearer ${this.opts.apiKey}`;
     let lastError = "";
+    let provider = req.provider;
+    let wait = false;
+    // A 429 from a flex tier moves the call to the next listed tier at once; OpenRouter
+    // returns flex capacity errors instead of trying the next slug in `order`.
+    const rateLimited = () => {
+      const order = provider?.order;
+      if (order && order.length > 1 && order[0]!.endsWith("/flex")) {
+        provider = { ...provider, order: order.slice(1) };
+        wait = false;
+      }
+    };
     for (let attempt = 0; attempt <= this.retries; attempt++) {
-      if (attempt > 0) await sleep(Math.min(30_000, 1000 * 2 ** attempt));
+      if (wait) await sleep(Math.min(30_000, 1000 * 2 ** attempt));
+      wait = true;
       let res: Response;
       try {
         const timeout = AbortSignal.timeout(this.timeoutMs);
         res = await this.fetchFn(`${this.base}/chat/completions`, {
           method: "POST",
           headers,
-          body: JSON.stringify(buildBody(req)),
+          body: JSON.stringify(buildBody({ ...req, provider })),
           signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
         });
       } catch (e) {
@@ -119,6 +131,7 @@ export class OpenRouterClient implements ChatClient {
       const text = await res.text();
       if (res.status === 429 || res.status >= 500) {
         lastError = `${res.status}: ${text.slice(0, 300)}`;
+        if (res.status === 429) rateLimited();
         continue;
       }
       if (!res.ok) throw new ModelError(`${res.status}: ${text.slice(0, 500)}`);
@@ -126,6 +139,7 @@ export class OpenRouterClient implements ChatClient {
       if (data.error) {
         const code = Number(data.error.code);
         lastError = `provider error ${data.error.code}: ${data.error.message}`;
+        if (code === 429) rateLimited();
         if (code === 429 || code >= 500 || !code) continue;
         throw new ModelError(lastError);
       }

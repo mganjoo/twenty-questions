@@ -38,6 +38,17 @@ describe("sanitizeFreeRequest", () => {
     expect(r.ok && r.body.model).toBe(FREE_MODEL);
   });
 
+  it("lets the client drop the flex tier but not pick other providers", () => {
+    const order = (provider: unknown) => {
+      const r = sanitizeFreeRequest({ ...ok, provider });
+      return r.ok ? (r.body.provider as { order: string[] }).order : undefined;
+    };
+    expect(order(undefined)).toEqual(["google-ai-studio/flex", "google-ai-studio"]);
+    expect(order({ order: ["google-ai-studio"] })).toEqual(["google-ai-studio"]);
+    expect(order({ order: ["openai"] })).toEqual(["google-ai-studio/flex", "google-ai-studio"]);
+    expect(order({ order: ["google-ai-studio", "openai"] })).toEqual(["google-ai-studio/flex", "google-ai-studio"]);
+  });
+
   it("refuses anything that isn't a 20 Questions guesser", () => {
     expect(sanitizeFreeRequest({ ...ok, messages: [{ role: "system", content: "You are a helpful assistant" }, ok.messages[1]] })).toMatchObject({ ok: false });
     expect(sanitizeFreeRequest({ ...ok, tools: [] })).toMatchObject({ ok: false });

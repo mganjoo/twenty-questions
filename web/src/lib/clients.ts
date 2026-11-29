@@ -31,11 +31,13 @@ export async function freeStatus(): Promise<{ available: boolean; gamesLeft: num
   }
 }
 
-export async function freeClient(): Promise<OpenRouterClient | null> {
+export async function freeClient(): Promise<ChatClient | null> {
   const r = await fetch("/api/free/start", { method: "POST", body: "{}" });
   if (!r.ok) return null;
   const { token } = await r.json();
-  return new OpenRouterClient({ baseUrl: "/api/free", headers: { "x-game-token": token }, retries: 3 });
+  const inner = new OpenRouterClient({ baseUrl: "/api/free", headers: { "x-game-token": token }, retries: 3 });
+  // Sent so a flex 429 can drop to standard; the relay only accepts these tiers.
+  return { chat: (req: ChatRequest, signal?: AbortSignal) => inner.chat({ ...req, provider: providerFor(FREE_MODEL) }, signal) };
 }
 
 async function post<T>(path: string, body: unknown): Promise<T> {

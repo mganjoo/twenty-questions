@@ -36,6 +36,39 @@ describe("OpenRouterClient", () => {
     expect((await client(fn).chat(req)).message.content).toBe("Yes");
   }, 20_000);
 
+  it("moves a rate-limited flex call to the standard tier straight away", async () => {
+    const tiers = { order: ["google-ai-studio/flex", "google-ai-studio"], allow_fallbacks: false };
+    const { fn, sent } = fakeFetch([new Response("temporarily rate-limited upstream", { status: 429 }), ok(completion)]);
+    const started = Date.now();
+    expect((await client(fn).chat({ ...req, provider: tiers })).message.content).toBe("Yes");
+    expect(Date.now() - started).toBeLessThan(500);
+    const orders = sent.map((s) => JSON.parse(s.body as string).provider);
+    expect(orders).toEqual([tiers, { order: ["google-ai-studio"], allow_fallbacks: false }]);
+  });
+
+  it("does the same for a 429 inside a 200 response", async () => {
+    const tiers = { order: ["openai/flex", "openai"], allow_fallbacks: false };
+    const { fn, sent } = fakeFetch([ok({ error: { code: 429, message: "rate-limited" } }), ok(completion)]);
+    await client(fn).chat({ ...req, provider: tiers });
+    expect(JSON.parse(sent[1]!.body as string).provider.order).toEqual(["openai"]);
+  });
+
+  it("keeps the tiers for other errors and keeps standard on a standard 429", async () => {
+    const tiers = { order: ["google-ai-studio/flex", "google-ai-studio"], allow_fallbacks: false };
+    const flex503 = fakeFetch([new Response("down", { status: 503 }), ok(completion)]);
+    await client(flex503.fn).chat({ ...req, provider: tiers });
+    expect(flex503.sent.map((s) => JSON.parse(s.body as string).provider)).toEqual([tiers, tiers]);
+
+    const standard = { order: ["google-ai-studio"], allow_fallbacks: false };
+    const std429 = fakeFetch([0, 1, 2].map(() => new Response("slow down", { status: 429 })));
+    await expect(client(std429.fn).chat({ ...req, provider: standard })).rejects.toBeInstanceOf(InfraError);
+    expect(std429.sent.map((s) => JSON.parse(s.body as string).provider)).toEqual([standard, standard, standard]);
+
+    const both429 = fakeFetch([0, 1, 2].map(() => new Response("slow down", { status: 429 })));
+    await expect(client(both429.fn).chat({ ...req, provider: tiers })).rejects.toBeInstanceOf(InfraError);
+    expect(both429.sent.map((s) => JSON.parse(s.body as string).provider.order)).toEqual([tiers.order, ["google-ai-studio"], ["google-ai-studio"]]);
+  }, 30_000);
+
   it("gives up as an infrastructure error, not a model error", async () => {
     const { fn } = fakeFetch([0, 1, 2].map(() => new Response("down", { status: 503 })));
     await expect(client(fn).chat(req)).rejects.toBeInstanceOf(InfraError);
