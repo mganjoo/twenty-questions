@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FREE_PAIR } from "../src/engine/models";
-import { keyNote, keyWorks, pickerState, roundsLeft } from "../web/src/lib/picker";
+import { keyNote, keyWorks, pickerState, roundsLabel, roundsLeft } from "../web/src/lib/picker";
 
 const some = { available: true, gamesLeft: 5 };
 const paid = { guesser: "anthropic/claude-opus-5.5", answerer: FREE_PAIR.answerer };
@@ -67,5 +67,15 @@ describe("key problems on Home", () => {
   it("waits for the server before deciding", () => {
     expect(keyWorks(null)).toBeNull();
     expect(keyNote(null, null, "none")).toBeNull();
+  });
+});
+
+describe("roundsLabel", () => {
+  it("uses the singular for exactly one round", () => {
+    expect(roundsLabel(1)).toBe("1 round left");
+  });
+  it("uses the plural otherwise, including zero", () => {
+    expect(roundsLabel(0)).toBe("0 rounds left");
+    expect(roundsLabel(2)).toBe("2 rounds left");
   });
 });

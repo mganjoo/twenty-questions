@@ -5,6 +5,9 @@ export type FreeStatus = { available: boolean; gamesLeft: number };
 /** Free rounds left for display: 0 once the daily budget is gone. */
 export const roundsLeft = (free: FreeStatus | null) => (free?.available ? free.gamesLeft : 0);
 
+/** "1 round left", "3 rounds left". */
+export const roundsLabel = (n: number) => `${n} ${n === 1 ? "round" : "rounds"} left`;
+
 /**
  * What sits beside the model dropdowns, and whether the search box is locked.
  * Only the exact free pair plays without a key.

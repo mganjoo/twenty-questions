@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { signIn, signOut } from "../lib/auth";
 import { FREE_PAIR, MODELS, modelName, type Pair } from "../lib/clients";
-import { roundsLeft, type FreeStatus } from "../lib/picker";
+import { roundsLabel, roundsLeft, type FreeStatus } from "../lib/picker";
 
 const Chevron = () => (
   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -115,7 +115,7 @@ export function ModelPicker({
       <ModelSelect side="guesser" model={pair.guesser} onModel={(guesser) => onPair({ ...pair, guesser })} />
       <ModelSelect side="answerer" model={pair.answerer} onModel={(answerer) => onPair({ ...pair, answerer })} />
       <span className="model-gap" />
-      {beside === "rounds" && <span className="badge badge-free">{roundsLeft(free)} rounds left</span>}
+      {beside === "rounds" && <span className="badge badge-free">{roundsLabel(roundsLeft(free))}</span>}
       {beside === "connect" && (
         <button type="button" className="connect" onClick={signIn}>
           Connect OpenRouter
