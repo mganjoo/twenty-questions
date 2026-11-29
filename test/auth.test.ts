@@ -199,7 +199,7 @@ describe("session cookie", () => {
     await t.signIn();
     const good = t.browser.jar.get("__Host-tq_session")!;
     const parts = good.split(".");
-    const flip = (s: string) => (s[5] === "A" ? "B" : "A") + s.slice(1);
+    const flip = (s: string) => (s[0] === "A" ? "B" : "A") + s.slice(1);
     for (const i of [0, 2, 3, 4]) {
       const bad = parts.map((p, j) => (j === i ? flip(p) : p)).join(".");
       expect(await readSession(sessionReq(bad), t.auth)).toBeNull();
