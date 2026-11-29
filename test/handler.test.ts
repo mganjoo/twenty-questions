@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { handleApi, type CapsApi } from "../src/relay/handler";
+import { handleApi, type CapsApi, type GamesApi } from "../src/relay/handler";
 import { Caps, FREE_MODEL } from "../src/relay/caps";
 import { GUESSER_SYSTEM, GUESSER_TOOLS } from "../src/engine/guesser";
 import type { JevClient } from "../src/engine/jev";
 import { emptyUsage } from "../src/engine/types";
+
+const games: GamesApi = {
+  start: async () => {},
+  events: async () => new Response(null, { status: 404 }),
+};
 
 const jev: JevClient = {
   async decide(_state, questions) {
@@ -22,7 +27,7 @@ function setup(caps: CapsApi = new Caps()) {
     handleApi(
       new Request(`https://x${path}`, body === undefined ? { method: "GET" } : { method: "POST", body: JSON.stringify(body), headers }),
       "1.2.3.4",
-      { caps, jev, openrouterKey: "server-key", fetch: fetchFn },
+      { caps, games, jev, openrouterKey: "server-key", fetch: fetchFn },
     );
   return { call, upstream };
 }
@@ -60,7 +65,7 @@ describe("handleApi", () => {
 
   it("rejects malformed bodies and unknown routes", async () => {
     const { call } = setup();
-    const bad = await handleApi(new Request("https://x/api/validate", { method: "POST", body: "{nope" }), "v", { caps: new Caps(), jev, openrouterKey: "k" });
+    const bad = await handleApi(new Request("https://x/api/validate", { method: "POST", body: "{nope" }), "v", { caps: new Caps(), games, jev, openrouterKey: "k" });
     expect(bad.status).toBe(400);
     expect((await call("/api/whatever", {})).status).toBe(404);
   });

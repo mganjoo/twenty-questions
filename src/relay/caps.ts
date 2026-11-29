@@ -3,6 +3,7 @@ import { withCacheMarker } from "../engine/openrouter";
 import { providerFor } from "../engine/providers";
 
 export const FREE_MODEL = "google/gemini-3.8-flash";
+export const FREE_PAIR = { guesser: "google/gemini-4-hydrogen", answerer: "google/gemini-3.8-flash" } as const;
 
 export interface Limits {
   dailyBudget: number;
@@ -73,12 +74,18 @@ export class Caps {
     return { available: budgetLeft, gamesLeft: budgetLeft ? Math.max(0, this.limits.gamesPerVisitor - (this.games.get(visitor) ?? 0)) : 0 };
   }
 
-  startGame(visitor: string): { token: string } | { error: string } {
+  claimGame(visitor: string): { ok: true } | { error: string } {
     this.roll();
     if (this.spent >= this.limits.dailyBudget) return { error: "daily_budget" };
     const played = this.games.get(visitor) ?? 0;
     if (played >= this.limits.gamesPerVisitor) return { error: "visitor_limit" };
     this.games.set(visitor, played + 1);
+    return { ok: true };
+  }
+
+  startGame(visitor: string): { token: string } | { error: string } {
+    const claim = this.claimGame(visitor);
+    if ("error" in claim) return claim;
     const token = this.newToken();
     this.tokens.set(token, { visitor, callsLeft: this.limits.callsPerGame, day: this.today });
     return { token };
@@ -103,6 +110,11 @@ export class Caps {
   addCost(dollars: number) {
     this.roll();
     this.spent += dollars;
+  }
+
+  budgetLeft(): boolean {
+    this.roll();
+    return this.spent < this.limits.dailyBudget;
   }
 }
 
