@@ -1,7 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import type { Message } from "../../../src/engine/openrouter";
 import { signIn } from "../lib/auth";
-import { saveDebugReturn } from "../lib/signInReturn";
 import {
   bashCommand,
   byCategory,
@@ -49,10 +48,7 @@ function Gate<T>({ s, children }: { s: Load<T>; children: (data: T) => ReactNode
       <div className="dbg-gate">
         <button
           className="btn primary small"
-          onClick={() => {
-            saveDebugReturn(location.hash);
-            signIn();
-          }}
+          onClick={signIn}
         >
           Sign in
         </button>

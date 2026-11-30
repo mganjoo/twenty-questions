@@ -5,9 +5,10 @@ import type { Sealer } from "./seal";
 // never sees the player's key: the Worker keeps it in a sealed, HttpOnly
 // cookie, and nothing is stored on our side.
 //
-//   GET  /api/auth/start     → sets a short-lived PKCE cookie, redirects to OpenRouter
+//   GET  /api/auth/start?return=#/…  → sets a short-lived PKCE cookie, redirects to OpenRouter
 //   GET  /api/auth/callback  → checks state, swaps the code for a key, checks the key
-//                              has a limit and an expiry, sets the session cookie
+//                              has a limit and an expiry, sets the session cookie,
+//                              and goes back to the page sign-in started from
 //   GET  /api/auth/me        → { connected, limitRemaining, expiresAt, error? }
 //   POST /api/auth/signout   → clears the session cookie
 
@@ -107,11 +108,17 @@ async function keyInfo(key: string, d: AuthDeps): Promise<KeyInfo> {
   return { ok: true, limit: num(data.limit), limitRemaining: num(data.limit_remaining), expiresAt: Number.isFinite(exp) ? exp : null };
 }
 
+/** Where to land after sign-in: only an in-page hash route, so never another site. */
+export function returnHash(raw: unknown): string {
+  return typeof raw === "string" && raw.startsWith("#/") && raw.length <= 1000 && !/[\u0000-\u001f\u007f]/.test(raw) ? raw : "#/";
+}
+
 async function start(req: Request, d: AuthDeps): Promise<Response> {
   const verifier = random();
   const state = random();
   const challenge = b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
-  const pkce = await d.sealer.seal({ v: verifier, s: state }, "pkce", now(d) + PKCE_TTL_MS, now(d));
+  const back = returnHash(new URL(req.url).searchParams.get("return"));
+  const pkce = await d.sealer.seal({ v: verifier, s: state, r: back }, "pkce", now(d) + PKCE_TTL_MS, now(d));
   const callback = `${new URL(req.url).origin}/api/auth/callback`;
   const to = `${d.authUrl ?? "https://openrouter.ai/auth"}?${new URLSearchParams({
     callback_url: callback,
@@ -123,17 +130,18 @@ async function start(req: Request, d: AuthDeps): Promise<Response> {
   return redirect(to, [cookie(PKCE, pkce, PKCE_TTL_MS / 1000, "Lax")]);
 }
 
-// Always lands back on Home; `connect=<code>` tells it why sign-in failed.
-const failed = (code: string) => redirect(`/?connect=${code}`, [clearPkce()]);
+// Back to the page sign-in started from (Home if unknown); `connect=<code>` tells it why sign-in failed.
+const failed = (code: string, back = "#/") => redirect(`/?connect=${code}${back}`, [clearPkce()]);
 
 async function callback(req: Request, d: AuthDeps): Promise<Response> {
   const q = new URL(req.url).searchParams;
   const code = q.get("code");
   const state = q.get("state");
   const token = readCookie(req, PKCE);
-  const pkce = token ? await d.sealer.unseal<{ v?: unknown; s?: unknown }>(token, "pkce", now(d)) : null;
+  const pkce = token ? await d.sealer.unseal<{ v?: unknown; s?: unknown; r?: unknown }>(token, "pkce", now(d)) : null;
   if (!pkce || typeof pkce.v !== "string" || typeof pkce.s !== "string" || !state || !timingSafeEqual(state, pkce.s)) return failed("bad_state");
-  if (!code || code.length > 1000) return failed("denied");
+  const back = returnHash(pkce.r);
+  if (!code || code.length > 1000) return failed("denied", back);
 
   let key: string | undefined;
   let userId: string | undefined;
@@ -150,17 +158,17 @@ async function callback(req: Request, d: AuthDeps): Promise<Response> {
       if (typeof body?.user_id === "string" && body.user_id) userId = body.user_id;
     }
   } catch {}
-  if (!key) return failed("failed");
+  if (!key) return failed("failed", back);
 
   // Users can drop the limit or the expiry on OpenRouter's consent screen; such a key isn't used.
   const info = await keyInfo(key, d);
-  if (!info.ok) return failed("failed");
-  if (info.limit === null || info.expiresAt === null) return failed("needs_limit");
+  if (!info.ok) return failed("failed", back);
+  if (info.limit === null || info.expiresAt === null) return failed("needs_limit", back);
   const left = info.expiresAt - now(d);
-  if (left <= 0) return failed("failed");
+  if (left <= 0) return failed("failed", back);
   const expiresAt = Math.min(info.expiresAt, now(d) + MAX_SESSION_MS);
   const session = await d.sealer.seal({ k: key, kexp: expiresAt, o: await sha256(`owner:${userId ?? random()}`), ...(userId ? { u: 1 } : {}) }, "session", expiresAt, now(d));
-  return redirect("/", [clearPkce(), cookie(SESSION, session, Math.floor((expiresAt - now(d)) / 1000), "Strict")]);
+  return redirect(`/${back}`, [clearPkce(), cookie(SESSION, session, Math.floor((expiresAt - now(d)) / 1000), "Strict")]);
 }
 
 // Briefly cached per key (by hash), so Home's polling doesn't hit OpenRouter every time.

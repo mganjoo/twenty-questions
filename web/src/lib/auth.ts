@@ -41,8 +41,9 @@ export function initAuth() {
   return refreshAuth();
 }
 
+// The server sends the player back to this same hash afterwards.
 export function signIn() {
-  location.href = "/api/auth/start";
+  location.href = `/api/auth/start?${new URLSearchParams({ return: location.hash || "#/" })}`;
 }
 
 export async function signOut() {

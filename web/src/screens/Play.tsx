@@ -10,11 +10,11 @@ import { EndCard, ReportError, SecretPill, Turn, WatchHeader } from "../convo";
 import type { Category } from "../../../src/engine/types";
 import type { PauseReason } from "../../../src/server/events";
 import { Home } from "./Home";
-import { hitsView, pickCategory, searchPlaceholder, type HomePick } from "../lib/categories";
+import { hitsView, searchPlaceholder } from "../lib/categories";
 import { ModelPicker } from "./ModelPicker";
-import { forgetHome, saveHome, savedHome, type HomeReturn } from "../lib/signInReturn";
+import { go, homeHash, parseHome, type HomeState } from "../lib/homeRoute";
 
-// The picks survive the OpenRouter sign-in redirect, which leaves the page.
+// The last pair, for when Home is reached without one in the URL (the wordmark, the leaderboard).
 const PAIR_KEY = "pair";
 function savedPair(): Pair {
   try {
@@ -36,30 +36,33 @@ const KEY_NOTES: Record<KeyNote, { text: string; bad: boolean }> = {
   failed: { text: "Couldn't connect.", bad: true },
 };
 
-type Secret = HomeReturn["secret"] & {};
+type Secret = { title: string; thumbnail?: string; category: Category };
 
 // Filtering to one category leaves fewer rows, so ask for more; the server classifies up to 8 at once.
 const SEARCH_LIMIT = 8;
 
 function Pick({
+  category,
+  q,
+  onCategory,
+  onQ,
   onPick,
   pair,
   onPair,
   free,
-  initial,
-  onConnect,
 }: {
+  category: Category | null;
+  q: string;
+  onCategory: (c: Category | null) => void;
+  onQ: (q: string) => void;
   onPick: (s: Secret) => void;
   pair: Pair;
   onPair: (p: Pair) => void;
   free: FreeStatus | null;
-  initial: HomePick | null;
-  onConnect: (p: HomePick) => void;
 }) {
   const auth = useAuth();
   const { beside, locked } = pickerState(keyWorks(auth), pair, free);
   const note = keyNote(auth, useConnectError(), beside);
-  const [{ category, q }, setPick] = useState<HomePick>(initial ?? { category: null, q: "" });
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [searchedFor, setSearchedFor] = useState("");
   const [failed, setFailed] = useState(false);
@@ -159,7 +162,7 @@ function Pick({
     ) : null;
 
   return (
-    <Home picked={category} onPick={(c) => setPick((p) => pickCategory(p, c))} searching={!!q.trim() && !locked}>
+    <Home picked={category} onPick={onCategory} searching={!!q.trim() && !locked}>
       {category && (
         <>
           <input
@@ -168,9 +171,9 @@ function Pick({
             disabled={locked}
             placeholder={searchPlaceholder(category, locked)}
             value={locked ? "" : q}
-            onChange={(e) => setPick({ category, q: e.target.value })}
+            onChange={(e) => onQ(e.target.value)}
           />
-          <ModelPicker pair={pair} onPair={onPair} free={free} beside={beside} onConnect={() => onConnect({ category, q })} />
+          <ModelPicker pair={pair} onPair={onPair} free={free} beside={beside} onConnect={signIn} />
           {note && <p className={`key-note ${KEY_NOTES[note].bad ? "bad" : ""}`}>{KEY_NOTES[note].text}</p>}
           {results}
         </>
@@ -179,7 +182,20 @@ function Pick({
   );
 }
 
-function Setup({ secret, pair, onStart, onBack }: { secret: Secret; pair: Pair; onStart: (id: string) => void; onBack: () => void }) {
+function Setup({ secret: picked, pair, onStart, onBack }: { secret: Secret; pair: Pair; onStart: (id: string, s: Secret) => void; onBack: () => void }) {
+  // Opened from a URL, the article comes without its picture; look it up.
+  const [thumbnail, setThumbnail] = useState(picked.thumbnail);
+  useEffect(() => {
+    if (picked.thumbnail) return;
+    let live = true;
+    searchArticles(picked.title, fetch, 3)
+      .then((hits) => live && setThumbnail(hits.find((h) => h.title === picked.title)?.thumbnail))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [picked.title, picked.thumbnail]);
+  const secret = { ...picked, thumbnail };
   const [reveal, setReveal] = useState(true);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -197,7 +213,7 @@ function Setup({ secret, pair, onStart, onBack }: { secret: Secret; pair: Pair; 
     setError(null);
     const r = await startGame(secret.title, reveal, pair);
     setStarting(false);
-    if ("id" in r) onStart(r.id);
+    if ("id" in r) onStart(r.id, secret);
     else setError(r.message);
   }
 
@@ -309,57 +325,67 @@ function Watch({ id, secret, onAgain, back }: { id: string; secret: Secret; onAg
   );
 }
 
-export function Play() {
+export function Play({ route }: { route: string }) {
+  const home = parseHome(route, savedPair());
+  const to = (next: Partial<HomeState>, push: boolean) => go(homeHash({ ...home, ...next }), push);
   // Set when coming back from reconnecting for a paused game.
   const [away] = useState(() => rememberedGame<Secret>());
-  // Set when coming back from connecting on Home; used for this first visit only.
-  const [back, setBack] = useState(() => (away ? null : savedHome()));
-  const [secret, setSecret] = useState<Secret | null>(away?.secret ?? back?.secret ?? null);
-  const [game, setGame] = useState<string | null>(away?.id ?? null);
+  const [game, setGame] = useState<{ id: string; secret: Secret } | null>(away);
   useEffect(forgetGame, []);
-  useEffect(forgetHome, []);
+  // Leaving the article (Back, ←, Again) leaves its game too.
+  const shownTitle = useRef(home.title);
+  useEffect(() => {
+    if (shownTitle.current === home.title) return;
+    shownTitle.current = home.title;
+    setGame(null);
+  }, [home.title]);
+  // Pictures of articles picked from search, so Setup needn't look them up again.
+  const thumbs = useRef(new Map<string, string>());
+  const secret: Secret | null = home.category && home.title ? { title: home.title, category: home.category, thumbnail: thumbs.current.get(home.title) } : null;
   const auth = useAuth();
   const connected = !!keyWorks(auth);
-  const [pair, setPair] = useState(savedPair);
+  const { pair } = home;
+  const busy = !!(secret || game);
   // An out-of-credit key would pay for the free pair too and stall at once; drop it.
   useEffect(() => {
-    if (auth?.error === "key_out_of_credit" && isFreePair(pair) && !secret) signOut();
-  }, [auth, pair, secret]);
+    if (auth?.error === "key_out_of_credit" && isFreePair(pair) && !busy) signOut();
+  }, [auth, pair, busy]);
   const [free, setFree] = useState<FreeStatus | null>(null);
   // Refresh on the way back to Home so the count reflects the round just played.
   useEffect(() => {
-    if (!connected && !secret) freeStatus().then(setFree);
-  }, [connected, secret]);
+    if (!connected && !busy) freeStatus().then(setFree);
+  }, [connected, busy]);
 
   return (
     <div>
-      {!secret && (
+      {!secret && !game && (
         <Pick
-          onPick={setSecret}
+          category={home.category}
+          q={home.q}
+          onCategory={(category) => to({ category, q: "", title: null }, true)}
+          onQ={(q) => to({ q }, false)}
+          onPick={(s) => {
+            if (s.thumbnail) thumbs.current.set(s.title, s.thumbnail);
+            to({ title: s.title }, true);
+          }}
           pair={pair}
           onPair={(p) => {
-            setPair(p);
             savePair(p);
+            to({ pair: p }, false);
           }}
           free={free}
-          initial={back && { category: back.category, q: back.q }}
-          onConnect={(p) => {
-            if (p.category) saveHome({ category: p.category, q: p.q, secret });
-            signIn();
-          }}
         />
       )}
-      {secret && !game && <Setup secret={secret} pair={pair} onBack={() => setSecret(null)} onStart={setGame} />}
-      {secret && game && (
+      {secret && !game && <Setup key={secret.title} secret={secret} pair={pair} onBack={() => to({ title: null }, true)} onStart={(id, s) => setGame({ id, secret: s })} />}
+      {game && (
         <Watch
-          key={game}
-          id={game}
-          secret={secret}
-          back={game === away?.id}
+          key={game.id}
+          id={game.id}
+          secret={game.secret}
+          back={game.id === away?.id}
           onAgain={() => {
-            setBack(null);
             setGame(null);
-            setSecret(null);
+            to({ category: null, q: "", title: null }, true);
           }}
         />
       )}

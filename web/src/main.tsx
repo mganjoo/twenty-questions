@@ -8,7 +8,6 @@ import { Leaderboard } from "./screens/Leaderboard";
 import { Replay } from "./screens/Replay";
 import { Play } from "./screens/Play";
 import { Debug } from "./screens/Debug";
-import { takeDebugReturn } from "./lib/signInReturn";
 
 // Home is the picker now; old #/play links land there.
 const current = () => {
@@ -21,9 +20,14 @@ const current = () => {
 function useRoute() {
   const [hash, setHash] = useState(current);
   useEffect(() => {
+    // Home moves with pushState/replaceState (lib/homeRoute go()), which only fires popstate.
     const on = () => setHash(current());
     addEventListener("hashchange", on);
-    return () => removeEventListener("hashchange", on);
+    addEventListener("popstate", on);
+    return () => {
+      removeEventListener("hashchange", on);
+      removeEventListener("popstate", on);
+    };
   }, []);
   return hash;
 }
@@ -33,15 +37,14 @@ function App() {
   const [round, setRound] = useState(0); // bumped by the wordmark so it resets a game in progress
   useEffect(() => {
     initAuth();
-    // Sign-in always lands on Home; the debug page asks to come back.
-    const back = takeDebugReturn();
-    if (back && (location.hash === "" || location.hash === "#/")) location.hash = back;
   }, []);
 
-  let screen = <Play key={round} />;
-  if (route === "/leaderboard") screen = <Leaderboard />;
-  else if (route === "/debug" || route.startsWith("/debug/")) screen = <Debug path={route.slice("/debug/".length)} />;
-  else if (route.startsWith("/replay/")) screen = <Replay path={route.slice("/replay/".length)} />;
+  // Home keeps its picks in the query part ("/?c=place&q=…").
+  const path = route.split("?")[0]!;
+  let screen = <Play key={round} route={route} />;
+  if (path === "/leaderboard") screen = <Leaderboard />;
+  else if (path === "/debug" || path.startsWith("/debug/")) screen = <Debug path={route.slice("/debug/".length)} />;
+  else if (path.startsWith("/replay/")) screen = <Replay path={route.slice("/replay/".length)} />;
 
   return (
     <>
@@ -59,7 +62,7 @@ function App() {
         </div>
         <AnimatePresence mode="wait">
           <motion.div
-            key={route.split("/")[1]}
+            key={path.split("/")[1]}
             style={{ flex: 1, display: "flex", flexDirection: "column" }}
             initial={{ opacity: 0, y: 14 }}
             animate={{ opacity: 1, y: 0 }}

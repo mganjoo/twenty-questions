@@ -57,9 +57,9 @@ function Tile({ category, from, onClick, picked }: { category: Category; from: n
 }
 
 /**
- * Category-first Home. With nothing picked, all ten tiles sit under "Pick a category".
+ * Category-first Home. With nothing picked, every tile sits under "Pick a category".
  * Picking one floats it up under the tagline with `children` (search, models, results) below it,
- * and the other nine drop to a smaller cloud at the bottom.
+ * and the rest drop to a smaller cloud at the bottom.
  */
 export function Home({
   picked,
