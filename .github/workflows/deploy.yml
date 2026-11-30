@@ -26,8 +26,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
       - run: pnpm typecheck
+      # --force: cloudflare.config.ts is the source of truth; overrides dashboard config drift (ticket 0033).
       - name: Deploy
-        run: pnpm run deploy --message "main ${GITHUB_SHA::7}" --tag "${GITHUB_SHA::7}"
+        run: pnpm run deploy --force --message "main ${GITHUB_SHA::7}" --tag "${GITHUB_SHA::7}"
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
