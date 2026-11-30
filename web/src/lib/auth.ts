@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { navigate } from "./nav";
 
 // Whether this browser is connected to OpenRouter. The key itself stays on the
 // server, sealed in an HttpOnly cookie; the page only ever learns this much.
@@ -33,17 +34,20 @@ export async function refreshAuth(): Promise<void> {
 
 // Picks up the callback's verdict and tidies the URL, then asks the server.
 export function initAuth() {
-  const c = new URLSearchParams(location.search).get("connect");
+  const q = new URLSearchParams(location.search);
+  const c = q.get("connect");
   if (c) {
     connectError = c === "needs_limit" ? "needs_limit" : "failed";
-    history.replaceState(null, "", `${location.pathname}${location.hash || "#/"}`);
+    q.delete("connect");
+    const rest = q.toString();
+    navigate(`${location.pathname}${rest ? `?${rest}` : ""}`, { replace: true });
   }
   return refreshAuth();
 }
 
-// The server sends the player back to this same hash afterwards.
+// The server sends the player back to this same page afterwards.
 export function signIn() {
-  location.href = `/api/auth/start?${new URLSearchParams({ return: location.hash || "#/" })}`;
+  location.href = `/api/auth/start?${new URLSearchParams({ return: location.pathname + location.search })}`;
 }
 
 export async function signOut() {

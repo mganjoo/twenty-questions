@@ -19,6 +19,8 @@ import {
   type Mark,
   type ThingListing,
 } from "../lib/debug";
+import { navigate } from "../lib/nav";
+import { Link } from "../ui";
 
 // For milind only: the API behind it answers to listed owners (src/relay/handler.ts debugGate).
 export function Debug({ path }: { path: string }) {
@@ -78,7 +80,7 @@ function ListPage() {
   useEffect(() => {
     if (found.kind === "ok" && search) {
       const hit = exactMatch(search, found.data.games);
-      if (hit) location.hash = `#/debug/${hit.id}`;
+      if (hit) navigate(`/debug/${hit.id}`);
     }
   }, [found, search]);
 
@@ -144,10 +146,10 @@ function GameList({ games }: { games: GameListing[] }) {
     <ul className="dbg-games">
       {games.map((g) => (
         <li key={g.id}>
-          <a href={`#/debug/${g.id}`}>
+          <Link href={`/debug/${g.id}`}>
             <span className={`dbg-outcome ${g.outcome}`}>{g.outcome}</span> <b>{g.title}</b> <span className="muted">· {g.guesser} vs {g.answerer} · {g.turns_used} turns · {cost(g.cost_usd)} · {when(g.finished_at)}</span>
             <div className="dbg-id muted">{g.id}</div>
-          </a>
+          </Link>
         </li>
       ))}
     </ul>
@@ -175,7 +177,7 @@ function Reports({ rows, linked }: { rows: FeedbackRow[]; linked?: boolean }) {
         );
         return (
           <li key={r.id}>
-            {linked ? <a href={`#/debug/${r.game_id}`}>{head}</a> : head}
+            {linked ? <Link href={`/debug/${r.game_id}`}>{head}</Link> : head}
             <div className="dbg-report-text">{r.text}</div>
           </li>
         );
@@ -211,9 +213,9 @@ function GamePage({ id }: { id: string }) {
 
   return (
     <div className="dbg">
-      <a className="quiet dbg-back" href="#/debug">
+      <Link className="quiet dbg-back" href="/debug">
         ← All games
-      </a>
+      </Link>
       <Gate s={s}>
         {(g) => {
           const t = shape(g);

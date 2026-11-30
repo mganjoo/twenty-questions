@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Sealer } from "../src/auth/seal";
-import { type AuthDeps, readSession, returnHash } from "../src/auth/session";
+import { type AuthDeps, readSession, returnPath } from "../src/auth/session";
 import type { JevClient } from "../src/engine/jev";
 import { FREE_PAIR } from "../src/engine/models";
 import { emptyUsage } from "../src/engine/types";
@@ -113,7 +113,7 @@ describe("sign-in", () => {
     expect(pkce).toMatch(/^__Host-tq_pkce=.+; Max-Age=600; Path=\/; Secure; HttpOnly; SameSite=Lax$/);
 
     expect(done.status).toBe(302);
-    expect(done.headers.get("Location")).toBe("/#/");
+    expect(done.headers.get("Location")).toBe("/");
     const session = done.headers.getSetCookie().find((c) => c.startsWith("__Host-tq_session="))!;
     expect(session).toMatch(/; Max-Age=\d+; Path=\/; Secure; HttpOnly; SameSite=Strict$/);
     expect(Number(session.match(/Max-Age=(\d+)/)![1])).toBeGreaterThan(86_000);
@@ -152,7 +152,7 @@ describe("sign-in", () => {
   it("rejects a callback whose state doesn't match", async () => {
     const t = await setup();
     const { done } = await t.signIn({}, (u) => u.searchParams.set("state", "forged"));
-    expect(done.headers.get("Location")).toBe("/?connect=bad_state#/");
+    expect(done.headers.get("Location")).toBe("/?connect=bad_state");
     expect(t.browser.jar.has("__Host-tq_session")).toBe(false);
     expect(t.fake.keys.size).toBe(0);
   });
@@ -160,14 +160,14 @@ describe("sign-in", () => {
   it("rejects a callback without the PKCE cookie that started it", async () => {
     const t = await setup();
     const { done } = await t.signIn({}, () => t.browser.jar.clear());
-    expect(done.headers.get("Location")).toBe("/?connect=bad_state#/");
+    expect(done.headers.get("Location")).toBe("/?connect=bad_state");
     expect(t.browser.jar.has("__Host-tq_session")).toBe(false);
   });
 
   it("rejects a key with no spending limit", async () => {
     const t = await setup();
     const { done } = await t.signIn({ limit: null });
-    expect(done.headers.get("Location")).toBe("/?connect=needs_limit#/");
+    expect(done.headers.get("Location")).toBe("/?connect=needs_limit");
     expect(t.browser.jar.has("__Host-tq_session")).toBe(false);
     expect((await t.me()).connected).toBe(false);
   });
@@ -175,34 +175,37 @@ describe("sign-in", () => {
   it("rejects a key with no expiry", async () => {
     const t = await setup();
     const { done } = await t.signIn({ expiresAt: null });
-    expect(done.headers.get("Location")).toBe("/?connect=needs_limit#/");
+    expect(done.headers.get("Location")).toBe("/?connect=needs_limit");
     expect(t.browser.jar.has("__Host-tq_session")).toBe(false);
   });
 
   it("goes back to the page sign-in started from", async () => {
     const t = await setup();
-    const { done } = await t.signIn({}, undefined, "#/?c=place&q=eiff&g=a&a=b");
-    expect(done.headers.get("Location")).toBe("/#/?c=place&q=eiff&g=a&a=b");
+    const { done } = await t.signIn({}, undefined, "/?c=place&q=eiff&g=a&a=b");
+    expect(done.headers.get("Location")).toBe("/?c=place&q=eiff&g=a&a=b");
     expect((await t.me()).connected).toBe(true);
     const debug = await setup();
-    expect((await debug.signIn({}, undefined, "#/debug")).done.headers.get("Location")).toBe("/#/debug");
+    expect((await debug.signIn({}, undefined, "/debug/g1")).done.headers.get("Location")).toBe("/debug/g1");
   });
 
   it("keeps the page on a failed sign-in too", async () => {
     const t = await setup();
-    const { done } = await t.signIn({ limit: null }, undefined, "#/?c=food");
-    expect(done.headers.get("Location")).toBe("/?connect=needs_limit#/?c=food");
+    const { done } = await t.signIn({ limit: null }, undefined, "/?c=food");
+    expect(done.headers.get("Location")).toBe("/?connect=needs_limit&c=food");
+    const debug = await setup();
+    expect((await debug.signIn({ limit: null }, undefined, "/debug/g1")).done.headers.get("Location")).toBe("/debug/g1?connect=needs_limit");
   });
 
-  it("only ever returns to a hash route on this site", async () => {
-    for (const from of ["https://evil.example", "//evil.example", "/evil", "#evil", "", "#/a\nb", `#/${"x".repeat(1000)}`]) {
+  it("only ever returns to a path on this site", async () => {
+    for (const from of ["https://evil.example", "//evil.example", "/\\evil.example", "#/", "#/debug", "evil", "", "/a\nb", `/${"x".repeat(1000)}`]) {
       const t = await setup();
       const { done } = await t.signIn({}, undefined, from);
-      expect(done.headers.get("Location"), from).toBe("/#/");
+      expect(done.headers.get("Location"), from).toBe("/");
     }
-    expect(returnHash(undefined)).toBe("#/");
-    expect(returnHash("#/\u0007")).toBe("#/");
-    expect(returnHash("#/debug/g1")).toBe("#/debug/g1");
+    expect(returnPath(undefined)).toBe("/");
+    expect(returnPath("/\u0007")).toBe("/");
+    expect(returnPath("/debug/g1")).toBe("/debug/g1");
+    expect(returnPath(`/${"x".repeat(999)}`)).toHaveLength(1000);
   });
 
   it("accepts a limit the player raised above $2", async () => {

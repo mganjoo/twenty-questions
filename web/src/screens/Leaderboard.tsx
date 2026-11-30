@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState } from "react";
 import type { LeaderboardRow } from "../../../src/engine/scoring";
 import { modelName } from "../lib/clients";
-import { Back } from "../ui";
+import { Back, Link } from "../ui";
 
 interface Replay {
   id: string;
@@ -21,8 +21,8 @@ interface Board {
 
 export async function loadBoard(): Promise<Board | null> {
   try {
-    const idx = await (await fetch("data/index.json")).json();
-    return await (await fetch(`data/${idx.latest.season}/${idx.latest.run}/leaderboard.json`)).json();
+    const idx = await (await fetch("/data/index.json")).json();
+    return await (await fetch(`/data/${idx.latest.season}/${idx.latest.run}/leaderboard.json`)).json();
   } catch {
     return null;
   }
@@ -74,11 +74,11 @@ export function Leaderboard() {
                     {board.replays
                       .filter((g) => g.guesser === r.guesser)
                       .map((g) => (
-                        <a key={g.id} className="game-chip" href={`#/replay/${board.season}/${board.run}/${g.id}`}>
+                        <Link key={g.id} className="game-chip" href={`/replay/${board.season}/${board.run}/${g.id}`}>
                           <span className={g.outcome === "won" ? "w" : "l"}>{g.outcome === "won" ? "●" : "○"}</span>
                           {g.target.title}
                           <span className="muted">{g.turnsUsed}</span>
-                        </a>
+                        </Link>
                       ))}
                   </motion.div>
                 )}

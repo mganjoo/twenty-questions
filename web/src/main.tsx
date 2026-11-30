@@ -3,43 +3,33 @@ import { createRoot } from "react-dom/client";
 import { AnimatePresence, motion } from "motion/react";
 import "./styles.css";
 import { initAuth } from "./lib/auth";
-import { Sky } from "./ui";
+import { here } from "./lib/nav";
+import { Link, Sky } from "./ui";
 import { Leaderboard } from "./screens/Leaderboard";
 import { Replay } from "./screens/Replay";
 import { Play } from "./screens/Play";
 import { Debug } from "./screens/Debug";
 
-// Home is the picker now; old #/play links land there.
-const current = () => {
-  const h = location.hash.slice(1) || "/";
-  if (h !== "/play") return h;
-  history.replaceState(null, "", "#/");
-  return "/";
-};
-
 function useRoute() {
-  const [hash, setHash] = useState(current);
+  const [route, setRoute] = useState(here);
   useEffect(() => {
-    // Home moves with pushState/replaceState (lib/homeRoute go()), which only fires popstate.
-    const on = () => setHash(current());
-    addEventListener("hashchange", on);
+    // Links and Home's picks move with pushState/replaceState (lib/nav navigate()), which fires popstate too.
+    const on = () => setRoute(here());
     addEventListener("popstate", on);
-    return () => {
-      removeEventListener("hashchange", on);
-      removeEventListener("popstate", on);
-    };
+    return () => removeEventListener("popstate", on);
   }, []);
-  return hash;
+  return route;
 }
 
 function App() {
   const route = useRoute();
-  const [round, setRound] = useState(0); // bumped by the wordmark so it resets a game in progress
+  // Bumped by the wordmark so it resets a game in progress: a game doesn't change the URL, so going to "/" alone wouldn't.
+  const [round, setRound] = useState(0);
   useEffect(() => {
     initAuth();
   }, []);
 
-  // Home keeps its picks in the query part ("/?c=place&q=…").
+  // Home keeps its picks in the query string ("/?c=place&q=…").
   const path = route.split("?")[0]!;
   let screen = <Play key={round} route={route} />;
   if (path === "/leaderboard") screen = <Leaderboard />;
@@ -51,14 +41,9 @@ function App() {
       <Sky />
       <div className="shell">
         <div className="topbar">
-          <a className="wordmark" href="#/" onClick={() => setRound((r) => r + 1)}>
+          <Link className="wordmark" href="/" onClick={() => setRound((r) => r + 1)}>
             20<span className="q">?</span>
-          </a>
-          <div className="top-links">
-            <a className="quiet" href="#/leaderboard">
-              Leaderboard
-            </a>
-          </div>
+          </Link>
         </div>
         <AnimatePresence mode="wait">
           <motion.div

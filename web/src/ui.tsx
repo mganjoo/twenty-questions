@@ -1,5 +1,6 @@
 import { motion } from "motion/react";
-import { useMemo } from "react";
+import { useMemo, type AnchorHTMLAttributes } from "react";
+import { follow } from "./lib/nav";
 import { CATEGORIES, type Category } from "../../src/engine/types";
 
 export const CATEGORY_COLORS: Record<Category, string> = {
@@ -102,8 +103,13 @@ export function Confetti() {
   );
 }
 
-export const Back = ({ to = "#/" }: { to?: string }) => (
-  <a className="back" href={to}>
+/** An in-app link: navigates without a page load, but cmd/ctrl-click still opens a new tab. `onClick` runs only for in-page moves. */
+export const Link = ({ onClick, ...props }: AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) => (
+  <a {...props} onClick={(e) => follow(e) && onClick?.(e)} />
+);
+
+export const Back = ({ to = "/" }: { to?: string }) => (
+  <Link className="back" href={to}>
     ← Back
-  </a>
+  </Link>
 );

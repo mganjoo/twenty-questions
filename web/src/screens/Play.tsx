@@ -12,7 +12,8 @@ import type { PauseReason } from "../../../src/server/events";
 import { Home } from "./Home";
 import { hitsView, searchPlaceholder } from "../lib/categories";
 import { ModelPicker } from "./ModelPicker";
-import { go, homeHash, parseHome, type HomeState } from "../lib/homeRoute";
+import { homeUrl, parseHome, type HomeState } from "../lib/homeRoute";
+import { navigate } from "../lib/nav";
 
 // The last pair, for when Home is reached without one in the URL (the wordmark, the leaderboard).
 const PAIR_KEY = "pair";
@@ -327,7 +328,7 @@ function Watch({ id, secret, onAgain, back }: { id: string; secret: Secret; onAg
 
 export function Play({ route }: { route: string }) {
   const home = parseHome(route, savedPair());
-  const to = (next: Partial<HomeState>, push: boolean) => go(homeHash({ ...home, ...next }), push);
+  const to = (next: Partial<HomeState>, push: boolean) => navigate(homeUrl({ ...home, ...next }), { replace: !push });
   // Set when coming back from reconnecting for a paused game.
   const [away] = useState(() => rememberedGame<Secret>());
   const [game, setGame] = useState<{ id: string; secret: Secret } | null>(away);

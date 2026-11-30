@@ -256,7 +256,6 @@ select.chip option { color: #000; }
 .spacer { height: 14px; }
 
 /* home picker */
-.top-links { display: flex; align-items: center; gap: 18px; }
 .quiet { color: var(--muted); font-size: 14px; }
 .quiet:hover { color: var(--text); }
 .home { gap: 0; justify-content: center; }
@@ -500,7 +499,7 @@ button.badge-free:hover { background: rgba(63, 224, 160, 0.18); }
 .report-error { margin: 0; font-size: 13px; color: #ff8a9e; }
 @media (max-width: 640px) { .report select, .report textarea { font-size: 16px; } }
 
-/* Debug viewer (#/debug): plain and dense, for milind only. */
+/* Debug viewer (/debug): plain and dense, for milind only. */
 .dbg { display: flex; flex-direction: column; gap: 18px; font-size: 14px; min-width: 0; }
 .dbg h3 { font-family: var(--display); font-size: 16px; margin: 0 0 8px; }
 .dbg pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--body); font-size: 13px; line-height: 1.45; }

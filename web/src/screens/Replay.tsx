@@ -16,7 +16,7 @@ export function Replay({ path }: { path: string }) {
 
   useEffect(() => {
     const [season, run, id] = path.split("/");
-    fetch(`data/${season}/${run}/games/${id}.json`).then((r) => r.json()).then(setGame);
+    fetch(`/data/${season}/${run}/games/${id}.json`).then((r) => r.json()).then(setGame);
   }, [path]);
 
   const events = game?.events.filter((e) => e.type !== "nudge") ?? [];
@@ -39,7 +39,7 @@ export function Replay({ path }: { path: string }) {
 
   return (
     <div className="watch">
-      <Back to="#/leaderboard" />
+      <Back to="/leaderboard" />
       <WatchHeader
         guesser={modelName(game.guesser)}
         answerer={modelName(game.answerer)}

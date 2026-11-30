@@ -1,9 +1,9 @@
 import { CATEGORIES, type Category } from "../../../src/engine/types";
 import { FREE_PAIR, isFreePair, isModel, type Pair } from "./clients";
 
-// Home's picks live in the hash, so a reload, the back button and the OpenRouter sign-in
-// (which leaves the page and comes back to the same hash) all keep them:
-//   #/?c=place&q=eiff&g=<guesser>&a=<answerer>&t=<chosen article>
+// Home's picks live in the query string, so a reload, the back button and the OpenRouter sign-in
+// (which leaves the page and comes back to the same URL) all keep them:
+//   /?c=place&q=eiff&g=<guesser>&a=<answerer>&t=<chosen article>
 export interface HomeState {
   category: Category | null;
   q: string;
@@ -31,8 +31,8 @@ export function parseHome(route: string, pair: Pair = FREE_PAIR): HomeState {
   };
 }
 
-/** The hash for a Home state, with only the keys that are set; the empty Home is "#/". */
-export function homeHash(s: HomeState): string {
+/** The URL for a Home state, with only the keys that are set; the empty Home is "/". */
+export function homeUrl(s: HomeState): string {
   const p = new URLSearchParams();
   if (s.category) {
     p.set("c", s.category);
@@ -44,12 +44,5 @@ export function homeHash(s: HomeState): string {
   }
   if (s.category && s.title) p.set("t", s.title);
   const qs = p.toString();
-  return qs ? `#/?${qs}` : "#/";
-}
-
-/** Moves to a hash without a page load. `push` adds a history entry; otherwise it replaces the current one. */
-export function go(hash: string, push: boolean) {
-  if (hash === location.hash) return;
-  history[push ? "pushState" : "replaceState"](null, "", hash);
-  dispatchEvent(new PopStateEvent("popstate"));
+  return qs ? `/?${qs}` : "/";
 }
