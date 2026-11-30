@@ -186,7 +186,8 @@ export function Turn({ t }: { t: TurnView }) {
   );
 }
 
-export function EndCard({ win, text, title, recap, children }: { win: boolean; text: string; title: string; recap?: { by: string; text: string }; children?: ReactNode }) {
+// `recap.text` null means it's still coming.
+export function EndCard({ win, text, title, recap, children }: { win: boolean; text: string; title: string; recap?: { by: string; text: string | null }; children?: ReactNode }) {
   return (
     <motion.div className="end-card" initial={{ opacity: 0, scale: 0.85 }} animate={{ opacity: 1, scale: 1 }} transition={{ type: "spring", stiffness: 200, damping: 16 }}>
       <div className={`big ${win ? "win" : "lose"}`}>{text}</div>
@@ -201,7 +202,7 @@ export function EndCard({ win, text, title, recap, children }: { win: boolean; t
       {recap && (
         <div className="recap">
           <div className="wh-role">{recap.by} looks back</div>
-          <p>{recap.text}</p>
+          {recap.text === null ? <Dots /> : <p className="rise">{recap.text}</p>}
         </div>
       )}
       {children}

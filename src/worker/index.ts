@@ -109,7 +109,7 @@ function depsFor(env: Env, config: GameConfig, userKey: string | undefined): Run
     headers: { "X-Title": "Twenty Questions" },
   });
   const budget = config.payer.kind === "free" ? env.CAPS.getByName("global") : undefined;
-  return { chat, jev: jevFor(env), budget, callsPerSide: DEFAULT_LIMITS.callsPerGame, notes: true };
+  return { chat, jev: jevFor(env), budget, callsPerSide: DEFAULT_LIMITS.callsPerGame, notes: true, recap: true };
 }
 
 export class GameRunner extends DurableObject<Env> {

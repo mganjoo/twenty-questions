@@ -53,7 +53,7 @@ export function Replay({ path }: { path: string }) {
           <Turn key={t.turn} t={t} />
         ))}
       </div>
-      {done && <EndCard win={end.win} text={end.text} title={game.target.title} />}
+      {done && <EndCard win={end.win} text={end.text} title={game.target.title} recap={game.recap ? { by: modelName(game.guesser), text: game.recap } : undefined} />}
       {won && <Confetti />}
       <div className="replay-controls">
         {done ? (

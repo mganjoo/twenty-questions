@@ -82,8 +82,10 @@ export interface GameResult {
   reason?: string;
   turnsUsed: number;
   events: GameEvent[];
-  // `notes` is the article-note model's usage; only site games have it.
-  usage: Record<Side | "judge", Usage> & { notes?: Usage };
+  // `notes` (article notes) and `recap` (the guesser's look-back) are site-game extras.
+  usage: Record<Side | "judge", Usage> & { notes?: Usage; recap?: Usage };
   durationMs: number;
   startedAt: string;
+  // The guesser looking back on a won or lost site game (src/engine/recap.ts).
+  recap?: string;
 }

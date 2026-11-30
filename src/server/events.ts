@@ -33,9 +33,19 @@ export interface NoteEvent {
   text: string;
 }
 
+// The stream closes after this, unless `recap` is "pending": then a recap
+// event follows and closes it.
 export interface ResultEvent {
   type: "result";
   result: GameResult;
+  recap?: "pending";
+}
+
+// The guesser's look-back after a won or lost game. No `text` means there
+// isn't one (the call failed or timed out).
+export interface RecapEvent {
+  type: "recap";
+  text?: string;
 }
 
 // A game on the player's key stopped because the key did: it's invalid or
@@ -51,7 +61,7 @@ export interface ResumedEvent {
   type: "resumed";
 }
 
-export type StreamEvent = StartEvent | ThinkingEvent | GameEvent | PausedEvent | ResumedEvent | NoteEvent | ResultEvent;
+export type StreamEvent = StartEvent | ThinkingEvent | GameEvent | PausedEvent | ResumedEvent | NoteEvent | ResultEvent | RecapEvent;
 
 // POST /api/games
 export interface StartGameRequest {

@@ -10,6 +10,7 @@
 export type KeyStatus = "ok" | "invalid" | "out_of_credit";
 
 import { NOTE_MODEL } from "../src/engine/models";
+import { RECAP_SYSTEM } from "../src/engine/recap";
 
 interface IssuedKey {
   status: KeyStatus;
@@ -110,6 +111,8 @@ export class FakeUpstream {
         asked < this.questions
           ? { role: "assistant", content: null, tool_calls: [{ id, type: "function", function: { name: "ask_question", arguments: JSON.stringify({ question: `Is it question ${asked + 1}?` }) } }] }
           : { role: "assistant", content: null, tool_calls: [{ id, type: "function", function: { name: "make_guess", arguments: JSON.stringify({ guess: this.guess }) } }] };
+    } else if ((body.messages[0] as { content?: unknown })?.content === RECAP_SYSTEM) {
+      message = { role: "assistant", content: "Asking about Europe first paid off. A few questions in, a capital city was the safe bet, and the first guess landed." };
     } else if (body.model === NOTE_MODEL) {
       // Article notes: one on odd questions, none on even ones.
       const asked = JSON.stringify(body.messages.at(-1) ?? "").match(/question (\d+)/)?.[1];

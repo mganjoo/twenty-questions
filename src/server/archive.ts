@@ -50,7 +50,7 @@ export function gameRow(config: GameConfig, result: GameResult, appVersion: stri
     reveal_category: config.revealCategory ? 1 : 0,
     outcome: result.outcome,
     turns_used: result.turnsUsed,
-    cost_usd: u.guesser.cost + u.answerer.cost + u.judge.cost + (u.notes?.cost ?? 0),
+    cost_usd: u.guesser.cost + u.answerer.cost + u.judge.cost + (u.notes?.cost ?? 0) + (u.recap?.cost ?? 0),
     free: config.payer.kind === "free" ? 1 : 0,
     app_version: appVersion,
     result_json: JSON.stringify(result),

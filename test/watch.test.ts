@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { emptyWatch, endLabel, headStatus, liveTurns, statusText, stripCells, turnViews, turnsShown, watchReducer, wikiUrl } from "../web/src/lib/watch";
+import { emptyWatch, endLabel, headStatus, liveTurns, recapView, statusText, stripCells, turnViews, turnsShown, watchReducer, wikiUrl } from "../web/src/lib/watch";
 import type { StreamEvent } from "../src/server/events";
 import type { GameResult, GuessEvent, QuestionEvent } from "../src/engine/types";
 
@@ -108,5 +108,16 @@ describe("note events", () => {
     s = watchReducer(s, q(2));
     s = watchReducer(s, { type: "note", turn: 1, text: "Welsh, born in Cardiff." });
     expect(turnViews(s.events).map((t) => t.note)).toEqual(["Welsh, born in Cardiff.", undefined]);
+  });
+});
+
+describe("recap events", () => {
+  it("show dots until the recap lands, then the text, or nothing", () => {
+    const r = { outcome: "won", turnsUsed: 2 } as GameResult;
+    let s = watchReducer(emptyWatch(), { type: "result", result: r, recap: "pending" });
+    expect(recapView(s)).toBeNull();
+    expect(recapView(watchReducer(s, { type: "recap", text: "I got there." }))).toBe("I got there.");
+    expect(recapView(watchReducer(s, { type: "recap" }))).toBeUndefined();
+    expect(recapView(watchReducer(emptyWatch(), { type: "result", result: r }))).toBeUndefined();
   });
 });

@@ -7,6 +7,7 @@ import { JevJudge } from "../engine/judge";
 import { type ChatClient, type ChatRequest, InfraError, KeyError, type KeyProblem } from "../engine/openrouter";
 import { providerFor } from "../engine/providers";
 import { writeNote } from "../engine/notes";
+import { wantsRecap, writeRecap } from "../engine/recap";
 import { firstParagraph } from "../engine/wiki";
 import { type Category, type GameEvent, type GameResult, type QuestionEvent, type Side, type Usage, addUsage, emptyUsage } from "../engine/types";
 import type { NoteEvent, StreamEvent } from "./events";
@@ -45,6 +46,9 @@ export interface RunDeps {
   // Write a short article note after each answer (site games). Billed and capped like the players' calls.
   notes?: boolean;
   noteTimeoutMs?: number;
+  // Have the guesser look back on a won or lost game, after the result. Billed like the rest.
+  recap?: boolean;
+  recapTimeoutMs?: number;
 }
 
 // Where finished games are kept (D1 in production). Saving is best-effort.
@@ -81,7 +85,7 @@ const eventKey = (seq: number) => `e:${String(seq).padStart(5, "0")}`;
 class MeteredClient implements ChatClient {
   constructor(
     private readonly inner: ChatClient,
-    private readonly side: Side | "notes",
+    private readonly side: Side | "notes" | "recap",
     private readonly cap: number,
     private readonly budget?: Budget,
     private calls = 0,
@@ -106,6 +110,9 @@ const meteredJev = (jev: JevClient, budget?: Budget): JevClient => ({
 
 const isMove = (e: StreamEvent): e is Extract<GameEvent, { turn: number }> => e.type === "question" || e.type === "guess";
 const isNote = (e: StreamEvent): e is NoteEvent => e.type === "note";
+type Recapper = (r: GameResult) => Promise<{ text: string | null; usage?: Usage }>;
+// The stream ends after the result, or after the recap when one is coming.
+const isEnd = (e: StreamEvent | undefined) => (e?.type === "result" && !e.recap) || e?.type === "recap";
 
 export class GameRun {
   private events: StreamEvent[] = [];
@@ -139,11 +146,19 @@ export class GameRun {
     for (const s of this.subs) s(seq, e);
   }
 
-  private async finish(config: GameConfig, result: GameResult) {
+  private async finish(config: GameConfig, result: GameResult, recap?: Recapper) {
     result = this.withNotes(result);
-    this.emit({ type: "result", result });
+    const recapping = !!recap && wantsRecap(result);
+    this.emit({ type: "result", result, ...(recapping ? { recap: "pending" as const } : {}) });
     await Promise.all(this.writes);
     await this.store.put("status", "done" satisfies Status);
+    if (recapping) {
+      const { text, usage } = await recap(result);
+      result = { ...result, ...(text ? { recap: text } : {}), ...(usage ? { usage: { ...result.usage, recap: usage } } : {}) };
+      this.emit({ type: "recap", ...(text ? { text } : {}) });
+      await Promise.all(this.writes);
+      await this.store.put("result", result);
+    }
     // After the result is out, so a failed save never changes what the viewer sees.
     try {
       await this.archive?.save(config, result);
@@ -181,7 +196,7 @@ export class GameRun {
       if (status === "resuming") this.emit({ type: "resumed" });
       const session = this.session(config, deps, status === "resuming" ? paused : undefined);
       try {
-        await this.finish(config, this.redact(config, await session.play()));
+        await this.finish(config, this.redact(config, await session.play()), session.recap);
       } catch (e) {
         await session.settle();
         if (!(e instanceof KeyError) || config.payer.kind !== "user") {
@@ -236,7 +251,7 @@ export class GameRun {
     const signal = AbortSignal.timeout(deps.timeoutMs ?? GAME_TIMEOUT_MS);
     const article = config.article;
     const target = { id: config.title, title: config.title, category: config.category, revid: config.revid, redirects: config.redirects };
-    const metered = (side: Side | "notes", done = 0) => new MeteredClient(deps.chat, side, deps.callsPerSide, deps.budget, done);
+    const metered = (side: Side | "notes" | "recap", done = 0) => new MeteredClient(deps.chat, side, deps.callsPerSide, deps.budget, done);
     const guesser = new LlmGuesser(metered("guesser", from?.guesser.usage.calls), config.guesser, signal);
     const answerer = new LlmAnswerer(metered("answerer", from?.answerer.usage.calls), config.answerer, target, article, true, signal);
     const judge = new JevJudge(meteredJev(deps.jev, deps.budget), target, firstParagraph(article));
@@ -267,7 +282,10 @@ export class GameRun {
     const turn = () => this.events.filter(isMove).length + 1;
     const thinking = (side: Side | "judge", text?: string) => this.emit({ type: "thinking", side, turn: turn(), ...(text === undefined ? {} : { text }) });
 
+    const recap: Recapper | undefined = deps.recap ? (r) => writeRecap(metered("recap"), config.guesser, r, undefined, deps.recapTimeoutMs) : undefined;
+
     return {
+      recap,
       // The last checkpoint, with usage as of now so calls since then still count.
       saved: () =>
         checkpoint && withNotesUsage({ ...checkpoint, guesser: { ...checkpoint.guesser, usage: guesser.usage }, answerer: { ...checkpoint.answerer, usage: answerer.usage }, judge: judge.usage }),
@@ -328,9 +346,12 @@ export class GameRun {
     };
   }
 
+  // The final result: with the recap, once there's been one.
   async result(): Promise<GameResult | undefined> {
     await this.load();
-    const last = this.events.at(-1);
+    const final = await this.store.get<GameResult>("result");
+    if (final) return final;
+    const last = this.events.findLast((e) => e.type === "result");
     return last?.type === "result" ? last.result : undefined;
   }
 
@@ -353,13 +374,15 @@ export class GameRun {
         send = (seq, e) => {
           if (seq <= after || closed) return;
           c.enqueue(enc.encode(`id: ${seq}\ndata: ${JSON.stringify(e)}\n\n`));
-          if (e.type === "result") {
+          if (isEnd(e)) {
             stop();
             c.close();
           }
         };
         this.events.forEach((e, seq) => send!(seq, e));
-        if (this.events.at(-1)?.type === "result") {
+        // A recap that never came (the object restarted mid-call) won't come now.
+        const last = this.events.at(-1);
+        if (isEnd(last) || (last?.type === "result" && !this.running)) {
           if (!closed) {
             stop();
             c.close();

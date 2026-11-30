@@ -4,7 +4,7 @@ import { fetchArticle, searchArticles, type SearchHit } from "../../../src/engin
 import { signIn, signOut, useAuth, useConnectError } from "../lib/auth";
 import { FREE_PAIR, classify, classifyHits, fetchStats, freeStatus, statsLine, isFreePair, isModel, modelName, type Pair } from "../lib/clients";
 import { keyNote, keyWorks, pickerState, type FreeStatus, type KeyNote } from "../lib/picker";
-import { emptyWatch, endLabel, forgetGame, liveTurns, rememberGame, rememberedGame, resumeGame, startGame, watchGame, watchReducer } from "../lib/watch";
+import { emptyWatch, endLabel, forgetGame, liveTurns, recapView, rememberGame, rememberedGame, resumeGame, startGame, watchGame, watchReducer } from "../lib/watch";
 import { Confetti, Thinking, categoryColor } from "../ui";
 import { EndCard, SecretPill, Turn, WatchHeader } from "../convo";
 import type { Category } from "../../../src/engine/types";
@@ -270,6 +270,7 @@ function Watch({ id, secret, onAgain, back }: { id: string; secret: Secret; onAg
   const end = s.result ? endLabel(s.result) : lost ? { text: "Game over", win: false } : null;
   const won = s.result?.outcome === "won";
   const turns = liveTurns(s, !!end);
+  const recap = recapView(s);
   return (
     <div className="watch">
       <WatchHeader guesser={s.start ? modelName(s.start.guesser) : "\u00a0"} answerer={s.start ? modelName(s.start.answerer) : "\u00a0"} turns={turns} result={s.result} secret={<SecretPill title={secret.title} />} />
@@ -280,7 +281,7 @@ function Watch({ id, secret, onAgain, back }: { id: string; secret: Secret; onAg
       </div>
       {!end && s.paused && <Paused id={id} secret={secret} reason={s.paused} />}
       {end && (
-        <EndCard win={end.win} text={end.text} title={secret.title}>
+        <EndCard win={end.win} text={end.text} title={secret.title} recap={recap === undefined ? undefined : { by: modelName(s.result!.guesser), text: recap }}>
           <button className="btn primary" onClick={onAgain}>
             Again
           </button>

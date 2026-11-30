@@ -18,9 +18,11 @@ export interface WatchState {
   // Why the game is waiting on the player's key, while it is.
   paused: PausedEvent["reason"] | null;
   result: GameResult | null;
+  // The guesser's look-back is on its way, after the result.
+  recapPending: boolean;
 }
 
-export const emptyWatch = (): WatchState => ({ start: null, events: [], thinking: null, asked: null, paused: null, result: null });
+export const emptyWatch = (): WatchState => ({ start: null, events: [], thinking: null, asked: null, paused: null, result: null, recapPending: false });
 
 export function watchReducer(s: WatchState, e: StreamEvent): WatchState {
   switch (e.type) {
@@ -37,7 +39,9 @@ export function watchReducer(s: WatchState, e: StreamEvent): WatchState {
     case "resumed":
       return { ...s, paused: null };
     case "result":
-      return { ...s, thinking: null, asked: null, paused: null, result: e.result };
+      return { ...s, thinking: null, asked: null, paused: null, result: e.result, recapPending: e.recap === "pending" };
+    case "recap":
+      return { ...s, recapPending: false, result: s.result && e.text ? { ...s.result, recap: e.text } : s.result };
     case "nudge":
       return s;
     case "note":
@@ -114,6 +118,12 @@ export function statusText(s: HeadStatus): string {
   return s.text;
 }
 
+// The end card's recap: its text, null while it's coming, undefined when there's none.
+export function recapView(s: WatchState): string | null | undefined {
+  if (s.result?.recap) return s.result.recap;
+  return s.result && s.recapPending ? null : undefined;
+}
+
 export const wikiUrl = (title: string) => `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, "_"))}`;
 
 export const turnsShown = (events: GameEvent[]) => events.reduce((n, e) => (e.type === "nudge" ? n : Math.max(n, e.turn)), 0);
@@ -135,14 +145,14 @@ export async function startGame(title: string, reveal: boolean, pair: Pair): Pro
   }
 }
 
-// Calls back with each event; closes itself after the result, since
-// EventSource would otherwise reconnect forever.
+// Calls back with each event; closes itself after the last one (the result,
+// or the recap that follows it), since EventSource would otherwise reconnect forever.
 export function watchGame(id: string, on: (e: StreamEvent) => void, onLost: () => void): () => void {
   const src = new EventSource(`/api/games/${id}/events`);
   src.onmessage = (m) => {
     const e = JSON.parse(m.data) as StreamEvent;
     on(e);
-    if (e.type === "result") src.close();
+    if ((e.type === "result" && !e.recap) || e.type === "recap") src.close();
   };
   src.onerror = () => {
     if (src.readyState === EventSource.CLOSED) onLost();
