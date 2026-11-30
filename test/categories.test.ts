@@ -6,33 +6,18 @@ const hit = (title: string) => ({ title });
 
 describe("Home categories", () => {
   it("lists every category alphabetically", () => {
-    expect(ALPHABETICAL).toEqual([
-      "animal",
-      "building or monument",
-      "city",
-      "country",
-      "creative work",
-      "fictional character",
-      "food or dish",
-      "natural landmark",
-      "object or invention",
-      "person",
-    ]);
+    expect(ALPHABETICAL).toEqual(["animal", "creative work", "fictional character", "food", "person", "place"]);
     expect([...ALPHABETICAL].sort()).toEqual([...CATEGORIES].sort());
   });
 
   it("puts the right article in every placeholder", () => {
     const want: Record<Category, string> = {
       animal: "Type an animal for the bot to guess",
-      "building or monument": "Type a building or monument for the bot to guess",
-      city: "Type a city for the bot to guess",
-      country: "Type a country for the bot to guess",
       "creative work": "Type a creative work for the bot to guess",
       "fictional character": "Type a fictional character for the bot to guess",
-      "food or dish": "Type a food or dish for the bot to guess",
-      "natural landmark": "Type a natural landmark for the bot to guess",
-      "object or invention": "Type an object or invention for the bot to guess",
+      food: "Type a food for the bot to guess",
       person: "Type a person for the bot to guess",
+      place: "Type a place for the bot to guess",
     };
     for (const c of CATEGORIES) expect(searchPlaceholder(c, false)).toBe(want[c]);
     expect(withArticle("animal")).toBe("an animal");
@@ -40,10 +25,15 @@ describe("Home categories", () => {
   });
 
   it("names the category in the plural when nothing matches", () => {
-    expect(noMatches("animal", " tig ")).toBe("No animals match “tig”");
-    expect(noMatches("person", "zz")).toBe("No people match “zz”");
-    expect(noMatches("food or dish", "zz")).toBe("No foods or dishes match “zz”");
-    expect(noMatches("city", "zz")).toBe("No cities match “zz”");
+    const want: Record<Category, string> = {
+      animal: "No animals match “tig”",
+      "creative work": "No creative works match “tig”",
+      "fictional character": "No fictional characters match “tig”",
+      food: "No foods match “tig”",
+      person: "No people match “tig”",
+      place: "No places match “tig”",
+    };
+    for (const c of CATEGORIES) expect(noMatches(c, " tig ")).toBe(want[c]);
   });
 
   it("swapping category clears the search", () => {

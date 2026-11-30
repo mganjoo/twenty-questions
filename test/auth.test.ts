@@ -21,7 +21,7 @@ const wikipedia = (async (url: string) => {
 
 const jev: JevClient = {
   async decide() {
-    return { answers: { category: { type: "choice", choice: "city", confidence: 0.9, probabilities: {} } }, usage: emptyUsage() };
+    return { answers: { category: { type: "choice", choice: "place", confidence: 0.9, probabilities: {} } }, usage: emptyUsage() };
   },
 };
 

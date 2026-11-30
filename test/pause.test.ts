@@ -10,7 +10,7 @@ const config: GameConfig = {
   id: "g1",
   title: "Paris",
   revid: 1,
-  category: "city",
+  category: "place",
   redirects: [],
   article: "Paris is the capital of France.\n",
   revealCategory: true,

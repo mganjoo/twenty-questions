@@ -1,17 +1,6 @@
 import type { Answer } from "./rules";
 
-export const CATEGORIES = [
-  "person",
-  "fictional character",
-  "animal",
-  "country",
-  "city",
-  "natural landmark",
-  "building or monument",
-  "object or invention",
-  "food or dish",
-  "creative work",
-] as const;
+export const CATEGORIES = ["animal", "creative work", "fictional character", "food", "person", "place"] as const;
 export type Category = (typeof CATEGORIES)[number];
 
 export interface Target {

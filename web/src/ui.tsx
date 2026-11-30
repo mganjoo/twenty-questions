@@ -1,23 +1,25 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useMemo, useState } from "react";
 import { ANSWER_TEXT, MAX_TURNS, type Answer } from "../../src/engine/rules";
-import type { Category, GameEvent } from "../../src/engine/types";
+import { CATEGORIES, type Category, type GameEvent } from "../../src/engine/types";
 import { parseReasoning } from "./reasoning";
 
 export const CATEGORY_COLORS: Record<Category, string> = {
-  "person": "#ff8bd0",
-  "fictional character": "#b98cff",
   animal: "#3fe0a0",
-  country: "#1fb6ff",
-  city: "#8ea2ff",
-  "natural landmark": "#2dd4bf",
-  "building or monument": "#ffc65c",
-  "object or invention": "#ff9f5c",
-  "food or dish": "#ff6b6b",
   "creative work": "#a3e635",
+  "fictional character": "#b98cff",
+  food: "#ff6b6b",
+  person: "#ff8bd0",
+  place: "#1fb6ff",
 };
 
-const LEGACY_NAMES: Record<string, Category> = {
+/** Grey for categories games were stored with before the current six. */
+export const OLD_CATEGORY_COLOR = "#9aa3b5";
+
+export const categoryColor = (c: string): string => (CATEGORIES as readonly string[]).includes(c) ? CATEGORY_COLORS[c as Category] : OLD_CATEGORY_COLOR;
+
+// Names from before categories were singular.
+const LEGACY_NAMES: Record<string, string> = {
   "real people": "person",
   "fictional characters": "fictional character",
   "animals": "animal",
@@ -30,15 +32,16 @@ const LEGACY_NAMES: Record<string, Category> = {
   "creative works": "creative work",
 };
 
-export const categoryLabel = (c: string): Category => LEGACY_NAMES[c] ?? (c as Category);
+/** A stored category as it should read; old ones are shown as stored. */
+export const categoryLabel = (c: string): string => LEGACY_NAMES[c] ?? c;
 
-export function CategoryPill({ category }: { category: Category | null | undefined }) {
+export function CategoryPill({ category }: { category: string | null | undefined }) {
   if (category === undefined) return <motion.span className="cat-pill loading" animate={{ opacity: [0.3, 0.7, 0.3] }} transition={{ duration: 1.2, repeat: Infinity }} />;
   if (category === null) return <span className="cat-pill unsupported">unsupported</span>;
-  const c = CATEGORY_COLORS[category];
+  const c = categoryColor(category);
   return (
     <motion.span className="cat-pill" style={{ color: c, borderColor: `${c}66`, background: `${c}1a` }} initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}>
-      {category}
+      {categoryLabel(category)}
     </motion.span>
   );
 }

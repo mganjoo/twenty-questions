@@ -8,7 +8,7 @@ const result = (outcome: GameResult["outcome"], turnsUsed = 7) => ({ outcome, tu
 describe("watchReducer", () => {
   it("builds the feed from the stream and clears thinking when a move lands", () => {
     const stream: StreamEvent[] = [
-      { type: "start", id: "g", title: "Paris", category: "city", revealCategory: true, guesser: "a", answerer: "b" },
+      { type: "start", id: "g", title: "Paris", category: "place", revealCategory: true, guesser: "a", answerer: "b" },
       { type: "thinking", side: "guesser", turn: 1 },
       { type: "thinking", side: "answerer", turn: 1 },
     ];

@@ -24,7 +24,7 @@ const wikipedia = (async (url: string) => {
 // Jev puts the Eiffel Tower in a category and nothing else.
 const jev: JevClient = {
   async decide(state: any) {
-    const choice = state.title === "Eiffel Tower" ? "building or monument" : "unsupported";
+    const choice = state.title === "Eiffel Tower" ? "place" : "unsupported";
     return { answers: { category: { type: "choice", choice, confidence: 0.9, probabilities: {} } }, usage: emptyUsage() };
   },
 };
@@ -53,7 +53,7 @@ describe("POST /api/games", () => {
         id,
         title: "Eiffel Tower",
         revid: 42,
-        category: "building or monument",
+        category: "place",
         redirects: ["Tour Eiffel"],
         revealCategory: true,
         guesser: FREE_PAIR.guesser,

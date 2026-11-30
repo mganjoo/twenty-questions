@@ -5,15 +5,11 @@ export const ALPHABETICAL: Category[] = [...CATEGORIES].sort((a, b) => a.localeC
 
 const PLURAL: Record<Category, string> = {
   animal: "animals",
-  "building or monument": "buildings or monuments",
-  city: "cities",
-  country: "countries",
   "creative work": "creative works",
   "fictional character": "fictional characters",
-  "food or dish": "foods or dishes",
-  "natural landmark": "natural landmarks",
-  "object or invention": "objects or inventions",
+  food: "foods",
   person: "people",
+  place: "places",
 };
 
 /** "an animal", "a city". */

@@ -12,7 +12,7 @@ const games: GamesApi = {
 
 const jev: JevClient = {
   async decide() {
-    return { answers: { category: { type: "choice" as const, choice: "city", confidence: 0.9, probabilities: {} } }, usage: emptyUsage() };
+    return { answers: { category: { type: "choice" as const, choice: "place", confidence: 0.9, probabilities: {} } }, usage: emptyUsage() };
   },
 };
 
@@ -29,7 +29,7 @@ describe("handleApi", () => {
 
   it("classifies through Jev", async () => {
     const call = setup();
-    expect(await (await call("/api/classify", { title: "Paris", summary: "City" })).json()).toMatchObject({ category: "city" });
+    expect(await (await call("/api/classify", { title: "Paris", summary: "City" })).json()).toMatchObject({ category: "place" });
   });
 
   it("no longer serves the browser-side game routes", async () => {

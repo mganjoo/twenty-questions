@@ -66,9 +66,20 @@ export async function checkQuestion(jev: JevClient, question: string): Promise<{
   return { invalid: pInvalid >= INVALID_THRESHOLD, pInvalid, usage };
 }
 
-const categoryCriteria = (): Record<string, string> => ({
-  ...Object.fromEntries(CATEGORIES.map((c) => [c, ""])),
-  unsupported: "None of the other categories fits well.",
+/** What Jev is told each category means. */
+export const CATEGORY_DEFINITIONS: Record<Category, string> = {
+  animal: "A kind of animal, named the way people normally name it (tiger, moth, penguin). Not a breed, subspecies, or a particular individual animal.",
+  "creative work": "A specific named book, film, TV series, painting, sculpture, album, song, play or video game.",
+  "fictional character": "A character from fiction, mythology, folklore or games.",
+  food: "A dish, food or drink, named the way people normally name it (pizza, kimchi, espresso). Not a brand, product or restaurant.",
+  person: "A real person, living or dead.",
+  place: "A country, city, natural landmark, or building or monument.",
+};
+
+export const categoryCriteria = (): Record<string, string> => ({
+  ...Object.fromEntries(CATEGORIES.map((c) => [c, CATEGORY_DEFINITIONS[c]])),
+  unsupported:
+    "None of the other categories fits well. Also choose this for sub-kinds of an animal or food (breeds, cultivars, subspecies), brands, organisations, events, abstract ideas, and objects or inventions.",
 });
 
 export async function classifyMany(

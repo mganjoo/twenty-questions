@@ -4,7 +4,7 @@
 //   POST /openrouter/auth/keys          code → key
 //   GET  /openrouter/key                the key's limit, remaining credit and expiry
 //   POST /openrouter/chat/completions   a scripted guesser and answerer
-//   POST /jev/v1/systemone              classifies everything as a city; guesses are judged wrong
+//   POST /jev/v1/systemone              classifies everything as a place; guesses are judged wrong
 // Keys can be made to fail afterwards, to test what happens mid-game.
 
 export type KeyStatus = "ok" | "invalid" | "out_of_credit";
@@ -119,7 +119,7 @@ export class FakeUpstream {
     for (const [name, q] of Object.entries(body.questions ?? {})) {
       answers[name] =
         q.type === "choice"
-          ? { type: "choice", choice: q.criteria && "city" in q.criteria ? "city" : Object.keys(q.criteria ?? {})[0], confidence: 0.9, probabilities: {} }
+          ? { type: "choice", choice: q.criteria && "place" in q.criteria ? "place" : Object.keys(q.criteria ?? {})[0], confidence: 0.9, probabilities: {} }
           : { type: "noul", noul: 0.02 };
     }
     return Response.json({ answers, usage: { input_tokens: 100, output_tokens: 1 } });

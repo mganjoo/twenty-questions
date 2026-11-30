@@ -18,7 +18,7 @@ const config: GameConfig = {
   id: "g1",
   title: "Eiffel Tower",
   revid: 1,
-  category: "building or monument",
+  category: "place",
   redirects: ["Tour Eiffel"],
   article: "# Eiffel Tower\n\nA wrought-iron tower in Paris.\n",
   revealCategory: true,

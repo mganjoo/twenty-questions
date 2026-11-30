@@ -5,7 +5,7 @@ import { signIn, signOut, useAuth, useConnectError } from "../lib/auth";
 import { FREE_PAIR, classify, classifyHits, fetchStats, freeStatus, statsLine, isFreePair, isModel, modelName, type Pair } from "../lib/clients";
 import { keyNote, keyWorks, pickerState, type FreeStatus, type KeyNote } from "../lib/picker";
 import { emptyWatch, endLabel, forgetGame, rememberGame, rememberedGame, resumeGame, startGame, turnsShown, watchGame, watchReducer } from "../lib/watch";
-import { CATEGORY_COLORS, Confetti, Exchange, Thinking, TurnTrack } from "../ui";
+import { Confetti, Exchange, Thinking, TurnTrack, categoryColor } from "../ui";
 import type { Category } from "../../../src/engine/types";
 import { Home } from "./Home";
 import { hitsView, pickCategory, searchPlaceholder, type HomePick } from "../lib/categories";
@@ -196,7 +196,7 @@ function Setup({ secret, pair, onStart, onBack }: { secret: Secret; pair: Pair; 
       <div className="chips">
         <button
           className="chip"
-          style={reveal ? { color: CATEGORY_COLORS[secret.category], borderColor: CATEGORY_COLORS[secret.category], background: `${CATEGORY_COLORS[secret.category]}1a` } : { opacity: 0.6 }}
+          style={reveal ? { color: categoryColor(secret.category), borderColor: categoryColor(secret.category), background: `${categoryColor(secret.category)}1a` } : { opacity: 0.6 }}
           onClick={() => setReveal(!reveal)}
         >
           {reveal ? "👁" : "🙈"} {secret.category}

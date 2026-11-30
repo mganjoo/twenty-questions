@@ -18,7 +18,13 @@ Agreed 2026-11-26. The benchmark is the main purpose; the web app is secondary.
 ## Targets
 
 - One target = one English Wikipedia article (the source of truth), snapshotted at a pinned revision.
-- 10 categories: person, fictional character, animal, country, city, natural landmark, building or monument, object or invention, food or dish, creative work. Anything else is rejected.
+- 6 categories. Anything else is rejected, including breeds and other sub-kinds, brands, organisations, events, abstract ideas, and objects or inventions.
+  - animal: a kind of animal, named the way people normally name it (tiger, moth, penguin). Not a breed, subspecies, or a particular individual animal.
+  - creative work: a specific named book, film, TV series, painting, sculpture, album, song, play or video game.
+  - fictional character: a character from fiction, mythology, folklore or games.
+  - food: a dish, food or drink, named the way people normally name it (pizza, kimchi, espresso). Not a brand, product or restaurant.
+  - person: a real person, living or dead.
+  - place: a country, city, natural landmark, or building or monument.
 - 30 benchmark targets: 10 categories × 3 difficulty tiers (by Wikipedia pageviews) × 1. Claude drafts, Milind approves; Jev suggests categories.
 - 15 targets published, 15 private (kept outside the public repo; scores shown, targets and transcripts not).
 

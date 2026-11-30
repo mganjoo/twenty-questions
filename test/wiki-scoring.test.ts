@@ -33,7 +33,7 @@ describe("extractToMarkdown", () => {
 describe("leaderboard", () => {
   const game = (guesser: string, outcome: GameResult["outcome"], turnsUsed: number, cost = 0.05): GameResult => ({
     id: Math.random().toString(),
-    target: { id: "t", title: "T", category: "city" },
+    target: { id: "t", title: "T", category: "place" },
     guesser,
     answerer: "a",
     revealCategory: true,

@@ -1,15 +1,11 @@
 import { annualViews } from "../engine/wiki";
 
 const CANDIDATES: Record<string, string[]> = {
-  "person": ["Albert Einstein", "Napoleon", "Marie Curie", "Nikola Tesla", "Ibn Battuta", "Hypatia", "Zheng He", "Mansa Musa", "Ada Lovelace", "Hildegard of Bingen"],
+  person: ["Albert Einstein", "Napoleon", "Marie Curie", "Nikola Tesla", "Ibn Battuta", "Hypatia", "Zheng He", "Mansa Musa", "Ada Lovelace", "Hildegard of Bingen"],
   "fictional character": ["Sherlock Holmes", "Harry Potter (character)", "Pikachu", "Hercule Poirot", "Gollum", "Captain Nemo", "Fitzwilliam Darcy", "Ishmael (Moby-Dick)", "Baba Yaga"],
-  animals: ["Tiger", "Lion", "Axolotl", "Platypus", "Okapi", "Aye-aye", "Pangolin", "Narwhal", "Shoebill", "Saola"],
-  countries: ["Japan", "Brazil", "Iceland", "Bhutan", "Mongolia", "Eritrea", "Tuvalu", "Burkina Faso", "Suriname"],
-  cities: ["Paris", "Tokyo", "Istanbul", "Timbuktu", "Samarkand", "Valparaíso", "Hobart", "Ulaanbaatar", "Luang Prabang"],
-  "natural landmark": ["Mount Everest", "Grand Canyon", "Nile", "Sahara", "Uluru", "Lake Baikal", "Salar de Uyuni", "Angel Falls", "Ha Long Bay", "Danakil Depression"],
-  "building or monument": ["Eiffel Tower", "Taj Mahal", "Colosseum", "Petra", "Hagia Sophia", "Angkor Wat", "Great Zimbabwe", "Chand Baori", "Borobudur"],
-  "object or invention": ["Bicycle", "Telephone", "Telescope", "Typewriter", "Abacus", "Astrolabe", "Sextant", "Slide rule", "Theremin", "Antikythera mechanism"],
-  "food or dish": ["Pizza", "Sushi", "Croissant", "Kimchi", "Baklava", "Haggis", "Injera", "Poutine", "Pierogi", "Khachapuri"],
+  animal: ["Tiger", "Lion", "Axolotl", "Platypus", "Okapi", "Aye-aye", "Pangolin", "Narwhal", "Shoebill", "Saola"],
+  place: ["Japan", "Brazil", "Iceland", "Bhutan", "Mongolia", "Eritrea", "Tuvalu", "Burkina Faso", "Suriname", "Paris", "Tokyo", "Istanbul", "Timbuktu", "Samarkand", "Valparaíso", "Hobart", "Ulaanbaatar", "Luang Prabang", "Mount Everest", "Grand Canyon", "Nile", "Sahara", "Uluru", "Lake Baikal", "Salar de Uyuni", "Angel Falls", "Ha Long Bay", "Danakil Depression", "Eiffel Tower", "Taj Mahal", "Colosseum", "Petra", "Hagia Sophia", "Angkor Wat", "Great Zimbabwe", "Chand Baori", "Borobudur"],
+  food: ["Pizza", "Sushi", "Croissant", "Kimchi", "Baklava", "Haggis", "Injera", "Poutine", "Pierogi", "Khachapuri"],
   "creative work": ["Hamlet", "The Godfather", "Mona Lisa", "The Starry Night", "Don Quixote", "One Hundred Years of Solitude", "The Tale of Genji", "Boléro", "The Garden of Earthly Delights"],
 };
 
