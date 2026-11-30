@@ -13,7 +13,7 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     env:
-      SITE: https://twenty-questions.milind-ganjoo.workers.dev
+      SITE: https://20questions.ganjoo.xyz
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -33,10 +33,15 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       - name: Smoke check
+        # Retries for ~2 min: the first deploy to a custom domain can race its certificate.
         run: |
           sleep 5
           for path in / /api/free/status; do
-            code=$(curl -s -o /dev/null -w '%{http_code}' "$SITE$path")
-            echo "$path -> $code"
-            [ "$code" = 200 ] || exit 1
+            for try in $(seq 1 24); do
+              code=$(curl -s -o /dev/null -w '%{http_code}' "$SITE$path")
+              echo "$path -> $code"
+              [ "$code" = 200 ] && break
+              [ "$try" = 24 ] && exit 1
+              sleep 5
+            done
           done

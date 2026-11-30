@@ -28,7 +28,7 @@ Public targets live in `benchmark/`. Private targets, their articles and their t
 
 ## Web app
 
-The site and its API run as one Cloudflare Worker (`cloudflare.config.ts`, deployed with the `cf` CLI). A Durable Object keeps the free-tier caps.
+The site and its API run as one Cloudflare Worker (`cloudflare.config.ts`, deployed with the `cf` CLI) at https://20questions.ganjoo.xyz. A Durable Object keeps the free-tier caps.
 
 ```sh
 pnpm dev      # cf dev on http://localhost:5173, reads secrets from .dev.vars

@@ -14,6 +14,9 @@ export default defineConfig({
     compatibilityDate: "2026-11-01",
     compatibilityFlags: ["nodejs_compat"],
     entrypoint,
+    domains: ["20questions.ganjoo.xyz"],
+    // Off: the custom domain above is the only address.
+    workersDev: false,
     assets: {
       notFoundHandling: "single-page-application",
       runWorkerFirst: ["/api/*"],
