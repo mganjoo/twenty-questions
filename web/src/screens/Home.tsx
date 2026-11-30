@@ -1,91 +1,86 @@
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useEffect, useState, type ReactNode } from "react";
-import { CATEGORIES, type Category } from "../../../src/engine/types";
+import { AnimatePresence, LayoutGroup, MotionConfig, motion } from "motion/react";
+import { useEffect, useRef, type ReactNode } from "react";
+import type { Category } from "../../../src/engine/types";
+import { ALPHABETICAL } from "../lib/categories";
 import { CATEGORY_COLORS } from "../ui";
 
-// Where each pill sits. Wide screens put them around the box; narrow ones split them above and below.
-// `tilt` is the resting angle; `dx`/`dy` nudge it off the cluster's line so the scatter looks loose.
-const SPOTS: Record<Category, { wide: "top" | "left" | "right" | "bottom"; narrow: "top" | "bottom"; tilt: number; dx: number; dy: number }> = {
-  person: { wide: "top", narrow: "top", tilt: -9, dx: -10, dy: 8 },
-  "fictional character": { wide: "top", narrow: "top", tilt: 6, dx: 6, dy: -6 },
-  animal: { wide: "top", narrow: "top", tilt: -4, dx: 0, dy: 12 },
-  country: { wide: "top", narrow: "top", tilt: 11, dx: 14, dy: -2 },
-  city: { wide: "left", narrow: "top", tilt: -12, dx: 0, dy: 4 },
-  "natural landmark": { wide: "right", narrow: "bottom", tilt: 10, dx: 0, dy: -4 },
-  "building or monument": { wide: "bottom", narrow: "bottom", tilt: 7, dx: -12, dy: -8 },
-  "object or invention": { wide: "bottom", narrow: "bottom", tilt: -10, dx: 4, dy: 6 },
-  "food or dish": { wide: "bottom", narrow: "bottom", tilt: 4, dx: 10, dy: -10 },
-  "creative work": { wide: "bottom", narrow: "bottom", tilt: -7, dx: -4, dy: 4 },
-};
+// Resting angle of each tile, in alphabetical order.
+const TILT = [-8, 5, -4, 9, -6, 4, -9, 6, -3, 7];
+const tilt = (c: Category) => TILT[ALPHABETICAL.indexOf(c)] ?? 0;
+const MOVE = { duration: 0.3, ease: [0.2, 0.85, 0.25, 1.08] as const };
 
-const REACH = 7; // px a pill may wander from its spot
-const SWAY = 4; // degrees of extra rotation
-
-function useNarrow() {
-  const q = "(max-width: 640px)";
-  const [narrow, setNarrow] = useState(() => matchMedia(q).matches);
-  useEffect(() => {
-    const m = matchMedia(q);
-    const on = () => setNarrow(m.matches);
-    m.addEventListener("change", on);
-    return () => m.removeEventListener("change", on);
-  }, []);
-  return narrow;
-}
-
-const clamp = (v: number, r: number) => Math.max(-r, Math.min(r, v));
-const step = () => (Math.random() - 0.5) * 2;
-
-function Floater({ category, still }: { category: Category; still: boolean }) {
-  const { tilt, dx, dy } = SPOTS[category];
-  const [at, setAt] = useState({ x: 0, y: 0, r: 0, t: 2 });
-  const wander = () =>
-    setAt((p) => ({
-      x: clamp(p.x + step() * 5, REACH),
-      y: clamp(p.y + step() * 5, REACH),
-      r: clamp(p.r + step() * 2, SWAY),
-      t: 1.6 + Math.random() * 2.2,
-    }));
-  // Kick off each walk at a different moment so the pills never move together.
-  useEffect(() => {
-    if (still) return;
-    const t = setTimeout(wander, Math.random() * 1200);
-    return () => clearTimeout(t);
-  }, [still]);
+// The outer button is the shared element that floats between spots; the inner span holds the tilt,
+// which straightens on hover, and the pill itself drifts with a CSS animation that hover pauses in place.
+function Tile({ category, from, onClick, picked }: { category: Category; from: number; onClick: () => void; picked?: boolean }) {
   const c = CATEGORY_COLORS[category];
+  const rest = picked ? 0 : tilt(category);
   return (
-    <motion.span
-      className="cat-pill floater"
-      style={{ color: c, borderColor: `${c}66`, background: `${c}1a`, marginLeft: dx, marginTop: dy }}
-      initial={{ rotate: tilt }}
-      animate={still ? { x: 0, y: 0, rotate: tilt } : { x: at.x, y: at.y, rotate: tilt + at.r }}
-      transition={{ duration: still ? 0 : at.t, ease: "easeInOut" }}
-      onAnimationComplete={() => !still && wander()}
+    <motion.button
+      type="button"
+      layoutId={`cat-${category}`}
+      transition={MOVE}
+      className={`tile-slot ${picked ? "picked-tile" : ""}`}
+      aria-label={picked ? `Clear ${category}` : undefined}
+      onClick={onClick}
+      initial="rest"
+      animate="rest"
+      whileHover={picked ? undefined : "hover"}
+      whileFocus={picked ? undefined : "hover"}
     >
-      {category}
-    </motion.span>
+      <motion.span
+        className="tile-tilt"
+        initial={{ rotate: from }}
+        variants={{ rest: { rotate: rest, scale: 1 }, hover: { rotate: 0, scale: 1.08 } }}
+        transition={{ duration: 0.22, ease: [0.2, 0.8, 0.2, 1] }}
+      >
+        <span
+          className="tile"
+          style={
+            picked
+              ? { color: c, borderColor: `${c}aa`, background: `${c}26`, boxShadow: `0 0 0 6px ${c}14, 0 14px 44px rgba(0,0,0,.4)` }
+              : { color: c, borderColor: `${c}66`, background: `${c}1a` }
+          }
+        >
+          {category}
+          {picked && (
+            <span className="tile-x" aria-hidden="true">
+              ×
+            </span>
+          )}
+        </span>
+      </motion.span>
+    </motion.button>
   );
 }
 
-function Cluster({ slot, cats, still, className }: { slot: string; cats: Category[]; still: boolean; className?: string }) {
-  return (
-    <div className={`cluster cluster-${slot} ${className ?? ""}`}>
-      {cats.map((c) => (
-        <Floater key={c} category={c} still={still} />
-      ))}
-    </div>
-  );
-}
+/**
+ * Category-first Home. With nothing picked, all ten tiles sit under "Pick a category".
+ * Picking one floats it up under the tagline with `children` (search, models, results) below it,
+ * and the other nine drop to a smaller cloud at the bottom.
+ */
+export function Home({
+  picked,
+  onPick,
+  searching,
+  children,
+}: {
+  picked: Category | null;
+  onPick: (c: Category | null) => void;
+  searching: boolean;
+  children: ReactNode;
+}) {
+  // A tile coming down from the top spot starts upright and tilts on the way.
+  const last = useRef<Category | null>(picked);
+  useEffect(() => {
+    last.current = picked;
+  }, [picked]);
+  const was = last.current;
+  const from = (c: Category) => (c === was ? 0 : tilt(c));
+  const cloud = picked ? ALPHABETICAL.filter((c) => c !== picked) : ALPHABETICAL;
 
-export function Home({ children, results }: { children: ReactNode; results: ReactNode | null }) {
-  const narrow = useNarrow();
-  const still = !!useReducedMotion();
-  const searching = results !== null;
-  const where = (slot: string) => CATEGORIES.filter((c) => (narrow ? SPOTS[c].narrow : SPOTS[c].wide) === slot);
-
   return (
-    <>
-      <div className={`hero home ${searching ? "searching" : ""}`}>
+    <MotionConfig reducedMotion="user">
+      <div className={`hero home ${searching ? "searching" : ""} ${picked ? "has-pick" : ""}`}>
         <AnimatePresence initial={false}>
           {!searching && (
             <motion.div
@@ -115,22 +110,43 @@ export function Home({ children, results }: { children: ReactNode; results: Reac
             </motion.div>
           )}
         </AnimatePresence>
-        <motion.div className="stage" layout transition={{ duration: 0.3 }}>
-          <Cluster slot="top" cats={where("top")} still={still} />
-          {!narrow && <Cluster slot="left" cats={where("left")} still={still} />}
-          <div className="stage-box">{children}</div>
-          {!narrow && <Cluster slot="right" cats={where("right")} still={still} />}
-          <AnimatePresence initial={false}>
-            {!searching && (
-              <motion.div key="bottom" className="cluster-wrap" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}>
-                <Cluster slot="bottom" cats={where("bottom")} still={still} />
+        <LayoutGroup>
+          {picked ? (
+            <motion.div layout="position" transition={MOVE} className="picked">
+              <Tile key={picked} category={picked} from={from(picked)} picked onClick={() => onPick(null)} />
+            </motion.div>
+          ) : (
+            <motion.p layout="position" transition={MOVE} className="pick-hint">
+              Pick a category
+            </motion.p>
+          )}
+          <AnimatePresence mode="popLayout" initial={false}>
+            {picked && (
+              <motion.div
+                key="controls"
+                className="controls"
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, transition: { duration: 0.15 } }}
+                transition={{ duration: 0.3, ease: [0.2, 0.8, 0.2, 1] }}
+              >
+                {children}
               </motion.div>
             )}
           </AnimatePresence>
-        </motion.div>
-        {results}
+          {picked && (
+            <motion.h2 layout="position" transition={MOVE} className="others-head">
+              Or pick another category
+            </motion.h2>
+          )}
+          <div className={`cloud ${picked ? "cloud-small" : ""}`}>
+            {cloud.map((c) => (
+              <Tile key={c} category={c} from={from(c)} onClick={() => onPick(c)} />
+            ))}
+          </div>
+        </LayoutGroup>
       </div>
       <p className="saved-note">Every game is saved. Nothing that identifies you is.</p>
-    </>
+    </MotionConfig>
   );
 }

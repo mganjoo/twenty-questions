@@ -96,11 +96,11 @@ export interface SearchHit {
   thumbnail?: string;
 }
 
-export async function searchArticles(query: string, fetchFn: Fetch = fetch): Promise<SearchHit[]> {
+export async function searchArticles(query: string, fetchFn: Fetch = fetch, limit = 6): Promise<SearchHit[]> {
   if (!query.trim()) return [];
   const data = await getJson(
     apiUrl({
-      action: "query", generator: "prefixsearch", gpssearch: query, gpslimit: "6", redirects: "1",
+      action: "query", generator: "prefixsearch", gpssearch: query, gpslimit: String(limit), redirects: "1",
       prop: "description|pageimages", piprop: "thumbnail", pithumbsize: "120",
     }),
     fetchFn,

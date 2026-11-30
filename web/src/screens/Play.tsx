@@ -5,9 +5,10 @@ import { signIn, signOut, useAuth, useConnectError } from "../lib/auth";
 import { FREE_PAIR, classify, classifyHits, fetchStats, freeStatus, statsLine, isFreePair, isModel, modelName, type Pair } from "../lib/clients";
 import { keyNote, keyWorks, pickerState, type FreeStatus, type KeyNote } from "../lib/picker";
 import { emptyWatch, endLabel, forgetGame, rememberGame, rememberedGame, resumeGame, startGame, turnsShown, watchGame, watchReducer } from "../lib/watch";
-import { CATEGORY_COLORS, CategoryPill, Confetti, Exchange, Thinking, TurnTrack } from "../ui";
+import { CATEGORY_COLORS, Confetti, Exchange, Thinking, TurnTrack } from "../ui";
 import type { Category } from "../../../src/engine/types";
 import { Home } from "./Home";
+import { hitsView, pickCategory, searchPlaceholder, type HomePick } from "../lib/categories";
 import { ModelPicker } from "./ModelPicker";
 
 // The picks survive the OpenRouter sign-in redirect, which leaves the page.
@@ -38,24 +39,45 @@ interface Secret {
   category: Category;
 }
 
+// Filtering to one category leaves fewer rows, so ask for more; the server classifies up to 8 at once.
+const SEARCH_LIMIT = 8;
+
 function Pick({ onPick, pair, onPair, free }: { onPick: (s: Secret) => void; pair: Pair; onPair: (p: Pair) => void; free: FreeStatus | null }) {
   const auth = useAuth();
   const { beside, locked } = pickerState(keyWorks(auth), pair, free);
   const note = keyNote(auth, useConnectError(), beside);
-  const [q, setQ] = useState("");
+  const [{ category, q }, setPick] = useState<HomePick>({ category: null, q: "" });
   const [hits, setHits] = useState<SearchHit[]>([]);
+  const [searchedFor, setSearchedFor] = useState("");
+  const [failed, setFailed] = useState(false);
   const [cats, setCats] = useState<Record<string, Category | null>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [nope, setNope] = useState<string | null>(null);
+  const box = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (category) box.current?.focus({ preventScroll: true });
+  }, [category]);
 
   useEffect(() => {
     let live = true;
+    if (!q.trim()) {
+      setHits([]);
+      setSearchedFor(q);
+      return;
+    }
     const t = setTimeout(async () => {
-      const found = await searchArticles(q).catch(() => []);
+      const found = await searchArticles(q, fetch, SEARCH_LIMIT).catch(() => []);
       if (!live) return;
       setHits(found);
-      const cats = await classifyHits(found.map(({ title, description }) => ({ title, description }))).catch(() => null);
-      if (live && cats) setCats((prev) => ({ ...prev, ...Object.fromEntries(found.map((h, i) => [h.title, cats[i] ?? null])) }));
+      setFailed(false);
+      setSearchedFor(q);
+      const todo = found.filter((h) => !(h.title in cats));
+      if (!todo.length) return;
+      const got = await classifyHits(todo.map(({ title, description }) => ({ title, description }))).catch(() => null);
+      if (!live) return;
+      if (got) setCats((prev) => ({ ...prev, ...Object.fromEntries(todo.map((h, i) => [h.title, got[i] ?? null])) }));
+      else setFailed(true);
     }, 220);
     return () => {
       live = false;
@@ -64,63 +86,82 @@ function Pick({ onPick, pair, onPair, free }: { onPick: (s: Secret) => void; pai
   }, [q]);
 
   async function choose(h: SearchHit) {
-    if (busy || !cats[h.title]) return;
+    if (busy || !category) return;
     setBusy(h.title);
     setNope(null);
     try {
       const article = await fetchArticle(h.title);
       const c = await classify(article.title, article.summary);
-      if (!c.category) {
+      if (c.category !== category) {
+        // Shake, then drop it: the full article says it isn't in this category after all.
         setNope(h.title);
-        setCats((prev) => ({ ...prev, [h.title]: null }));
+        setTimeout(() => setCats((prev) => ({ ...prev, [h.title]: c.category })), 450);
         return;
       }
-      onPick({ title: article.title, thumbnail: h.thumbnail, category: c.category });
+      onPick({ title: article.title, thumbnail: h.thumbnail, category });
+    } catch {
+      setNope(h.title);
     } finally {
       setBusy(null);
     }
   }
 
-  const list = (
-    <div className="hits">
-      <AnimatePresence>
-        {hits.map((h, i) => (
-          <motion.button
-            key={h.title}
-            className={`hit panel ${cats[h.title] === null ? "off" : ""}`}
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: busy && busy !== h.title ? 0.35 : 1, y: 0, x: nope === h.title ? [0, -10, 10, -6, 6, 0] : 0 }}
-            exit={{ opacity: 0 }}
-            transition={{ delay: i * 0.03 }}
-            onClick={() => choose(h)}
-            disabled={!!busy || !cats[h.title]}
-          >
-            <div className="thumb" style={h.thumbnail ? { backgroundImage: `url(${h.thumbnail})` } : undefined} />
-            <div className="hit-text">
-              <div style={{ fontWeight: 600 }}>{h.title}</div>
-              <div className="muted" style={{ fontSize: 14 }}>
-                {h.description}
+  const view = category && !locked ? hitsView({ category, q, searchedFor, hits, cats, failed }) : { kind: "none" as const };
+  const results =
+    view.kind === "rows" ? (
+      <div className="hits">
+        <AnimatePresence initial={false}>
+          {view.rows.map((h, i) => (
+            <motion.button
+              key={h.title}
+              layout="position"
+              className="hit panel"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: busy && busy !== h.title ? 0.35 : 1, y: 0, x: nope === h.title ? [0, -10, 10, -6, 6, 0] : 0 }}
+              exit={{ opacity: 0 }}
+              transition={{ delay: i * 0.03 }}
+              onClick={() => choose(h)}
+              disabled={!!busy}
+            >
+              <div className="thumb" style={h.thumbnail ? { backgroundImage: `url(${h.thumbnail})` } : undefined} />
+              <div className="hit-text">
+                <div style={{ fontWeight: 600 }}>{h.title}</div>
+                <div className="muted" style={{ fontSize: 14 }}>
+                  {h.description}
+                </div>
               </div>
-            </div>
-            {busy === h.title ? <Thinking /> : <CategoryPill category={cats[h.title]} />}
-          </motion.button>
-        ))}
-      </AnimatePresence>
-    </div>
-  );
+              {busy === h.title && <Thinking />}
+            </motion.button>
+          ))}
+        </AnimatePresence>
+      </div>
+    ) : view.kind === "thinking" ? (
+      <div className="hits-wait">
+        <Thinking />
+      </div>
+    ) : view.kind === "empty" ? (
+      <p className="hits-empty">{view.text}</p>
+    ) : view.kind === "failed" ? (
+      <p className="hits-empty">Search isn't working right now.</p>
+    ) : null;
 
   return (
-    <Home results={hits.length && !locked ? list : null}>
-      <ModelPicker pair={pair} onPair={onPair} free={free} beside={beside} />
-      {note && <p className={`key-note ${KEY_NOTES[note].bad ? "bad" : ""}`}>{KEY_NOTES[note].text}</p>}
-      <input
-        className={`search ${locked ? "locked" : ""}`}
-        autoFocus
-        disabled={locked}
-        placeholder={locked ? "Connect OpenRouter to play" : "Type something for the bot to guess"}
-        value={locked ? "" : q}
-        onChange={(e) => setQ(e.target.value)}
-      />
+    <Home picked={category} onPick={(c) => setPick((p) => pickCategory(p, c))} searching={!!q.trim() && !locked}>
+      {category && (
+        <>
+          <input
+            ref={box}
+            className={`search ${locked ? "locked" : ""}`}
+            disabled={locked}
+            placeholder={searchPlaceholder(category, locked)}
+            value={locked ? "" : q}
+            onChange={(e) => setPick({ category, q: e.target.value })}
+          />
+          <ModelPicker pair={pair} onPair={onPair} free={free} beside={beside} />
+          {note && <p className={`key-note ${KEY_NOTES[note].bad ? "bad" : ""}`}>{KEY_NOTES[note].text}</p>}
+          {results}
+        </>
+      )}
     </Home>
   );
 }
