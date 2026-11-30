@@ -181,6 +181,18 @@ export async function resumeGame(id: string): Promise<{ ok: true } | { message: 
   }
 }
 
+// Flags a wrong answer or note on `turn`, or the whole game when it's null.
+export async function sendReport(gameId: string, turn: number | null, text: string): Promise<{ ok: true } | { message: string }> {
+  try {
+    const r = await fetch("/api/feedback", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ gameId, turn, text }) });
+    if (r.ok) return { ok: true };
+    const body = (await r.json().catch(() => null)) as { message?: string } | null;
+    return { message: body?.message || "Couldn't send. Try again." };
+  } catch {
+    return { message: "Couldn't send. Try again." };
+  }
+}
+
 // A paused game survives the OpenRouter sign-in redirect, so reconnecting lands back on it.
 const AWAY_KEY = "paused-game";
 export function rememberGame<T>(id: string, secret: T) {

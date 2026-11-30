@@ -362,11 +362,12 @@ describe("without a session secret", () => {
 });
 
 describe("the debug routes", () => {
-  const ROUTES = ["/api/debug/games?q=x", "/api/debug/things", "/api/debug/games/abc"];
+  const ROUTES = ["/api/debug/games?q=x", "/api/debug/things", "/api/debug/games/abc", "/api/debug/feedback", "/api/debug/feedback?game=abc"];
   const debug = {
     findGames: async () => [],
     things: async () => [],
     game: async () => ({ game: {}, result: {}, transcript: null }) as never,
+    feedback: async () => [],
   };
   const statuses = async (t: Awaited<ReturnType<typeof setup>>) =>
     Promise.all(ROUTES.map(async (r) => {
@@ -394,7 +395,7 @@ describe("the debug routes", () => {
     const owner = (await readSession(new Request(SITE, { headers: { Cookie: first.browser.cookie } }), first.auth))!.owner;
     const t = await setup({ extra: { debug, debugOwners: [owner] } });
     await t.signIn();
-    expect((await statuses(t)).map(([s]) => s)).toEqual([200, 200, 200]);
+    expect((await statuses(t)).map(([s]) => s)).toEqual(ROUTES.map(() => 200));
     expect(await (await t.call("/api/debug/nope")).json()).toEqual({ error: "not_found" });
   });
 
@@ -407,6 +408,6 @@ describe("the debug routes", () => {
     // Not even if its random hash were somehow listed.
     const listed = await setup({ extra: { debug, debugOwners: [session.owner] } });
     listed.browser.jar = t.browser.jar;
-    expect((await statuses(listed)).map(([s]) => s)).toEqual([403, 403, 403]);
+    expect((await statuses(listed)).map(([s]) => s)).toEqual(ROUTES.map(() => 403));
   });
 });

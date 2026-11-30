@@ -3,6 +3,7 @@ import type { JevClient } from "../engine/jev";
 import { classifyCategory, classifyMany } from "../engine/judge";
 import { fetchArticle, fetchRedirects, resolveTitle } from "../engine/wiki";
 import type { DebugGame, GameListing, GameStats, ThingListing } from "../server/archive";
+import { MAX_REPORT_CHARS, type FeedbackKind, type FeedbackRow, type ReportSource, reportSnapshot } from "../server/feedback";
 import type { GameConfig } from "../server/runner";
 import { FREE_PAIR, isFreePair, isModel } from "../engine/models";
 
@@ -12,6 +13,7 @@ export interface CapsApi {
   status(visitor: string): Awaitable<{ available: boolean; gamesLeft: number }>;
   claimGame(visitor: string): Awaitable<{ ok: true } | { error: string }>;
   useJudge(visitor: string): Awaitable<boolean>;
+  useReport(visitor: string): Awaitable<boolean>;
 }
 
 export type ResumeResult = "ok" | "not_paused" | "expired" | "forbidden";
@@ -29,6 +31,14 @@ export interface DebugApi {
   findGames(o: { q?: string; limit?: number; before?: string }): Promise<GameListing[]>;
   things(): Promise<ThingListing[]>;
   game(id: string): Promise<DebugGame | null>;
+  feedback(game?: string): Promise<FeedbackRow[]>;
+}
+
+// Viewers' reports on a game.
+export interface FeedbackApi {
+  // The game live, paused or finished; null if there's no such game.
+  source(id: string): Promise<ReportSource | null>;
+  add(r: { gameId: string; turn: number | null; kind: FeedbackKind; text: string; snapshot: unknown }): Promise<unknown>;
 }
 
 export interface RelayDeps {
@@ -39,6 +49,7 @@ export interface RelayDeps {
   auth?: AuthDeps;
   stats?: (title: string) => Promise<GameStats>;
   debug?: DebugApi;
+  feedback?: FeedbackApi;
   // Owner hashes (see Session) allowed into /api/debug/*. Empty locks it to everyone.
   debugOwners?: string[];
   fetch?: typeof fetch;
@@ -54,6 +65,7 @@ const CAPS_MESSAGES: Record<string, string> = {
   daily_budget: "Free games are done for today.",
 };
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const GAME = /^\/api\/games\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(events|resume)$/;
 
 async function startGame(body: any, visitor: string, session: Session | null, d: RelayDeps): Promise<Response> {
@@ -114,6 +126,23 @@ async function resumeGame(id: string, session: Session | null, d: RelayDeps): Pr
   return gameError(409, "not_paused", "That game isn't paused.");
 }
 
+// A viewer flags a wrong answer or note, on one turn or the whole game. The
+// report keeps a snapshot of the game; nothing about the viewer is stored.
+async function report(body: any, visitor: string, d: RelayDeps): Promise<Response> {
+  const text = typeof body.text === "string" ? body.text.trim() : "";
+  if (!text || text.length > MAX_REPORT_CHARS) return gameError(400, "bad_text", "Say what's wrong, in up to 1000 characters.");
+  const turn = body.turn ?? null;
+  if (turn !== null && !(Number.isInteger(turn) && turn > 0)) return gameError(400, "bad_turn", "Pick a turn.");
+  const id = typeof body.gameId === "string" ? body.gameId : "";
+  const source = UUID.test(id) && d.feedback ? await d.feedback.source(id) : null;
+  if (!source) return gameError(404, "not_found", "No such game.");
+  const snapshot = reportSnapshot(source, turn);
+  if (!snapshot) return gameError(400, "bad_turn", "Pick a turn.");
+  if (!(await d.caps.useReport(visitor))) return gameError(429, "limit", "That's enough reports for today.");
+  await d.feedback!.add({ gameId: id, turn, kind: "factual_error", text, snapshot });
+  return json(200, { ok: true });
+}
+
 // State-changing requests must come from our own pages.
 const sameOrigin = (req: Request) => req.headers.get("Origin") === new URL(req.url).origin;
 
@@ -145,6 +174,7 @@ async function debugApi(url: URL, d: DebugApi): Promise<Response | null> {
     const limit = p.has("limit") ? Number(p.get("limit")) : undefined;
     return json(200, { games: await d.findGames({ q: p.get("q")?.slice(0, 200) ?? undefined, limit, before: p.get("before") ?? undefined }) });
   }
+  if (url.pathname === "/api/debug/feedback") return json(200, { feedback: await d.feedback(p.get("game")?.slice(0, 64) || undefined) });
   if (url.pathname === "/api/debug/things") return json(200, { things: await d.things() });
   const m = url.pathname.match(DEBUG_GAME);
   if (!m) return null;
@@ -183,6 +213,7 @@ export async function handleApi(req: Request, visitor: string, d: RelayDeps): Pr
   }
   if (typeof body !== "object" || body === null || Array.isArray(body)) return json(400, { error: "bad_json" });
 
+  if (path === "/api/feedback") return report(body, visitor, d);
   if (path === "/api/games") return startGame(body, visitor, d.auth ? await readSession(req, d.auth) : null, d);
 
   if (JEV_ROUTES.has(path)) {

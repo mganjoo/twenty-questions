@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Caps } from "../src/relay/caps";
 
-const limits = { dailyBudget: 1, gamesPerVisitor: 2, callsPerGame: 3, judgeCallsPerVisitor: 2 };
+const limits = { dailyBudget: 1, gamesPerVisitor: 2, callsPerGame: 3, judgeCallsPerVisitor: 2, reportsPerVisitor: 2 };
 
 describe("Caps", () => {
   it("limits games per visitor", () => {

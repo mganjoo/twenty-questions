@@ -1,7 +1,7 @@
 import { motion } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ANSWER_TEXT } from "../../src/engine/rules";
-import { headStatus, stripCells, wikiUrl, type TurnView } from "./lib/watch";
+import { headStatus, sendReport, stripCells, wikiUrl, type TurnView } from "./lib/watch";
 import type { GameResult } from "../../src/engine/types";
 import { parseReasoning } from "./reasoning";
 
@@ -211,5 +211,74 @@ export function EndCard({ win, text, title, recap, children }: { win: boolean; t
       )}
       {children}
     </motion.div>
+  );
+}
+
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+const MAX_REPORT = 1000;
+
+// Below the conversation: flag a wrong answer or note. The game carries on underneath.
+export function ReportError({ gameId, turns }: { gameId: string; turns: TurnView[] }) {
+  const [state, setState] = useState<"closed" | "open" | "sending" | "sent">("closed");
+  const [turn, setTurn] = useState("whole");
+  const [text, setText] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const answered = turns.filter((t) => t.answer !== null && t.text !== null);
+
+  useEffect(() => {
+    if (state === "open") box.current?.focus({ preventScroll: true });
+  }, [state === "open"]);
+
+  if (state === "sent") return <p className="report-done">Thanks, noted.</p>;
+  if (state === "closed")
+    return (
+      <button
+        type="button"
+        className="report-link"
+        onClick={() => {
+          const last = answered.at(-1);
+          setTurn(last ? String(last.turn) : "whole");
+          setState("open");
+        }}
+      >
+        Report an error
+      </button>
+    );
+
+  async function send(e: React.FormEvent) {
+    e.preventDefault();
+    if (!text.trim()) return;
+    setState("sending");
+    setError(null);
+    const r = await sendReport(gameId, turn === "whole" ? null : Number(turn), text.trim());
+    if ("ok" in r) setState("sent");
+    else {
+      setError(r.message);
+      setState("open");
+    }
+  }
+
+  return (
+    <form className="report" onSubmit={send}>
+      <select value={turn} onChange={(e) => setTurn(e.target.value)} aria-label="Turn">
+        {answered.map((t) => (
+          <option key={t.turn} value={t.turn}>
+            {t.turn} · {clip(t.kind === "guess" ? `Is it ${t.text}?` : t.text!, 70)} → {answerWord(t.answer!)}
+          </option>
+        ))}
+        <option value="whole">Whole game</option>
+      </select>
+      <textarea ref={box} value={text} onChange={(e) => setText(e.target.value)} placeholder="What's wrong?" maxLength={MAX_REPORT} rows={3} required />
+      {error && <p className="report-error">{error}</p>}
+      <div className="report-actions">
+        <button type="button" className="btn small" onClick={() => setState("closed")} disabled={state === "sending"}>
+          Cancel
+        </button>
+        <button type="submit" className="btn small primary" disabled={state === "sending" || !text.trim()}>
+          Send
+        </button>
+      </div>
+    </form>
   );
 }

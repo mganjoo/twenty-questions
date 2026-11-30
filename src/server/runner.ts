@@ -10,6 +10,7 @@ import { wantsRecap, writeRecap } from "../engine/recap";
 import { firstParagraph } from "../engine/wiki";
 import { type Category, type GameEvent, type GameResult, type QuestionEvent, type Side, type Transcript, type Usage, addUsage, emptyUsage } from "../engine/types";
 import type { NoteEvent, PauseReason, StreamEvent } from "./events";
+import type { ReportSource } from "./feedback";
 
 type Awaitable<T> = T | Promise<T>;
 
@@ -402,6 +403,14 @@ export class GameRun {
       durationMs: 0,
       startedAt: saved ? new Date(saved.play.startedAt).toISOString() : now,
     };
+  }
+
+  // The game so far, live, paused or done, for a viewer's report. Null if there's no such game.
+  async reportSource(): Promise<ReportSource | null> {
+    const config = await this.store.get<GameConfig>("config");
+    if (!config) return null;
+    await this.load();
+    return { title: config.title, revid: config.revid, guesser: config.guesser, answerer: config.answerer, events: this.events };
   }
 
   // The final result: with the recap, once there's been one.

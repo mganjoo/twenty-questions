@@ -2,11 +2,12 @@ import { DatabaseSync } from "node:sqlite";
 import { Sealer } from "../src/auth/seal";
 import { describe, expect, it } from "vitest";
 import type { JevClient } from "../src/engine/jev";
-import { ModelError } from "../src/engine/openrouter";
+import { ModelError, UnavailableError } from "../src/engine/openrouter";
 import { emptyUsage } from "../src/engine/types";
 import { handleApi } from "../src/relay/handler";
 import { Caps } from "../src/relay/caps";
 import { D1Archive, type GameRow, type SqlDb, type SqlStatement } from "../src/server/archive";
+import { reportSnapshot } from "../src/server/feedback";
 import { type GameConfig, GameRun } from "../src/server/runner";
 import { MemoryStore, ScriptedClient, reply, toolCall } from "./helpers";
 
@@ -234,9 +235,8 @@ describe("stats for a thing", () => {
   });
 });
 
-describe("transcripts and the debug API", () => {
-  // Signed in as a listed owner; the gate itself is tested in auth.test.ts.
-  const get = async (archive: D1Archive, path: string) => {
+// Signed in as a listed owner; the gate itself is tested in auth.test.ts.
+const get = async (archive: D1Archive, path: string) => {
     const sealer = await Sealer.from("s".repeat(40));
     const exp = Date.now() + 60_000;
     const cookie = await sealer.seal({ k: "sk-or-v1-x", kexp: exp, o: "me", u: 1 }, "session", exp);
@@ -244,6 +244,8 @@ describe("transcripts and the debug API", () => {
     const res = await handleApi(new Request(`https://x${path}`, { headers: { Cookie: `__Host-tq_session=${cookie}` } }), "v", deps);
     return { status: res.status, body: (await res.json()) as any };
   };
+
+describe("transcripts and the debug API", () => {
 
   it("saves both models' messages and serves them with the game", async () => {
     const db = new LocalD1();
@@ -326,5 +328,125 @@ describe("transcripts and the debug API", () => {
       { title: "Tower of London", category: "place", games: 1, last_played: "2026-11-29T00:00:00Z" },
       { title: "Eiffel Tower", category: "place", games: 1, last_played: "2026-11-28T00:00:00Z" },
     ]);
+  });
+});
+
+describe("reports", () => {
+  const ID = "0f1e2d3c-aaaa-bbbb-cccc-00000000000f";
+  const c = { ...config, id: ID };
+
+  // The worker's lookup: the runner first, then the archive.
+  function setup(run: GameRun | null, db: LocalD1, caps = new Caps()) {
+    const archive = new D1Archive(db, "abc1234");
+    const feedback = {
+      source: async (id: string) => (id === ID && run ? await run.reportSource() : null) ?? (await archive.reportSource(id)),
+      add: (r: Parameters<D1Archive["addFeedback"]>[0]) => archive.addFeedback(r),
+    };
+    const post = async (body: unknown, visitor = VISITOR) =>
+      handleApi(new Request("https://x/api/feedback", { method: "POST", headers: { Origin: "https://x" }, body: JSON.stringify(body) }), visitor, { caps, games: {} as never, jev, feedback });
+    const rows = () => db.sqlite.prepare("SELECT * FROM feedback ORDER BY created_at").all() as any[];
+    return { post, rows, archive };
+  }
+
+  it("stores a turn's snapshot from a paused game that never finishes", async () => {
+    const db = new LocalD1();
+    const run = new GameRun(new MemoryStore(), new D1Archive(db, "abc1234"));
+    await run.init(c);
+    const down = () => {
+      throw new UnavailableError([{ status: 503, body: "busy" }] as never);
+    };
+    await run.run(() => ({ chat: new ScriptedClient([ask("Is it in Europe?"), yes(), ask("Is it tall?"), down]), jev, callsPerSide: 45 }));
+    const { post, rows, archive } = setup(run, db);
+    expect(await archive.reportSource(ID)).toBeNull();
+    const res = await post({ gameId: ID, turn: 1, text: "  It is in Europe, but the reason is off.  " });
+    expect(res.status).toBe(200);
+    const [row] = rows();
+    expect(row).toMatchObject({ game_id: ID, turn: 1, kind: "factual_error", text: "It is in Europe, but the reason is off.", app_version: "abc1234" });
+    expect(JSON.parse(row.snapshot_json)).toEqual({
+      title: "Eiffel Tower",
+      revid: 42,
+      guesser: config.guesser,
+      answerer: config.answerer,
+      turn: { turn: 1, kind: "question", question: "Is it in Europe?", answer: "yes", reason: expect.stringContaining("Paris") },
+    });
+    // Turn 2 was never answered.
+    expect((await post({ gameId: ID, turn: 2, text: "x" })).status).toBe(400);
+  });
+
+  it("reports on a finished game from the archive, for the whole game", async () => {
+    const db = new LocalD1();
+    await play([ask("Is it in Europe?"), yes(), guess("the Eiffel Tower")], { c, db });
+    const { post, rows } = setup(null, db);
+    expect((await post({ gameId: ID, turn: null, text: "whole thing" })).status).toBe(200);
+    expect((await post({ gameId: ID, turn: 2, text: "guess" })).status).toBe(200);
+    const [whole, guessed] = rows();
+    expect(whole.turn).toBeNull();
+    expect(JSON.parse(whole.snapshot_json)).toEqual({ title: "Eiffel Tower", revid: 42, guesser: config.guesser, answerer: config.answerer });
+    expect(JSON.parse(guessed.snapshot_json).turn).toEqual({ turn: 2, kind: "guess", question: "the Eiffel Tower", answer: "correct" });
+  });
+
+  it("rejects unknown games, bad text and bad turns", async () => {
+    const db = new LocalD1();
+    await play([ask("Is it in Europe?"), yes(), guess("the Eiffel Tower")], { c, db });
+    const { post, rows } = setup(null, db);
+    const status = async (b: unknown) => (await post(b)).status;
+    expect(await status({ gameId: "0f1e2d3c-aaaa-bbbb-cccc-000000000000", turn: null, text: "x" })).toBe(404);
+    expect(await status({ gameId: "g1", turn: null, text: "x" })).toBe(404);
+    expect(await status({ turn: null, text: "x" })).toBe(404);
+    expect(await status({ gameId: ID, turn: null, text: "   " })).toBe(400);
+    expect(await status({ gameId: ID, turn: null })).toBe(400);
+    expect(await status({ gameId: ID, turn: null, text: "x".repeat(1001) })).toBe(400);
+    expect(await status({ gameId: ID, turn: 1.5, text: "x" })).toBe(400);
+    expect(await status({ gameId: ID, turn: "1", text: "x" })).toBe(400);
+    expect(await status({ gameId: ID, turn: 9, text: "x" })).toBe(400);
+    expect(await status({ gameId: ID, turn: 1, text: "x".repeat(1000) })).toBe(200);
+    expect(rows()).toHaveLength(1);
+  });
+
+  it("allows 10 reports per visitor a day", async () => {
+    const db = new LocalD1();
+    await play([guess("the Eiffel Tower")], { c, db });
+    const { post, rows } = setup(null, db);
+    for (let i = 0; i < 10; i++) expect((await post({ gameId: ID, turn: null, text: `r${i}` })).status).toBe(200);
+    expect((await post({ gameId: ID, turn: null, text: "one more" })).status).toBe(429);
+    expect((await post({ gameId: ID, turn: null, text: "someone else" }, "198.51.100.1")).status).toBe(200);
+    expect(rows()).toHaveLength(11);
+    // Bad requests don't use one up.
+    const fresh = setup(null, db);
+    for (let i = 0; i < 12; i++) await fresh.post({ gameId: ID, turn: null, text: "" });
+    expect((await fresh.post({ gameId: ID, turn: null, text: "ok" })).status).toBe(200);
+  });
+
+  it("stores nothing that identifies the viewer", async () => {
+    const db = new LocalD1();
+    await play([guess("the Eiffel Tower")], { c, db });
+    const { post, rows } = setup(null, db);
+    await post({ gameId: ID, turn: 1, text: "x" });
+    expect(JSON.stringify(rows())).not.toMatch(new RegExp(`${VISITOR}|visitor|owner|payer|sk-or`));
+    const cols = db.sqlite.prepare("SELECT name FROM pragma_table_info('feedback')").all().map((c) => c.name);
+    expect(cols).not.toEqual(expect.arrayContaining([expect.stringMatching(/ip|visitor|key|agent|cookie|owner/)]));
+  });
+
+  it("lists reports to the debug route, newest first, and by game", async () => {
+    const db = new LocalD1();
+    const archive = new D1Archive(db, "v");
+    await archive.addFeedback({ gameId: "a", turn: 1, kind: "factual_error", text: "old", snapshot: {} }, new Date("2026-11-01T00:00:00Z"));
+    await archive.addFeedback({ gameId: "b", turn: null, kind: "factual_error", text: "new", snapshot: {} }, new Date("2026-11-02T00:00:00Z"));
+    expect((await get(archive, "/api/debug/feedback")).body.feedback.map((r: any) => r.text)).toEqual(["new", "old"]);
+    expect((await get(archive, "/api/debug/feedback?game=a")).body.feedback.map((r: any) => r.text)).toEqual(["old"]);
+  });
+});
+
+describe("reportSnapshot", () => {
+  const g = { title: "T", revid: 1, guesser: "g", answerer: "a" };
+  const q = { type: "question", turn: 3, question: "Q?", answer: "no", reason: "R", rejectedReplies: [], commands: [], cited: [], citedUnseen: [] } as const;
+  it("takes a live game's note from its note event", () => {
+    expect(reportSnapshot({ ...g, events: [q, { type: "note", turn: 3, text: "N" }] }, 3)?.turn).toEqual({ turn: 3, kind: "question", question: "Q?", answer: "no", reason: "R", note: "N" });
+  });
+  it("takes an archived game's note from the question", () => {
+    expect(reportSnapshot({ ...g, events: [{ ...q, note: "M" }] }, 3)?.turn?.note).toBe("M");
+  });
+  it("is null for a turn that wasn't answered", () => {
+    expect(reportSnapshot({ ...g, events: [q] }, 4)).toBeNull();
   });
 });

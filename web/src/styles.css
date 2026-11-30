@@ -487,3 +487,15 @@ button.badge-free:hover { background: rgba(63, 224, 160, 0.18); }
   .end-card { padding: 24px 14px 22px; }
 }
 @media (prefers-reduced-motion: reduce) { .rise, .pop, .cell.c-now, .dots i { animation: none; } }
+
+.report-link { display: block; margin: 26px auto 0; background: none; border: 0; padding: 4px 8px; font-size: 13px; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgba(154, 156, 196, 0.4); cursor: pointer; }
+.report-link:hover { color: var(--text); }
+.report-done { margin: 26px 0 0; text-align: center; font-size: 13px; color: var(--muted); }
+.report { margin: 26px auto 0; max-width: 560px; display: flex; flex-direction: column; gap: 10px; }
+.report select, .report textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 14px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+.report select option { background: var(--bg); }
+.report textarea { resize: vertical; min-height: 76px; }
+.report select:focus, .report textarea:focus { outline: none; border-color: var(--accent); }
+.report-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.report-error { margin: 0; font-size: 13px; color: #ff8a9e; }
+@media (max-width: 640px) { .report select, .report textarea { font-size: 16px; } }

@@ -81,7 +81,7 @@ describe("POST /api/games", () => {
   });
 
   it("stops at gamesPerVisitor and when the daily budget is gone", async () => {
-    const { post, caps } = setup(new Caps({ dailyBudget: 1, gamesPerVisitor: 2, callsPerGame: 45, judgeCallsPerVisitor: 50 }));
+    const { post, caps } = setup(new Caps({ dailyBudget: 1, gamesPerVisitor: 2, callsPerGame: 45, judgeCallsPerVisitor: 50, reportsPerVisitor: 10 }));
     expect((await post({ title: "Eiffel Tower" })).status).toBe(200);
     expect((await post({ title: "Eiffel Tower" })).status).toBe(200);
     const third = await post({ title: "Eiffel Tower" });

@@ -1,7 +1,9 @@
 import games from "../../migrations/0001_games.sql?raw";
 import transcripts from "../../migrations/0002_transcripts.sql?raw";
+import feedback from "../../migrations/0003_feedback.sql?raw";
 import type { Message } from "../engine/openrouter";
 import type { GameResult, Transcript } from "../engine/types";
+import type { FeedbackKind, FeedbackRow, ReportSource } from "./feedback";
 import type { Archive, GameConfig } from "./runner";
 
 // The slice of D1Database this uses, so tests can stand in a local SQLite.
@@ -17,7 +19,7 @@ export interface SqlStatement {
 }
 
 const statements = (sql: string) => sql.split(";").map((s) => s.replace(/^\s*--.*$/gm, "").trim()).filter(Boolean);
-const SCHEMA = [...statements(games), ...statements(transcripts)];
+const SCHEMA = [...statements(games), ...statements(transcripts), ...statements(feedback)];
 
 export interface GameStats {
   played: number;
@@ -172,6 +174,41 @@ export class D1Archive implements Archive {
     const { result_json, ...game } = row;
     const result = JSON.parse(result_json) as GameResult;
     return { game, result, transcript: t ? debugTranscript(JSON.parse(t.json), result) : null };
+  }
+
+  // A finished game, for a report on it.
+  async reportSource(id: string): Promise<ReportSource | null> {
+    await this.schema();
+    const row = await this.db.prepare("SELECT target_title, target_revid, guesser, answerer, result_json FROM games WHERE id = ?").bind(id).first<GameRow>();
+    if (!row) return null;
+    return { title: row.target_title, revid: row.target_revid, guesser: row.guesser, answerer: row.answerer, events: (JSON.parse(row.result_json) as GameResult).events };
+  }
+
+  async addFeedback(r: { gameId: string; turn: number | null; kind: FeedbackKind; text: string; snapshot: unknown }, now = new Date()): Promise<string> {
+    await this.schema();
+    const row: FeedbackRow = {
+      id: crypto.randomUUID(),
+      created_at: now.toISOString(),
+      game_id: r.gameId,
+      turn: r.turn,
+      kind: r.kind,
+      text: r.text,
+      snapshot_json: JSON.stringify(r.snapshot),
+      app_version: this.appVersion,
+    };
+    const cols = Object.keys(row);
+    await this.db.prepare(`INSERT INTO feedback (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`).bind(...Object.values(row)).run();
+    return row.id;
+  }
+
+  // Newest first, optionally for one game. At most 500.
+  async feedback(game?: string): Promise<FeedbackRow[]> {
+    await this.schema();
+    const { results } = await this.db
+      .prepare(`SELECT * FROM feedback ${game ? "WHERE game_id = ?" : ""} ORDER BY created_at DESC LIMIT 500`)
+      .bind(...(game ? [game] : []))
+      .all<FeedbackRow>();
+    return results;
   }
 
   // Only games that were played out count: forfeits and errors say nothing

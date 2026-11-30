@@ -79,7 +79,7 @@ describe("GameRun", () => {
 
   it("charges every call to the daily budget and ends with error when it runs out", async () => {
     const { run } = await newGame();
-    const caps = new Caps({ dailyBudget: 0.0025, gamesPerVisitor: 5, callsPerGame: 45, judgeCallsPerVisitor: 10 });
+    const caps = new Caps({ dailyBudget: 0.0025, gamesPerVisitor: 5, callsPerGame: 45, judgeCallsPerVisitor: 10, reportsPerVisitor: 10 });
     const chat = new ScriptedClient([ask("Q1?"), yes(), ask("Q2?"), yes(), ask("Q3?")]);
     await run.run(() => ({ chat, jev, budget: caps, callsPerSide: 45 }));
 

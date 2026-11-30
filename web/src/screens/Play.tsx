@@ -6,7 +6,7 @@ import { FREE_PAIR, classify, classifyHits, fetchStats, freeStatus, statsLine, i
 import { keyNote, keyWorks, pickerState, type FreeStatus, type KeyNote } from "../lib/picker";
 import { emptyWatch, endLabel, forgetGame, liveTurns, recapView, rememberGame, rememberedGame, resumeGame, startGame, watchGame, watchReducer } from "../lib/watch";
 import { Confetti, Thinking, categoryColor } from "../ui";
-import { EndCard, SecretPill, Turn, WatchHeader } from "../convo";
+import { EndCard, ReportError, SecretPill, Turn, WatchHeader } from "../convo";
 import type { Category } from "../../../src/engine/types";
 import type { PauseReason } from "../../../src/server/events";
 import { Home } from "./Home";
@@ -291,6 +291,7 @@ function Watch({ id, secret, onAgain, back }: { id: string; secret: Secret; onAg
           </button>
         </EndCard>
       )}
+      {s.start && <ReportError gameId={id} turns={turns} />}
       {won && <Confetti />}
       <div ref={bottom} />
     </div>

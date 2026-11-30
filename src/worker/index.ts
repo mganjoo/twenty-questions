@@ -91,6 +91,9 @@ export class CapsStore extends DurableObject<Env> {
   useJudge(visitor: string) {
     return this.save(this.caps.useJudge(visitor));
   }
+  useReport(visitor: string) {
+    return this.save(this.caps.useReport(visitor));
+  }
   budgetLeft() {
     return this.caps.budgetLeft();
   }
@@ -163,6 +166,10 @@ export class GameRunner extends DurableObject<Env> {
     }
   }
 
+  reportSource() {
+    return this.game.reportSource();
+  }
+
   async fetch(req: Request): Promise<Response> {
     const after = Number(req.headers.get("Last-Event-ID") ?? new URL(req.url).searchParams.get("after") ?? -1);
     const res = await this.game.stream(Number.isFinite(after) ? after : -1);
@@ -184,6 +191,10 @@ async function api(req: Request, env: Env): Promise<Response> {
       auth: await authFor(env, req),
       stats: (title) => archiveFor(env).stats(title),
       debug: archiveFor(env),
+      feedback: {
+        source: async (id) => (await env.GAMES.getByName(id).reportSource()) ?? (await archiveFor(env).reportSource(id)),
+        add: (r) => archiveFor(env).addFeedback(r),
+      },
       debugOwners: (env.DEBUG_OWNERS ?? "").split(",").map((s) => s.trim()).filter((s) => /^[\w-]{43}$/.test(s)),
       games: {
         start: (config, key) => env.GAMES.getByName(config.id).start(config, key),
