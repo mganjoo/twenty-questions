@@ -1,4 +1,4 @@
-import { MAX_NUDGES, MAX_TURNS } from "./rules";
+import { MALFORMED_CALL, MAX_NUDGES, MAX_TURNS, NUDGE } from "./rules";
 import { type ChatClient, type Message, ModelError, type Tool } from "./openrouter";
 import { emptyUsage, addUsage, type NudgeEvent, type Usage } from "./types";
 
@@ -119,10 +119,10 @@ export class LlmGuesser implements Guesser {
         if (call.function.name === "make_guess" && typeof args.guess === "string") {
           return { kind: "guess", text: args.guess, reasoning };
         }
-        this.messages.push({ role: "tool", tool_call_id: call.id, content: "Malformed tool call. Try again." });
+        this.messages.push({ role: "tool", tool_call_id: call.id, content: MALFORMED_CALL });
         this.pendingCallId = null;
       } else {
-        this.messages.push({ role: "user", content: "Please take your turn with ask_question or make_guess." });
+        this.messages.push({ role: "user", content: NUDGE });
       }
       onNudge?.({ type: "nudge", text: res.message.content ?? "" });
       if (nudges + 1 >= MAX_NUDGES) throw new ModelError("guesser stopped calling its tools");

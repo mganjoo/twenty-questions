@@ -499,3 +499,54 @@ button.badge-free:hover { background: rgba(63, 224, 160, 0.18); }
 .report-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .report-error { margin: 0; font-size: 13px; color: #ff8a9e; }
 @media (max-width: 640px) { .report select, .report textarea { font-size: 16px; } }
+
+/* Debug viewer (#/debug): plain and dense, for milind only. */
+.dbg { display: flex; flex-direction: column; gap: 18px; font-size: 14px; min-width: 0; }
+.dbg h3 { font-family: var(--display); font-size: 16px; margin: 0 0 8px; }
+.dbg pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--body); font-size: 13px; line-height: 1.45; }
+.dbg pre.mono, .dbg code, .dbg-id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.dbg-gate { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 24px 0; }
+.dbg-gate p { margin: 0; }
+.dbg-owner { user-select: all; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; overflow-wrap: anywhere; }
+.dbg-search { display: flex; gap: 8px; }
+.dbg-input { flex: 1; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.dbg-cat { margin-bottom: 10px; }
+.dbg-cat-name { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 4px; }
+.dbg-things { display: flex; flex-wrap: wrap; gap: 4px; }
+.dbg-thing { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; font-size: 13px; }
+.dbg-thing.on { border-color: var(--accent); background: var(--panel-strong); }
+.dbg-games, .dbg-reports { list-style: none; margin: 6px 0 0; padding: 0; }
+.dbg-games li, .dbg-reports li { padding: 6px 0; border-bottom: 1px solid var(--line); }
+.dbg-games a:hover b, .dbg-reports a:hover b { text-decoration: underline; }
+.dbg-report-text { margin-top: 2px; white-space: pre-wrap; }
+.dbg-outcome { font-size: 12px; font-weight: 600; }
+.dbg-outcome.won { color: var(--yes); }
+.dbg-outcome.lost { color: var(--maybe); }
+.dbg-outcome.forfeit, .dbg-outcome.error { color: var(--no); }
+.dbg-back { font-size: 13px; }
+.dbg-summary { line-height: 1.6; }
+.dbg-summary a:hover b { text-decoration: underline; }
+.dbg-reason { color: var(--no); font-family: ui-monospace, Menlo, monospace; font-size: 12px; overflow-wrap: anywhere; }
+.dbg-note { margin: 0; color: var(--maybe); }
+.dbg-bar { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--bg); z-index: 1; }
+.dbg-tabs button { padding: 8px 12px; border-bottom: 2px solid transparent; font-weight: 600; }
+.dbg-tabs button.on { border-color: var(--accent); }
+.dbg-all { display: flex; gap: 12px; font-size: 13px; color: var(--muted); }
+.dbg-all button:hover { color: var(--text); }
+.dbg-msgs { display: flex; flex-direction: column; gap: 6px; }
+.dbg-msg { border-left: 2px solid var(--line); padding: 4px 0 4px 10px; display: flex; flex-direction: column; gap: 4px; }
+.dbg-msg.assistant { border-color: var(--accent); }
+.dbg-msg.user { border-color: var(--idk); }
+.dbg-msg.marked { border-color: var(--no); background: rgba(255, 92, 122, 0.07); }
+.dbg-role { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.dbg-mark { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: #fff; background: var(--no); border-radius: 4px; padding: 0 5px; margin-left: 4px; }
+.dbg-fold-head { display: flex; gap: 6px; align-items: baseline; text-align: left; width: 100%; min-width: 0; }
+.dbg-fold-head .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.dbg-caret { color: var(--muted); width: 10px; flex: none; }
+.dbg-fold-body { margin: 4px 0 0 16px; }
+.dbg-reasoning .dbg-fold-body pre { color: var(--muted); }
+.dbg-call { background: var(--panel); border-radius: 6px; padding: 6px 8px; }
+.dbg-call-name { font-size: 12px; font-weight: 600; color: var(--accent-2); }
+.dbg-turn { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.dbg-turn-head { font-weight: 600; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.dbg-system { margin-bottom: 4px; }

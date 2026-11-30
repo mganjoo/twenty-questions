@@ -1,6 +1,13 @@
 export const MAX_TURNS = 20;
 export const MAX_ANSWER_TRIES = 4;
 export const MAX_NUDGES = 3;
+
+// What the engine tells a model whose reply it couldn't use. The debug viewer
+// spots these to mark rejected replies and nudges.
+export const CORRECTION =
+  "That reply isn't allowed. The first line must be exactly one of: Yes, No, Not sure, Invalid question. Put any explanation on the lines after it.";
+export const NUDGE = "Please take your turn with ask_question or make_guess.";
+export const MALFORMED_CALL = "Malformed tool call. Try again.";
 export const JUDGE_THRESHOLD = 0.8;
 
 export const ANSWERS = ["yes", "no", "not_sure", "invalid_question"] as const;

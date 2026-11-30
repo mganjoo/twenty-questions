@@ -1,7 +1,9 @@
 import { Bash } from "just-bash";
-import { type Answer, MAX_ANSWER_TRIES, parseCitations, parseReply } from "./rules";
+import { type Answer, CORRECTION, MAX_ANSWER_TRIES, parseCitations, parseReply } from "./rules";
 import { type ChatClient, type Message, ModelError, type Tool } from "./openrouter";
 import { addUsage, emptyUsage, type AnswerTurn, type Command, type Target, type Usage } from "./types";
+
+export { CORRECTION };
 
 export interface AnswerResult {
   answer: Answer;
@@ -35,9 +37,6 @@ Format every reply like this:
 - First line: exactly one of Yes, No, Not sure, Invalid question.
 - After that: a sentence or two on why, citing the article lines it rests on, like [L14] or [L14-L16]. The player never sees this part.`;
 }
-
-export const CORRECTION =
-  "That reply isn't allowed. The first line must be exactly one of: Yes, No, Not sure, Invalid question. Put any explanation on the lines after it.";
 
 const BASH_TOOL: Tool = {
   type: "function",
