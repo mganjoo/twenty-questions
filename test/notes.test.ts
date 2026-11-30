@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { JevClient } from "../src/engine/jev";
-import { NOTE_MODEL } from "../src/engine/models";
-import { cleanNote, noteRequest, stripCites, writeNote } from "../src/engine/notes";
+import { NOTE_SYSTEM, cleanNote, noteRequest, stripCites, writeNote } from "../src/engine/notes";
 import type { ChatClient, ChatRequest, ChatResponse } from "../src/engine/openrouter";
 import { emptyUsage } from "../src/engine/types";
 import { gameRow } from "../src/server/archive";
@@ -40,7 +39,8 @@ class Routed implements ChatClient {
     private readonly note: (req: ChatRequest, n: number) => Promise<ChatResponse>,
   ) {}
   async chat(req: ChatRequest): Promise<ChatResponse> {
-    if (req.model === NOTE_MODEL) {
+    // By prompt, not model id: the note model can be the same model as a player.
+    if (req.messages[0]?.content === NOTE_SYSTEM) {
       this.notes.push(structuredClone(req));
       return this.note(req, this.notes.length);
     }
