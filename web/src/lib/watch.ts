@@ -1,5 +1,5 @@
 import type { Pair } from "../../../src/engine/models";
-import type { PausedEvent, RetryingEvent, StartEvent, StartGameResponse, StreamEvent, ThinkingEvent } from "../../../src/server/events";
+import type { GameView, PausedEvent, RetryingEvent, StartEvent, StartGameResponse, StreamEvent, ThinkingEvent } from "../../../src/server/events";
 import type { GameEvent, GameResult } from "../../../src/engine/types";
 import { MAX_TURNS, type Answer } from "../../../src/engine/rules";
 
@@ -142,6 +142,22 @@ export function endLabel(r: GameResult): { text: string; win: boolean } {
   return { text: "Game over", win: false };
 }
 
+// A finished game, whole, as the end of a live one leaves it.
+export function finishedWatch(r: GameResult): WatchState {
+  const start: StartEvent = { type: "start", id: r.id, title: r.target.title, category: r.target.category, revealCategory: r.revealCategory, guesser: r.guesser, answerer: r.answerer };
+  return { ...emptyWatch(), start, events: r.events, result: r };
+}
+
+// What /game/<id> shows: null when there's no such game.
+export async function fetchGame(id: string): Promise<GameView | null | { message: string }> {
+  try {
+    const r = await fetch(`/api/games/${encodeURIComponent(id)}`);
+    if (r.status === 404) return null;
+    if (r.ok) return (await r.json()) as GameView;
+  } catch {}
+  return { message: "Couldn't load the game. Try again." };
+}
+
 export async function startGame(title: string, reveal: boolean, pair: Pair): Promise<{ id: string } | { message: string }> {
   try {
     const r = await fetch("/api/games", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title, reveal, ...pair }) });
@@ -191,25 +207,4 @@ export async function sendReport(gameId: string, turn: number | null, text: stri
   } catch {
     return { message: "Couldn't send. Try again." };
   }
-}
-
-// A paused game survives the OpenRouter sign-in redirect, so reconnecting lands back on it.
-const AWAY_KEY = "paused-game";
-export function rememberGame<T>(id: string, secret: T) {
-  try {
-    sessionStorage.setItem(AWAY_KEY, JSON.stringify({ id, secret }));
-  } catch {}
-}
-export function rememberedGame<T>(): { id: string; secret: T } | null {
-  try {
-    const g = JSON.parse(sessionStorage.getItem(AWAY_KEY) ?? "null");
-    return typeof g?.id === "string" && g.secret ? g : null;
-  } catch {
-    return null;
-  }
-}
-export function forgetGame() {
-  try {
-    sessionStorage.removeItem(AWAY_KEY);
-  } catch {}
 }

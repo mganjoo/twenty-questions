@@ -230,7 +230,9 @@ function GamePage({ id }: { id: string }) {
                 <span className="muted">({g.game.category})</span> · {g.game.guesser} vs {g.game.answerer} · <span className={`dbg-outcome ${g.game.outcome}`}>{g.game.outcome}</span>
                 {r.forfeitBy ? ` by ${r.forfeitBy}` : ""} · {g.game.turns_used} turns · {cost(g.game.cost_usd)} · {g.game.app_version} · {when(g.game.finished_at)}
                 {r.reason && <div className="dbg-reason">{r.reason}</div>}
-                <div className="dbg-id muted">{g.game.id}</div>
+                <div className="dbg-id muted">
+                  {g.game.id} · <Link href={`/game/${g.game.id}`}>Watch view</Link>
+                </div>
               </div>
 
               {reports.kind === "ok" && reports.data.feedback.length > 0 && (

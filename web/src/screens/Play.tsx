@@ -1,35 +1,19 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useReducer, useRef, useState } from "react";
 import { fetchArticle, searchArticles, type SearchHit } from "../../../src/engine/wiki";
-import { signIn, signOut, useAuth, useConnectError } from "../lib/auth";
-import { FREE_PAIR, classify, classifyHits, fetchStats, freeStatus, statsLine, isFreePair, isModel, modelName, type Pair } from "../lib/clients";
+import { signIn, signInTo, signOut, useAuth, useConnectError } from "../lib/auth";
+import { classify, classifyHits, fetchStats, freeStatus, statsLine, isFreePair, modelName, type Pair } from "../lib/clients";
 import { keyNote, keyWorks, pickerState, type FreeStatus, type KeyNote } from "../lib/picker";
-import { emptyWatch, endLabel, forgetGame, liveTurns, recapView, rememberGame, rememberedGame, resumeGame, startGame, watchGame, watchReducer } from "../lib/watch";
-import { Confetti, Thinking, categoryColor } from "../ui";
+import { emptyWatch, endLabel, fetchGame, finishedWatch, liveTurns, recapView, resumeGame, startGame, watchGame, watchReducer } from "../lib/watch";
+import { Confetti, Link, Thinking, categoryColor } from "../ui";
 import { EndCard, ReportError, SecretPill, Turn, WatchHeader } from "../convo";
 import type { Category } from "../../../src/engine/types";
-import type { PauseReason } from "../../../src/server/events";
+import type { GameView, PauseReason } from "../../../src/server/events";
 import { Home } from "./Home";
 import { hitsView, searchPlaceholder } from "../lib/categories";
 import { ModelPicker } from "./ModelPicker";
-import { homeUrl, parseHome, type HomeState } from "../lib/homeRoute";
+import { homeUrl, pairHome, parseHome, type HomeState } from "../lib/homeRoute";
 import { navigate } from "../lib/nav";
-
-// The last pair, for when Home is reached without one in the URL (the wordmark, the leaderboard).
-const PAIR_KEY = "pair";
-function savedPair(): Pair {
-  try {
-    const p = JSON.parse(sessionStorage.getItem(PAIR_KEY) ?? "null");
-    return isModel(p?.guesser) && isModel(p?.answerer) ? { guesser: p.guesser, answerer: p.answerer } : FREE_PAIR;
-  } catch {
-    return FREE_PAIR;
-  }
-}
-function savePair(p: Pair) {
-  try {
-    sessionStorage.setItem(PAIR_KEY, JSON.stringify(p));
-  } catch {}
-}
 
 const KEY_NOTES: Record<KeyNote, { text: string; bad: boolean }> = {
   needs_limit: { text: "The key needs a spending limit and an expiry.", bad: false },
@@ -245,7 +229,9 @@ function Setup({ secret: picked, pair, onStart, onBack }: { secret: Secret; pair
   );
 }
 
-function Paused({ id, secret, reason }: { id: string; secret: Secret; reason: PauseReason }) {
+// `resume` is what this viewer may do (see GameView): anyone with a free game,
+// only the owner with a player's game.
+function Paused({ id, reason, resume }: { id: string; reason: PauseReason; resume: "yes" | "no" | "connect" }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const connectError = useConnectError();
@@ -257,23 +243,22 @@ function Paused({ id, secret, reason }: { id: string; secret: Secret; reason: Pa
     setBusy(false);
     if ("message" in r) setError(r.message);
   }
-  function reconnect() {
-    rememberGame(id, secret);
-    signIn();
-  }
 
   const down = reason === "model_unavailable";
-  const text = (!down && connectError ? KEY_NOTES[connectError].text : null) ?? error ?? (down ? "The model isn't responding." : reason === "key_out_of_credit" ? "Your key is out of credit." : "Your key has expired.");
+  const mine = resume === "yes";
+  // With no session we can't tell the owner from anyone else; an expired key leaves the owner with none.
+  const canConnect = !down && (mine || (resume === "connect" && reason === "key_invalid"));
+  const text = (canConnect && connectError ? KEY_NOTES[connectError].text : null) ?? error ?? (down ? "The model isn't responding." : `${mine ? "Your" : "The player's"} key ${reason === "key_out_of_credit" ? "is out of credit" : "has expired"}.`);
   return (
     <motion.div className="paused" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
       <p className="key-note">{text}</p>
-      {reason !== "key_invalid" && (
+      {mine && reason !== "key_invalid" && (
         <button type="button" className="btn primary" onClick={retry} disabled={busy}>
           Retry
         </button>
       )}
-      {!down && (
-        <button type="button" className="connect" onClick={reconnect} disabled={busy}>
+      {canConnect && (
+        <button type="button" className="connect" onClick={() => signInTo(`/game/${id}?resume=1`)} disabled={busy}>
           Connect OpenRouter
         </button>
       )}
@@ -281,8 +266,10 @@ function Paused({ id, secret, reason }: { id: string; secret: Secret; reason: Pa
   );
 }
 
-function Watch({ id, secret, onAgain, back }: { id: string; secret: Secret; onAgain: () => void; back: boolean }) {
-  const [s, dispatch] = useReducer(watchReducer, undefined, emptyWatch);
+function Watch({ id, view, back }: { id: string; view: GameView; back: boolean }) {
+  // A finished game shows whole, as the end of a live one leaves it.
+  const finished = view.status === "finished" ? view.result : null;
+  const [s, dispatch] = useReducer(watchReducer, finished, (r) => (r ? finishedWatch(r) : emptyWatch()));
   const [lost, setLost] = useState(false);
   const works = keyWorks(useAuth());
   // Back from reconnecting with a fresh key: carry on once without another click.
@@ -294,59 +281,76 @@ function Watch({ id, secret, onAgain, back }: { id: string; secret: Secret; onAg
     }
   }, [works, s.paused, id]);
   const bottom = useRef<HTMLDivElement>(null);
-  useEffect(() => watchGame(id, dispatch, () => setLost(true)), [id]);
+  useEffect(() => (finished ? undefined : watchGame(id, dispatch, () => setLost(true))), [id, finished]);
   useEffect(() => {
-    bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [s.events.length, s.thinking, s.asked, s.result, s.paused]);
+    if (!finished) bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [s.events.length, s.thinking, s.asked, s.result, s.paused, finished]);
 
   const end = s.result ? endLabel(s.result) : lost ? { text: "Game over", win: false } : null;
   const won = s.result?.outcome === "won";
   const turns = liveTurns(s, !!end);
   const recap = recapView(s);
+  const title = s.start?.title;
   return (
     <div className="watch">
-      <WatchHeader guesser={s.start ? modelName(s.start.guesser) : "\u00a0"} answerer={s.start ? modelName(s.start.answerer) : "\u00a0"} turns={turns} result={s.result} secret={<SecretPill title={secret.title} />} />
+      <WatchHeader guesser={s.start ? modelName(s.start.guesser) : "\u00a0"} answerer={s.start ? modelName(s.start.answerer) : "\u00a0"} turns={turns} result={s.result} secret={title ? <SecretPill title={title} /> : null} />
       <div className="convo">
         {turns.map((t) => (
           <Turn key={t.turn} t={t} />
         ))}
       </div>
-      {!end && s.paused && <Paused id={id} secret={secret} reason={s.paused} />}
+      {!end && s.paused && view.status === "live" && <Paused id={id} reason={s.paused} resume={view.resume} />}
       {end && (
-        <EndCard win={end.win} text={end.text} title={secret.title} recap={recap === undefined ? undefined : { by: modelName(s.result!.guesser), text: recap }}>
-          <button className="btn primary" onClick={onAgain}>
+        <EndCard win={end.win} text={end.text} title={title ?? ""} recap={recap === undefined ? undefined : { by: modelName(s.result!.guesser), text: recap }}>
+          <Link className="btn primary" href={s.start ? pairHome(s.start.guesser, s.start.answerer) : "/"}>
             Again
-          </button>
+          </Link>
         </EndCard>
       )}
       {s.start && <ReportError gameId={id} turns={turns} />}
-      {won && <Confetti />}
+      {won && !finished && <Confetti />}
       <div ref={bottom} />
     </div>
   );
 }
 
-export function Play({ route }: { route: string }) {
-  const home = parseHome(route, savedPair());
-  const to = (next: Partial<HomeState>, push: boolean) => navigate(homeUrl({ ...home, ...next }), { replace: !push });
-  // Set when coming back from reconnecting for a paused game.
-  const [away] = useState(() => rememberedGame<Secret>());
-  const [game, setGame] = useState<{ id: string; secret: Secret } | null>(away);
-  useEffect(forgetGame, []);
-  // Leaving the article (Back, ←, Again) leaves its game too.
-  const shownTitle = useRef(home.title);
+// /game/<id>: a game live, paused or finished, from a start, a reload or a link.
+export function Game({ id, back }: { id: string; back: boolean }) {
+  const [view, setView] = useState<GameView | null | { message: string } | undefined>(undefined);
   useEffect(() => {
-    if (shownTitle.current === home.title) return;
-    shownTitle.current = home.title;
-    setGame(null);
-  }, [home.title]);
+    let live = true;
+    setView(undefined);
+    fetchGame(id).then((v) => live && setView(v));
+    return () => {
+      live = false;
+    };
+  }, [id]);
+  if (view === undefined)
+    return (
+      <div className="game-wait">
+        <Thinking />
+      </div>
+    );
+  if (view === null || "message" in view)
+    return (
+      <div className="game-missing">
+        <p>{view ? view.message : "Game not found."}</p>
+        <Link href="/">Home</Link>
+      </div>
+    );
+  return <Watch key={id} id={id} view={view} back={back} />;
+}
+
+export function Play({ route }: { route: string }) {
+  const home = parseHome(route);
+  const to = (next: Partial<HomeState>, push: boolean) => navigate(homeUrl({ ...home, ...next }), { replace: !push });
   // Pictures of articles picked from search, so Setup needn't look them up again.
   const thumbs = useRef(new Map<string, string>());
   const secret: Secret | null = home.category && home.title ? { title: home.title, category: home.category, thumbnail: thumbs.current.get(home.title) } : null;
   const auth = useAuth();
   const connected = !!keyWorks(auth);
   const { pair } = home;
-  const busy = !!(secret || game);
+  const busy = !!secret;
   // An out-of-credit key would pay for the free pair too and stall at once; drop it.
   useEffect(() => {
     if (auth?.error === "key_out_of_credit" && isFreePair(pair) && !busy) signOut();
@@ -359,7 +363,7 @@ export function Play({ route }: { route: string }) {
 
   return (
     <div>
-      {!secret && !game && (
+      {!secret && (
         <Pick
           category={home.category}
           q={home.q}
@@ -370,26 +374,11 @@ export function Play({ route }: { route: string }) {
             to({ title: s.title }, true);
           }}
           pair={pair}
-          onPair={(p) => {
-            savePair(p);
-            to({ pair: p }, false);
-          }}
+          onPair={(p) => to({ pair: p }, false)}
           free={free}
         />
       )}
-      {secret && !game && <Setup key={secret.title} secret={secret} pair={pair} onBack={() => to({ title: null }, true)} onStart={(id, s) => setGame({ id, secret: s })} />}
-      {game && (
-        <Watch
-          key={game.id}
-          id={game.id}
-          secret={game.secret}
-          back={game.id === away?.id}
-          onAgain={() => {
-            setGame(null);
-            to({ category: null, q: "", title: null }, true);
-          }}
-        />
-      )}
+      {secret && <Setup key={secret.title} secret={secret} pair={pair} onBack={() => to({ title: null }, true)} onStart={(id) => navigate(`/game/${id}`)} />}
     </div>
   );
 }

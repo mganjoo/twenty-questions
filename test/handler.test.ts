@@ -8,6 +8,8 @@ const games: GamesApi = {
   start: async () => {},
   resume: async () => "not_paused",
   events: async () => new Response(null, { status: 404 }),
+  access: async () => null,
+  finished: async () => null,
 };
 
 const jev: JevClient = {

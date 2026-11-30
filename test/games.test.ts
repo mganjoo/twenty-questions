@@ -36,7 +36,7 @@ function setup(caps = new Caps()) {
       caps,
       jev,
       fetch: wikipedia,
-      games: { start: async (c) => void started.push(c), resume: async () => "not_paused", events: async () => new Response("") },
+      games: { start: async (c) => void started.push(c), resume: async () => "not_paused", events: async () => new Response(""), access: async () => null, finished: async () => null },
     });
   return { post, started, caps };
 }

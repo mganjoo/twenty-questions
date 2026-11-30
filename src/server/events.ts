@@ -85,3 +85,10 @@ export interface StartGameRequest {
 }
 
 export type StartGameResponse = { id: string } | { error: string; message: string };
+
+// GET /api/games/<id>: what a game's page shows. A finished game comes whole
+// from the archive. Otherwise the page follows `/events`; `resume` says what
+// this viewer may do if it pauses: carry it on ("yes": a free game, or the
+// owner's), nothing ("no": someone else's session), or only connect, since a
+// viewer with no session may be the owner whose key ran out ("connect").
+export type GameView = { status: "finished"; result: GameResult } | { status: "live"; resume: "yes" | "no" | "connect" };

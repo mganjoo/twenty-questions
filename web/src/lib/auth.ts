@@ -46,8 +46,11 @@ export function initAuth() {
 }
 
 // The server sends the player back to this same page afterwards.
-export function signIn() {
-  location.href = `/api/auth/start?${new URLSearchParams({ return: location.pathname + location.search })}`;
+export const signIn = () => signInTo(location.pathname + location.search);
+
+// …or to `back`, a path on this site.
+export function signInTo(back: string) {
+  location.href = `/api/auth/start?${new URLSearchParams({ return: back })}`;
 }
 
 export async function signOut() {

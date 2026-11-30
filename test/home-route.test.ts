@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FREE_PAIR, MODELS } from "../src/engine/models";
-import { homeUrl, parseHome } from "../web/src/lib/homeRoute";
+import { homeUrl, pairHome, parseHome } from "../web/src/lib/homeRoute";
 
 const paid = { guesser: MODELS.find((m) => m.id !== FREE_PAIR.guesser)!.id, answerer: MODELS.find((m) => m.id !== FREE_PAIR.answerer)!.id };
 
@@ -30,5 +30,13 @@ describe("Home in the URL", () => {
   it("falls back to the given pair when the URL has none", () => {
     expect(parseHome("/?c=place", paid).pair).toEqual(paid);
     expect(parseHome(homeUrl({ category: "place", q: "", pair: paid, title: null }), FREE_PAIR).pair).toEqual(paid);
+  });
+});
+
+describe("Again after a game", () => {
+  it("keeps a paid pair in the link, and is plain Home for the free pair or unknown models", () => {
+    expect(parseHome(pairHome(paid.guesser, paid.answerer))).toEqual({ category: null, q: "", pair: paid, title: null });
+    expect(pairHome(FREE_PAIR.guesser, FREE_PAIR.answerer)).toBe("/");
+    expect(pairHome("gone/model", paid.answerer)).toBe("/");
   });
 });

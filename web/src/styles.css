@@ -338,6 +338,10 @@ button.badge-free:hover { background: rgba(63, 224, 160, 0.18); }
 .connect:hover { background: #fae6b4; }
 .key-note { margin: -4px 0 14px; font-size: 14px; font-weight: 500; text-align: left; color: #f7dd9c; }
 .key-note.bad { color: #ff8a9e; }
+.game-wait { display: flex; justify-content: center; padding: 64px 0; }
+.game-missing { text-align: center; padding: 64px 0; }
+.game-missing p { font-size: 18px; margin: 0 0 12px; }
+.game-missing a { color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
 .paused { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 10px 14px; padding: 24px 0 8px; }
 .paused .btn { height: 36px; padding: 0 18px; font-size: 14px; }
 .paused .key-note { margin: 0; flex-basis: 100%; text-align: center; font-size: 15px; }

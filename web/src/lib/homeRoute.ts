@@ -46,3 +46,7 @@ export function homeUrl(s: HomeState): string {
   const qs = p.toString();
   return qs ? `/?${qs}` : "/";
 }
+
+/** Home with a pair already picked: "/" for the free pair, and for models no longer on the list. */
+export const pairHome = (guesser: string, answerer: string): string =>
+  homeUrl({ category: null, q: "", title: null, pair: isModel(guesser) && isModel(answerer) ? { guesser, answerer } : FREE_PAIR });

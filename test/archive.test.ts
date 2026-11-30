@@ -450,3 +450,63 @@ describe("reportSnapshot", () => {
     expect(reportSnapshot({ ...g, events: [q] }, 4)).toBeNull();
   });
 });
+
+describe("a game's page", () => {
+  const view = (archive: D1Archive, id: string, runs: Record<string, GameRun> = {}) =>
+    handleApi(new Request(`https://x/api/games/${id}`), VISITOR, {
+      caps: new Caps(),
+      jev,
+      games: {
+        start: async () => {},
+        resume: async () => "not_paused",
+        events: async () => new Response(""),
+        access: async (id, owner) => (runs[id] ? runs[id].access(owner) : null),
+        finished: (id) => archive.result(id),
+      },
+    });
+
+  it("serves a finished game whole from the archive, without its transcript or who played it", async () => {
+    const db = new LocalD1();
+    const c: GameConfig = { ...config, id: "0f1e2d3c-aaaa-bbbb-cccc-000000000002", payer: { kind: "user", owner: "owner-hash-123" } };
+    const { run } = await play([ask("Is it in Europe?"), yes(), guess("the Eiffel Tower")], { c, db });
+    expect(db.transcripts()).toHaveLength(1);
+    const res = await view(new D1Archive(db, "v"), c.id);
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(JSON.parse(text)).toEqual({ status: "finished", result: await run.result() });
+    expect(Object.keys(JSON.parse(text))).toEqual(["status", "result"]);
+    for (const leak of ["owner-hash-123", VISITOR, "transcript", "payer", "grep", "wrought-iron"]) expect(text).not.toContain(leak);
+  });
+
+  it("points a game still in its runner at the live stream", async () => {
+    const run = new GameRun(new MemoryStore());
+    const id = "0f1e2d3c-aaaa-bbbb-cccc-000000000003";
+    await run.init({ ...config, id });
+    const res = await view(new D1Archive(new LocalD1(), "v"), id, { [id]: run });
+    expect(await res.json()).toEqual({ status: "live", resume: "yes" });
+  });
+
+  it("says not found for a malformed id or one that never existed", async () => {
+    const archive = new D1Archive(new LocalD1(), "v");
+    for (const id of ["not-a-uuid", "0f1e2d3c-aaaa-bbbb-cccc-00000000ffff", "..%2Fdebug"]) {
+      const res = await view(archive, id);
+      expect(res.status).toBe(404);
+      expect(await res.json()).toEqual({ error: "not_found", message: "Game not found." });
+    }
+  });
+});
+
+describe("who may carry a game on", () => {
+  it("is anyone for a free game, and only its owner for a player's", async () => {
+    const free = new GameRun(new MemoryStore());
+    await free.init(config);
+    expect(await free.access()).toEqual({ mine: true });
+    expect(await free.access("someone")).toEqual({ mine: true });
+    const paid = new GameRun(new MemoryStore());
+    await paid.init({ ...config, payer: { kind: "user", owner: "o1" } });
+    expect(await paid.access("o1")).toEqual({ mine: true });
+    expect(await paid.access("o2")).toEqual({ mine: false });
+    expect(await paid.access()).toEqual({ mine: false });
+    expect(await new GameRun(new MemoryStore()).access("o1")).toBeNull();
+  });
+});

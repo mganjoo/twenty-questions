@@ -166,6 +166,10 @@ export class GameRunner extends DurableObject<Env> {
     }
   }
 
+  access(owner?: string) {
+    return this.game.access(owner);
+  }
+
   reportSource() {
     return this.game.reportSource();
   }
@@ -200,6 +204,8 @@ async function api(req: Request, env: Env): Promise<Response> {
         start: (config, key) => env.GAMES.getByName(config.id).start(config, key),
         resume: (id, key, owner) => env.GAMES.getByName(id).resume(key, owner),
         events: (id, r) => env.GAMES.getByName(id).fetch(r),
+        access: (id, owner) => env.GAMES.getByName(id).access(owner),
+        finished: (id) => archiveFor(env).result(id),
       },
     });
   } catch (e) {

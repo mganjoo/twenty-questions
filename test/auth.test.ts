@@ -62,6 +62,13 @@ async function setup(opts: { now?: () => number; sealer?: Sealer; extra?: Partia
     // FREE_GAME stands in for a free game; any other id is a player's, and needs its owner.
     resume: async (id, key, owner) => (id === FREE_GAME || owner ? (resumed.push({ id, key, owner }), "ok") : "forbidden"),
     events: async () => new Response(""),
+    // Games started here, plus FREE_GAME; mine like the runner's GameRun.access.
+    access: async (id, owner) => {
+      if (id === FREE_GAME) return { mine: true };
+      const c = started.find((s) => s.config.id === id)?.config;
+      return c ? { mine: c.payer.kind === "free" || (!!owner && c.payer.kind === "user" && c.payer.owner === owner) } : null;
+    },
+    finished: async () => null,
   };
   const caps = new Caps();
   const browser = new Browser();
@@ -349,6 +356,24 @@ describe("games on the player's key", () => {
     expect(t.resumed).toEqual([{ id, key: issuedKey(t.fake), owner: expect.any(String) }]);
   });
 
+  it("tells a game's page who may carry it on, without saying whose it is", async () => {
+    const t = await setup();
+    await t.signIn({ userId: "user_1" });
+    const { id } = await (await t.post("/api/games", { title: "Paris", reveal: true, ...paid })).json();
+    const view = async () => (await t.call(`/api/games/${id}`)).json();
+    const payer = t.started[0]!.config.payer;
+    const body = await (await t.call(`/api/games/${id}`)).text();
+    expect(JSON.parse(body)).toEqual({ status: "live", resume: "yes" });
+    expect(payer.kind === "user" && body.includes(payer.owner)).toBe(false);
+    // No session: maybe the owner whose key expired, so they may connect.
+    t.browser.jar.clear();
+    expect(await view()).toEqual({ status: "live", resume: "connect" });
+    // Someone else's session.
+    await t.signIn({ userId: "user_2" });
+    expect(await view()).toEqual({ status: "live", resume: "no" });
+    expect(await (await t.call(`/api/games/${FREE_GAME}`)).json()).toEqual({ status: "live", resume: "yes" });
+  });
+
   it("resumes a free game without a session", async () => {
     const t = await setup();
     expect((await t.post(`/api/games/${FREE_GAME}/resume`, {})).status).toBe(200);
@@ -381,7 +406,7 @@ describe("without a session secret", () => {
         caps: new Caps(),
         jev,
         fetch: wikipedia,
-        games: { start: async (c) => void started.push(c), resume: async () => "ok", events: async () => new Response("") },
+        games: { start: async (c) => void started.push(c), resume: async () => "ok", events: async () => new Response(""), access: async () => null, finished: async () => null },
       });
     expect((await call("/api/auth/start")).status).toBe(503);
     const res = await call("/api/games", { method: "POST", headers: { Origin: SITE }, body: JSON.stringify({ title: "Paris", ...FREE_PAIR }) });

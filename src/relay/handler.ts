@@ -5,6 +5,8 @@ import { fetchArticle, fetchRedirects, resolveTitle } from "../engine/wiki";
 import type { DebugGame, GameListing, GameStats, ThingListing } from "../server/archive";
 import { MAX_REPORT_CHARS, type FeedbackKind, type FeedbackRow, type ReportSource, reportSnapshot } from "../server/feedback";
 import type { GameConfig } from "../server/runner";
+import type { GameView } from "../server/events";
+import type { GameResult } from "../engine/types";
 import { FREE_PAIR, isFreePair, isModel } from "../engine/models";
 
 type Awaitable<T> = T | Promise<T>;
@@ -24,6 +26,10 @@ export interface GamesApi {
   // Without a session, only a free game resumes.
   resume(id: string, key?: string, owner?: string): Promise<ResumeResult>;
   events(id: string, req: Request): Promise<Response>;
+  // A game still in its runner, and whether `owner` (unset: no session) could carry it on. Null if there's none.
+  access(id: string, owner?: string): Promise<{ mine: boolean } | null>;
+  // A finished game from the archive.
+  finished(id: string): Promise<GameResult | null>;
 }
 
 // Read-only views of archived games for the debug page.
@@ -67,6 +73,7 @@ const CAPS_MESSAGES: Record<string, string> = {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const GAME = /^\/api\/games\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(events|resume)$/;
+const GAME_PAGE = /^\/api\/games\/([^/]+)$/;
 
 async function startGame(body: any, visitor: string, session: Session | null, d: RelayDeps): Promise<Response> {
   const title = String(body.title ?? "").trim().slice(0, 300);
@@ -115,6 +122,18 @@ async function startGame(body: any, visitor: string, session: Session | null, d:
   };
   await d.games.start(config, session?.key);
   return json(200, { id });
+}
+
+// What a game's page shows: the archive's copy once it's finished, else the
+// live game (which may also be done and not yet archived: its stream replays it).
+async function viewGame(id: string, session: Session | null, d: RelayDeps): Promise<Response> {
+  const notFound = () => gameError(404, "not_found", "Game not found.");
+  if (!UUID.test(id)) return notFound();
+  const result = await d.games.finished(id);
+  if (result) return json(200, { status: "finished", result } satisfies GameView);
+  const a = await d.games.access(id, session?.owner);
+  if (!a) return notFound();
+  return json(200, { status: "live", resume: a.mine ? "yes" : session ? "no" : "connect" } satisfies GameView);
 }
 
 async function resumeGame(id: string, session: Session | null, d: RelayDeps): Promise<Response> {
@@ -200,6 +219,8 @@ export async function handleApi(req: Request, visitor: string, d: RelayDeps): Pr
   }
   const game = path.match(GAME);
   if (game && req.method === "GET" && game[2] === "events") return d.games.events(game[1]!, req);
+  const page = path.match(GAME_PAGE);
+  if (page && req.method === "GET") return viewGame(page[1]!, d.auth ? await readSession(req, d.auth) : null, d);
   if (game && req.method === "POST" && game[2] === "resume") return resumeGame(game[1]!, d.auth ? await readSession(req, d.auth) : null, d);
   if (req.method !== "POST") return json(405, { error: "method" });
 

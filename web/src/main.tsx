@@ -1,13 +1,13 @@
-import { StrictMode, useEffect, useState } from "react";
+import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AnimatePresence, motion } from "motion/react";
 import "./styles.css";
 import { initAuth } from "./lib/auth";
-import { here } from "./lib/nav";
+import { here, navigate } from "./lib/nav";
 import { Link, Sky } from "./ui";
 import { Leaderboard } from "./screens/Leaderboard";
 import { Replay } from "./screens/Replay";
-import { Play } from "./screens/Play";
+import { Game, Play } from "./screens/Play";
 import { Debug } from "./screens/Debug";
 
 function useRoute() {
@@ -23,16 +23,25 @@ function useRoute() {
 
 function App() {
   const route = useRoute();
-  // Bumped by the wordmark so it resets a game in progress: a game doesn't change the URL, so going to "/" alone wouldn't.
-  const [round, setRound] = useState(0);
   useEffect(() => {
     initAuth();
   }, []);
 
+  // Back from reconnecting to carry on a paused game ("/game/<id>?resume=1"): remember it, then tidy the URL.
+  const back = useRef<string | null>(null);
+  if (back.current === null) back.current = new URLSearchParams(location.search).has("resume") ? location.pathname : "";
+  useEffect(() => {
+    const q = new URLSearchParams(location.search);
+    if (!q.has("resume")) return;
+    q.delete("resume");
+    navigate(location.pathname + (q.size ? `?${q}` : ""), { replace: true });
+  }, []);
+
   // Home keeps its picks in the query string ("/?c=place&q=…").
   const path = route.split("?")[0]!;
-  let screen = <Play key={round} route={route} />;
-  if (path === "/leaderboard") screen = <Leaderboard />;
+  let screen = <Play route={route} />;
+  if (path.startsWith("/game/")) screen = <Game id={path.slice("/game/".length)} back={back.current === path} />;
+  else if (path === "/leaderboard") screen = <Leaderboard />;
   else if (path === "/debug" || path.startsWith("/debug/")) screen = <Debug path={route.slice("/debug/".length)} />;
   else if (path.startsWith("/replay/")) screen = <Replay path={route.slice("/replay/".length)} />;
 
@@ -41,7 +50,7 @@ function App() {
       <Sky />
       <div className="shell">
         <div className="topbar">
-          <Link className="wordmark" href="/" onClick={() => setRound((r) => r + 1)}>
+          <Link className="wordmark" href="/">
             20<span className="q">?</span>
           </Link>
         </div>

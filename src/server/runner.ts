@@ -405,6 +405,14 @@ export class GameRun {
     };
   }
 
+  // Whether `owner` (unset: no session) could carry the game on: anyone can a
+  // free game. Null if there's no such game. Never says who the owner is.
+  async access(owner?: string): Promise<{ mine: boolean } | null> {
+    const config = await this.store.get<GameConfig>("config");
+    if (!config) return null;
+    return { mine: config.payer.kind === "free" || (!!owner && config.payer.owner === owner) };
+  }
+
   // The game so far, live, paused or done, for a viewer's report. Null if there's no such game.
   async reportSource(): Promise<ReportSource | null> {
     const config = await this.store.get<GameConfig>("config");

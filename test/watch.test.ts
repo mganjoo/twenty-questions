@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { emptyWatch, endLabel, headStatus, liveTurns, recapView, statusText, stripCells, turnViews, turnsShown, watchReducer, wikiUrl } from "../web/src/lib/watch";
+import { emptyWatch, endLabel, finishedWatch, headStatus, liveTurns, recapView, statusText, stripCells, turnViews, turnsShown, watchReducer, wikiUrl } from "../web/src/lib/watch";
 import type { StreamEvent } from "../src/server/events";
 import type { GameResult, GuessEvent, QuestionEvent } from "../src/engine/types";
 
@@ -135,5 +135,21 @@ describe("recap events", () => {
     expect(recapView(watchReducer(s, { type: "recap", text: "I got there." }))).toBe("I got there.");
     expect(recapView(watchReducer(s, { type: "recap" }))).toBeUndefined();
     expect(recapView(watchReducer(emptyWatch(), { type: "result", result: r }))).toBeUndefined();
+  });
+});
+
+describe("a finished game opened from its link", () => {
+  it("shows whole: every turn with its note, the end and the look-back, nothing pending", () => {
+    const q = { type: "question", turn: 1, question: "Is it in Europe?", answer: "yes", note: "It's in Paris." } as QuestionEvent;
+    const g = { type: "guess", turn: 2, guess: "Eiffel Tower", correct: true } as GuessEvent;
+    const r = { id: "g", target: { id: "t", title: "Eiffel Tower", category: "place", revid: 1 }, guesser: "a/g", answerer: "a/a", revealCategory: true, outcome: "won", turnsUsed: 2, events: [q, g], recap: "Europe first paid off." } as GameResult;
+    const s = finishedWatch(r);
+    expect(s.start).toMatchObject({ title: "Eiffel Tower", category: "place", guesser: "a/g", answerer: "a/a" });
+    expect(liveTurns(s, true)).toEqual([
+      { turn: 1, kind: "question", text: "Is it in Europe?", answer: "yes", note: "It's in Paris." },
+      { turn: 2, kind: "guess", text: "Eiffel Tower", answer: "correct" },
+    ]);
+    expect(recapView(s)).toBe("Europe first paid off.");
+    expect(headStatus(liveTurns(s, true), s.result)).toEqual({ kind: "won", turns: 2, wrong: 0 });
   });
 });

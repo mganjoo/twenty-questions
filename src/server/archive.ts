@@ -176,6 +176,13 @@ export class D1Archive implements Archive {
     return { game, result, transcript: t ? debugTranscript(JSON.parse(t.json), result) : null };
   }
 
+  // A finished game as its page shows it; nothing about who played it.
+  async result(id: string): Promise<GameResult | null> {
+    await this.schema();
+    const row = await this.db.prepare("SELECT result_json FROM games WHERE id = ?").bind(id).first<Pick<GameRow, "result_json">>();
+    return row ? (JSON.parse(row.result_json) as GameResult) : null;
+  }
+
   // A finished game, for a report on it.
   async reportSource(id: string): Promise<ReportSource | null> {
     await this.schema();
