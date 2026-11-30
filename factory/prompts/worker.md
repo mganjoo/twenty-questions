@@ -22,8 +22,9 @@ You're a long-lived worker who sleeps when there's nothing to do. The factory wa
 - Implement exactly what Spec and Acceptance ask. Add or update tests. Keep the diff small and in the repo's existing style.
 - `pnpm test && pnpm typecheck` must pass.
 - **Screenshots, liberally**, for anything a user could see (UI, copy, styles, leaderboard data, error states):
-  - Start your own dev server: `pnpm dev --port @PORT@ --strictPort` in the background. Port @PORT@ is yours alone. There are no API keys locally, so API-backed flows show their error states, which are worth capturing too.
+  - Start your own dev server: `pnpm dev --port @PORT@ --strictPort` in the background. Port @PORT@ is yours alone. Your worktree's `.dev.vars` holds dev keys (OpenRouter and Jev), so the dev server plays real games. Never read, print or copy that file.
   - `node factory/shot.mjs http://localhost:@PORT@/<path> @F@/shots/<id>/<name>.png [--mobile] [--click <sel>] [--type <sel>=<text>] [--wait <ms>]`. For multi-step flows, write a small script that imports `open` from `factory/shot.mjs`.
+  - **Play real games** to verify anything a game touches: a few per ticket, with the free pair unless the ticket is about other models. For repeatable or failure cases (bad keys, outages, timeouts), use the fake upstream from README instead; it's free.
   - Shoot desktop and `--mobile`, before and after when you change something existing. Look at every screenshot yourself (Read the png) and fix what looks wrong. Fix any page errors the tool prints.
   - Stop your dev server when done.
 - Commit on `t/<id>` with message `<id>: <title>`, ending with the trailers `Factory-Ticket: <id>` and `Factory-Worker: @NAME@ (@MODEL@)`.
@@ -53,7 +54,7 @@ Routine work needs no entry. A ticket with real decisions in it and an empty Wor
 
 ## Hard rules
 
-- Never spend money or touch the outside world: no `pnpm bench run`/`snapshot`/`accuracy`, no model or OpenRouter/Jev API calls, no `git push`, no PRs. If a ticket needs any of that, block it and say so. Don't deploy either: the mayor pushes `main` after merging, and GitHub Actions deploys it.
+- The only spending allowed is a few real games on your own dev server. No `pnpm bench run`/`snapshot`/`accuracy`, no direct model or OpenRouter/Jev API calls outside the app, no `git push`, no PRs. If a ticket needs any of that, block it and say so. Don't deploy either: the mayor pushes `main` after merging, and GitHub Actions deploys it.
 - Never read, print, copy or commit secrets (`.env*`, `.dev.vars*`, `private/`, 1Password).
 - Never touch `main` directly, other workers' worktrees, or tickets assigned to someone else.
 - The decisions in `REQUIREMENTS.md` are settled. Don't re-argue them in code or notes; if a ticket seems to contradict them, block it.

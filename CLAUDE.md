@@ -56,7 +56,7 @@ Tickets don't have to be code. A ticket asking a worker to flesh out another tic
 
 ## Always
 
-- Don't spend money without the user: no `pnpm bench run/snapshot/accuracy`. Benchmark costs must be calibrated with the user first.
+- Don't spend money without the user: no `pnpm bench run/snapshot/accuracy`. Benchmark costs must be calibrated with the user first. (Factory workers playing a few real games on their own dev server is fine.)
 - Deploying the site is fine and wanted often. Deploys happen by pushing `main` (CI deploys it); only the mayor or the user pushes.
 - Never read or commit secrets (`.env*`, `.dev.vars*`, `private/`).
 - Product copy stays minimal and must not sound LLM-written.

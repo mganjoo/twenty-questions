@@ -192,6 +192,17 @@ launch() { # name model cwd prompt-file first-message [port]
   fi
 }
 
+# Dev keys for real local games: the OpenRouter and Jev playground keys from 1Password, written
+# into the worktree's .dev.vars (gitignored) on every wake so rotations reach it. Workers never read it.
+DEV_KEYS=(OPENROUTER_API_KEY=op://Vault/OpenRouter/credential
+          JEV_API_KEY=op://Vault/Jev/credential)
+dev_vars() { # name worktree
+  local out; out=$(source ~/.config/factory/env.sh >/dev/null 2>&1
+    for kv in "${DEV_KEYS[@]}"; do v=$(op read "${kv#*=}") && [[ -n "$v" ]] || exit 1; printf '%s=%s\n' "${kv%%=*}" "$v"; done) ||
+    { ev dev_keys_failed worker="$1"; return 0; }   # no keys: the worker still runs, with error states only
+  (umask 077; printf '%s\n' "$out" >"$2/.dev.vars")
+}
+
 cmd_spawn() { # name (model from pool.txt)
   local name="${1:?name}"
   local model; model=$(awk -v n="$name" '$1==n{print $2}' "$F/pool.txt"); [[ -n "$model" ]] || die "$name not in pool.txt"
@@ -203,6 +214,7 @@ cmd_spawn() { # name (model from pool.txt)
   fi
   local port; port=$(awk -v n="$name" '$1==n{print $3}' "$F/pool.txt")
   mkdir -p "$F/workers/$name"
+  dev_vars "$name" "$wt"
   launch "$name" "$model" "$wt" "$F/prompts/worker.md" "You're awake. Read your notebook, then work as described in your system prompt." "$port"
 }
 
