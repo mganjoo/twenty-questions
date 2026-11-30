@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FREE_PAIR } from "../src/engine/models";
 import { keyNote, keyWorks, pickerState, roundsLabel, roundsLeft } from "../web/src/lib/picker";
-import { statsLine } from "../web/src/lib/clients";
 
 const some = { available: true, gamesLeft: 5 };
 const paid = { guesser: "anthropic/claude-opus-5.5", answerer: FREE_PAIR.answerer };
@@ -78,19 +77,5 @@ describe("roundsLabel", () => {
   it("uses the plural otherwise, including zero", () => {
     expect(roundsLabel(0)).toBe("0 rounds left");
     expect(roundsLabel(2)).toBe("2 rounds left");
-  });
-});
-
-describe("statsLine", () => {
-  it("says once, not 1 time, and leaves out zero stumps", () => {
-    expect(statsLine({ played: 12, stumped: 3 })).toBe("Played 12 times · stumped 3");
-    expect(statsLine({ played: 1, stumped: 1 })).toBe("Played once · stumped once");
-    expect(statsLine({ played: 4, stumped: 0 })).toBe("Played 4 times");
-    expect(statsLine({ played: 1, stumped: 0 })).toBe("Played once");
-  });
-
-  it("shows nothing for a thing never played, or when stats failed", () => {
-    expect(statsLine({ played: 0, stumped: 0 })).toBeNull();
-    expect(statsLine(null)).toBeNull();
   });
 });

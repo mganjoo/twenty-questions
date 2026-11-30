@@ -175,7 +175,7 @@ const sameOrigin = (req: Request) => req.headers.get("Origin") === new URL(req.u
 // How a thing has gone before, counted under the article the title redirects to.
 async function gameStats(title: string, d: RelayDeps): Promise<Response> {
   title = title.trim().slice(0, 300);
-  if (!title || !d.stats) return json(200, { played: 0, stumped: 0 });
+  if (!title || !d.stats) return json(200, { played: 0, stumped: 0, lastId: null, lastStumpedId: null });
   const target = await resolveTitle(title, d.fetch).catch(() => title);
   return new Response(JSON.stringify(await d.stats(target)), {
     headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=60" },

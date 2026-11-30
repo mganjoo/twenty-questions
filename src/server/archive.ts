@@ -24,6 +24,9 @@ const SCHEMA = [...statements(games), ...statements(transcripts), ...statements(
 export interface GameStats {
   played: number;
   stumped: number;
+  /** The most recent played-out game, and the most recent lost one. */
+  lastId: string | null;
+  lastStumpedId: string | null;
 }
 
 // Site-wide numbers for /stats. Same rule as stats(): only won and lost games count.
@@ -249,11 +252,22 @@ export class D1Archive implements Archive {
   // about how hard the thing is. Stumped = the guesser used every turn.
   async stats(title: string): Promise<GameStats> {
     await this.schema();
+    const latest = (outcomes: string) =>
+      `(SELECT id FROM games WHERE target_title = ?1 AND outcome IN (${outcomes}) ORDER BY finished_at DESC, rowid DESC LIMIT 1)`;
     const row = await this.db
-      .prepare("SELECT COUNT(*) AS played, COALESCE(SUM(outcome = 'lost'), 0) AS stumped FROM games WHERE target_title = ? AND outcome IN ('won', 'lost')")
+      .prepare(
+        `SELECT COUNT(*) AS played, COALESCE(SUM(outcome = 'lost'), 0) AS stumped,
+         ${latest("'won', 'lost'")} AS lastId, ${latest("'lost'")} AS lastStumpedId
+         FROM games WHERE target_title = ?1 AND outcome IN ('won', 'lost')`,
+      )
       .bind(title)
-      .first<{ played: number; stumped: number }>();
-    return { played: Number(row?.played ?? 0), stumped: Number(row?.stumped ?? 0) };
+      .first<{ played: number; stumped: number; lastId: string | null; lastStumpedId: string | null }>();
+    return {
+      played: Number(row?.played ?? 0),
+      stumped: Number(row?.stumped ?? 0),
+      lastId: row?.lastId ?? null,
+      lastStumpedId: row?.lastStumpedId ?? null,
+    };
   }
 
   async siteStats(): Promise<SiteStats> {

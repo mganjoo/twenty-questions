@@ -28,7 +28,7 @@ export const classifyHits = (hits: Array<{ title: string; description: string }>
 export const classify = (title: string, summary: string) =>
   post<{ category: Category | null; confidence: number }>("/api/classify", { title, summary });
 
-export type Stats = { played: number; stumped: number };
+export type Stats = { played: number; stumped: number; lastId?: string | null; lastStumpedId?: string | null };
 
 /** How a thing has gone before. Null on any failure, or if it takes over 2 s, so the line just doesn't show. */
 export async function fetchStats(title: string): Promise<Stats | null> {
@@ -44,11 +44,21 @@ export async function fetchStats(title: string): Promise<Stats | null> {
 
 const times = (n: number) => (n === 1 ? "once" : `${n} times`);
 
-/** "Played 12 times · stumped 3", or null when never played. */
-export function statsLine(s: Stats | null): string | null {
+export type StatsPart = { text: string; href?: string };
+
+/**
+ * "Played 12 times · stumped 3 · last game", or null when never played. "last game" links
+ * to the latest game; "stumped" links to the latest lost one when that isn't the latest game.
+ */
+export function statsLine(s: Stats | null): StatsPart[] | null {
   if (!s || s.played <= 0) return null;
-  const stumped = s.stumped <= 0 ? "" : ` · stumped ${s.stumped === 1 ? "once" : s.stumped}`;
-  return `Played ${times(s.played)}${stumped}`;
+  const parts: StatsPart[] = [{ text: `Played ${times(s.played)}` }];
+  if (s.stumped > 0) {
+    const href = s.lastStumpedId && s.lastStumpedId !== s.lastId ? `/game/${s.lastStumpedId}` : undefined;
+    parts.push({ text: `stumped ${s.stumped === 1 ? "once" : s.stumped}`, href });
+  }
+  if (s.lastId) parts.push({ text: "last game", href: `/game/${s.lastId}` });
+  return parts;
 }
 
 /** Games played on the site, for /stats. Null on failure. */

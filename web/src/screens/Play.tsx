@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useReducer, useRef, useState } from "react";
 import { fetchArticle, searchArticles, type SearchHit } from "../../../src/engine/wiki";
 import { signIn, signInTo, signOut, useAuth, useConnectError } from "../lib/auth";
-import { classify, classifyHits, fetchStats, freeStatus, statsLine, isFreePair, modelName, type Pair } from "../lib/clients";
+import { classify, classifyHits, fetchStats, freeStatus, statsLine, isFreePair, modelName, type Pair, type StatsPart } from "../lib/clients";
 import { keyNote, keyWorks, pickerState, type FreeStatus, type KeyNote } from "../lib/picker";
 import { emptyWatch, endLabel, fetchGame, finishedWatch, liveTurns, recapView, resumeGame, startGame, watchGame, watchReducer } from "../lib/watch";
 import { Confetti, Link, Thinking, categoryColor } from "../ui";
@@ -184,7 +184,7 @@ function Setup({ secret: picked, pair, onStart, onBack }: { secret: Secret; pair
   const [reveal, setReveal] = useState(true);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [stats, setStats] = useState<string | null>(null);
+  const [stats, setStats] = useState<StatsPart[] | null>(null);
   useEffect(() => {
     let live = true;
     fetchStats(secret.title).then((s) => live && setStats(statsLine(s)));
@@ -206,7 +206,16 @@ function Setup({ secret: picked, pair, onStart, onBack }: { secret: Secret; pair
     <motion.div className="secret panel" initial={{ opacity: 0, scale: 0.92 }} animate={{ opacity: 1, scale: 1 }}>
       <div className="thumb" style={secret.thumbnail ? { backgroundImage: `url(${secret.thumbnail})` } : undefined} />
       <div className="secret-title">{secret.title}</div>
-      {stats && <div className="secret-stats">{stats}</div>}
+      {stats && (
+        <div className="secret-stats">
+          {stats.map((p, i) => (
+            <span key={p.text}>
+              {i > 0 && " · "}
+              {p.href ? <Link href={p.href}>{p.text} ↗</Link> : p.text}
+            </span>
+          ))}
+        </div>
+      )}
       <div className="chips">
         <button
           className="chip"

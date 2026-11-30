@@ -145,9 +145,9 @@ describe("stats for a thing", () => {
     const archive = new D1Archive(db, "v");
     await archive.stats("warm-up"); // creates the table
     const insert = db.sqlite.prepare(
-      "INSERT INTO games VALUES (?, '2026-11-29T00:00:00Z', ?, 1, 'city', 'g', 'a', 0, ?, 20, 0, 1, 'v', '{}')",
+      "INSERT INTO games VALUES (?, ?, ?, 1, 'city', 'g', 'a', 0, ?, 20, 0, 1, 'v', '{}')",
     );
-    rows.forEach(([title, outcome], i) => insert.run(`id${i}`, title, outcome));
+    rows.forEach(([title, outcome], i) => insert.run(`id${i}`, `2026-11-29T00:00:${String(i).padStart(2, "0")}Z`, title, outcome));
     return archive;
   }
 
@@ -160,14 +160,28 @@ describe("stats for a thing", () => {
       ["Paris", "error"],
       ["London", "lost"],
     ]);
-    expect(await archive.stats("Paris")).toEqual({ played: 3, stumped: 1 });
-    expect(await archive.stats("London")).toEqual({ played: 1, stumped: 1 });
+    expect(await archive.stats("Paris")).toEqual({ played: 3, stumped: 1, lastId: "id2", lastStumpedId: "id2" });
+    expect(await archive.stats("London")).toEqual({ played: 1, stumped: 1, lastId: "id5", lastStumpedId: "id5" });
+  });
+
+  it("links the latest played-out game and the latest lost one, never a forfeit or error", async () => {
+    const archive = await seeded([
+      ["Paris", "won"],
+      ["Paris", "lost"],
+      ["Paris", "won"],
+      ["Paris", "error"],
+      ["Paris", "forfeit"],
+      ["Rome", "won"],
+    ]);
+    expect(await archive.stats("Paris")).toEqual({ played: 3, stumped: 1, lastId: "id2", lastStumpedId: "id1" });
+    expect(await archive.stats("Rome")).toEqual({ played: 1, stumped: 0, lastId: "id5", lastStumpedId: null });
   });
 
   it("returns zeros for a thing never played, or only forfeited", async () => {
     const archive = await seeded([["Paris", "forfeit"]]);
-    expect(await archive.stats("Paris")).toEqual({ played: 0, stumped: 0 });
-    expect(await archive.stats("Nowhere")).toEqual({ played: 0, stumped: 0 });
+    const none = { played: 0, stumped: 0, lastId: null, lastStumpedId: null };
+    expect(await archive.stats("Paris")).toEqual(none);
+    expect(await archive.stats("Nowhere")).toEqual(none);
   });
 
   it("serves them at /api/stats, counted under the title a redirect lands on", async () => {
@@ -185,10 +199,10 @@ describe("stats for a thing", () => {
     const get = (title: string) => handleApi(new Request(`https://x/api/stats?title=${encodeURIComponent(title)}`), "v", deps);
 
     const res = await get("Tour Eiffel");
-    expect(await res.json()).toEqual({ played: 2, stumped: 1 });
+    expect(await res.json()).toEqual({ played: 2, stumped: 1, lastId: "id1", lastStumpedId: "id1" });
     expect(res.headers.get("Cache-Control")).toBe("public, max-age=60");
     expect(asked).toEqual(["Tour Eiffel"]);
-    expect(await (await get("Big Ben")).json()).toEqual({ played: 0, stumped: 0 });
+    expect(await (await get("Big Ben")).json()).toEqual({ played: 0, stumped: 0, lastId: null, lastStumpedId: null });
   });
 
   it("falls back to the title as given when Wikipedia is down", async () => {
@@ -196,7 +210,7 @@ describe("stats for a thing", () => {
     const down = (async () => new Response("", { status: 503 })) as unknown as typeof fetch;
     const deps = { caps: new Caps(), games: {} as never, jev, stats: (t: string) => archive.stats(t), fetch: down };
     const res = await handleApi(new Request("https://x/api/stats?title=Paris"), "v", deps);
-    expect(await res.json()).toEqual({ played: 1, stumped: 1 });
+    expect(await res.json()).toEqual({ played: 1, stumped: 1, lastId: "id0", lastStumpedId: "id0" });
   });
 });
 
