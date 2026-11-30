@@ -16,10 +16,13 @@ export interface StartEvent {
 
 // Sent when a side starts working on its move; the next question, guess or
 // nudge event says what it did. `judge` means a guess is being checked.
+// `text` is the question being answered or the guess being checked, so
+// viewers can show it before the verdict lands.
 export interface ThinkingEvent {
   type: "thinking";
   side: Side | "judge";
   turn: number;
+  text?: string;
 }
 
 export interface ResultEvent {

@@ -1,36 +1,121 @@
 import type { Pair } from "../../../src/engine/models";
 import type { PausedEvent, StartEvent, StartGameResponse, StreamEvent, ThinkingEvent } from "../../../src/server/events";
 import type { GameEvent, GameResult } from "../../../src/engine/types";
+import { MAX_TURNS, type Answer } from "../../../src/engine/rules";
+
+// The question or guess the answerer or judge is working on, from its thinking event.
+export interface Asked {
+  turn: number;
+  kind: "question" | "guess";
+  text: string;
+}
 
 export interface WatchState {
   start: StartEvent | null;
   events: GameEvent[];
   thinking: ThinkingEvent["side"] | null;
+  asked: Asked | null;
   // Why the game is waiting on the player's key, while it is.
   paused: PausedEvent["reason"] | null;
   result: GameResult | null;
 }
 
-export const emptyWatch = (): WatchState => ({ start: null, events: [], thinking: null, paused: null, result: null });
+export const emptyWatch = (): WatchState => ({ start: null, events: [], thinking: null, asked: null, paused: null, result: null });
 
 export function watchReducer(s: WatchState, e: StreamEvent): WatchState {
   switch (e.type) {
     case "start":
       return { ...s, start: e };
     case "thinking":
-      return { ...s, thinking: e.side };
+      return {
+        ...s,
+        thinking: e.side,
+        asked: e.side === "guesser" ? null : e.text === undefined ? s.asked : { turn: e.turn, kind: e.side === "judge" ? "guess" : "question", text: e.text },
+      };
     case "paused":
       return { ...s, thinking: null, paused: e.reason };
     case "resumed":
       return { ...s, paused: null };
     case "result":
-      return { ...s, thinking: null, paused: null, result: e.result };
+      return { ...s, thinking: null, asked: null, paused: null, result: e.result };
     case "nudge":
       return s;
     default:
-      return { ...s, events: [...s.events, e], thinking: null };
+      return { ...s, events: [...s.events, e], thinking: null, asked: null };
   }
 }
+
+// One exchange as the conversation shows it. `text` is null while the guesser
+// is still thinking; `answer` is null while the answerer or judge is.
+export interface TurnView {
+  turn: number;
+  kind: "question" | "guess";
+  text: string | null;
+  answer: Answer | "correct" | "wrong" | null;
+  pending?: "question" | "answer";
+  thinking?: string;
+  // The answerer's own justification; only replays show it.
+  reason?: string;
+  // A short line from the article backing the answer (0024).
+  note?: string;
+}
+
+export function turnViews(events: GameEvent[]): TurnView[] {
+  const out: TurnView[] = [];
+  for (const e of events) {
+    if (e.type === "nudge") continue;
+    const note = "note" in e && typeof e.note === "string" && e.note ? e.note : undefined;
+    out.push(
+      e.type === "question"
+        ? { turn: e.turn, kind: "question", text: e.question, answer: e.answer, thinking: e.guesserReasoning, reason: e.reason || undefined, note }
+        : { turn: e.turn, kind: "guess", text: e.guess, answer: e.correct ? "correct" : "wrong", thinking: e.guesserReasoning, note },
+    );
+  }
+  return out;
+}
+
+// The finished turns plus the one in progress, if the game is still going.
+export function liveTurns(s: WatchState, over: boolean): TurnView[] {
+  const turns = turnViews(s.events);
+  if (over) return turns;
+  if (s.asked) turns.push({ ...s.asked, answer: null, pending: s.paused ? undefined : "answer" });
+  else if (!s.paused && turns.length < MAX_TURNS) turns.push({ turn: turnsShown(s.events) + 1, kind: "question", text: null, answer: null, pending: "question" });
+  return turns;
+}
+
+export type Cell = "used" | "miss" | "hit" | "now" | "empty";
+
+// The 20 cells in the header strip. Takes finished turns only.
+export function stripCells(turns: TurnView[], over: boolean): Cell[] {
+  const cells: Cell[] = Array.from({ length: MAX_TURNS }, () => "empty");
+  let last = 0;
+  for (const t of turns) {
+    if (t.turn < 1 || t.turn > MAX_TURNS || t.answer === null) continue;
+    cells[t.turn - 1] = t.answer === "correct" ? "hit" : t.answer === "wrong" ? "miss" : "used";
+    last = Math.max(last, t.turn);
+  }
+  if (!over && last < MAX_TURNS) cells[last] = "now";
+  return cells;
+}
+
+export type HeadStatus = { kind: "playing"; left: number; wrong: number } | { kind: "won"; turns: number; wrong: number } | { kind: "over"; text: string };
+
+export function headStatus(turns: TurnView[], result: GameResult | null): HeadStatus {
+  const done = turns.filter((t) => t.answer !== null);
+  const wrong = done.filter((t) => t.answer === "wrong").length;
+  if (result?.outcome === "won") return { kind: "won", turns: result.turnsUsed, wrong };
+  if (result) return { kind: "over", text: endLabel(result).text };
+  return { kind: "playing", left: MAX_TURNS - done.reduce((n, t) => Math.max(n, t.turn), 0), wrong };
+}
+
+export function statusText(s: HeadStatus): string {
+  const wrong = s.kind !== "over" && s.wrong ? ` · ✗ ${s.wrong} wrong` : "";
+  if (s.kind === "playing") return `${s.left} left of ${MAX_TURNS}${wrong}`;
+  if (s.kind === "won") return `✓ Got it in ${s.turns}${wrong}`;
+  return s.text;
+}
+
+export const wikiUrl = (title: string) => `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, "_"))}`;
 
 export const turnsShown = (events: GameEvent[]) => events.reduce((n, e) => (e.type === "nudge" ? n : Math.max(n, e.turn)), 0);
 

@@ -4,8 +4,9 @@ import { fetchArticle, searchArticles, type SearchHit } from "../../../src/engin
 import { signIn, signOut, useAuth, useConnectError } from "../lib/auth";
 import { FREE_PAIR, classify, classifyHits, fetchStats, freeStatus, statsLine, isFreePair, isModel, modelName, type Pair } from "../lib/clients";
 import { keyNote, keyWorks, pickerState, type FreeStatus, type KeyNote } from "../lib/picker";
-import { emptyWatch, endLabel, forgetGame, rememberGame, rememberedGame, resumeGame, startGame, turnsShown, watchGame, watchReducer } from "../lib/watch";
-import { Confetti, Exchange, Thinking, TurnTrack, categoryColor } from "../ui";
+import { emptyWatch, endLabel, forgetGame, liveTurns, rememberGame, rememberedGame, resumeGame, startGame, watchGame, watchReducer } from "../lib/watch";
+import { Confetti, Thinking, categoryColor } from "../ui";
+import { EndCard, SecretPill, Turn, WatchHeader } from "../convo";
 import type { Category } from "../../../src/engine/types";
 import { Home } from "./Home";
 import { hitsView, pickCategory, searchPlaceholder, type HomePick } from "../lib/categories";
@@ -264,39 +265,26 @@ function Watch({ id, secret, onAgain, back }: { id: string; secret: Secret; onAg
   useEffect(() => watchGame(id, dispatch, () => setLost(true)), [id]);
   useEffect(() => {
     bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [s.events.length, s.thinking, s.result, s.paused]);
+  }, [s.events.length, s.thinking, s.asked, s.result, s.paused]);
 
   const end = s.result ? endLabel(s.result) : lost ? { text: "Game over", win: false } : null;
   const won = s.result?.outcome === "won";
+  const turns = liveTurns(s, !!end);
   return (
-    <div>
-      <div className="watch-head">
-        <h2>
-          {s.start ? (
-            <>
-              <span>{modelName(s.start.guesser)} asks ·</span> <span>{modelName(s.start.answerer)} answers</span>
-            </>
-          ) : (
-            "\u00a0"
-          )}
-        </h2>
-        <span className="chip">🤫 {secret.title}</span>
-      </div>
-      <TurnTrack used={turnsShown(s.events)} won={won} />
-      <div className="feed">
-        {s.events.map((e, i) => (
-          <Exchange key={i} e={e} showReason />
+    <div className="watch">
+      <WatchHeader guesser={s.start ? modelName(s.start.guesser) : "\u00a0"} answerer={s.start ? modelName(s.start.answerer) : "\u00a0"} turns={turns} result={s.result} secret={<SecretPill title={secret.title} />} />
+      <div className="convo">
+        {turns.map((t) => (
+          <Turn key={t.turn} t={t} />
         ))}
       </div>
       {!end && s.paused && <Paused id={id} secret={secret} reason={s.paused} />}
-      {!end && !s.paused && <Thinking />}
       {end && (
-        <motion.div className="result" initial={{ opacity: 0, scale: 0.7 }} animate={{ opacity: 1, scale: 1 }} transition={{ type: "spring", stiffness: 200, damping: 15 }}>
-          <div className={`big ${end.win ? "win" : "lose"}`}>{end.text}</div>
+        <EndCard win={end.win} text={end.text} title={secret.title}>
           <button className="btn primary" onClick={onAgain}>
             Again
           </button>
-        </motion.div>
+        </EndCard>
       )}
       {won && <Confetti />}
       <div ref={bottom} />

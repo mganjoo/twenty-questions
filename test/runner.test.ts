@@ -71,6 +71,10 @@ describe("GameRun", () => {
       "result",
     ]);
     expect(events[3]).toMatchObject({ type: "question", turn: 1, question: "Is it in Europe?", answer: "yes", reason: "It's in Paris [L3]." });
+    // Viewers show the question and the guess while they're being answered.
+    expect(events[1]).not.toHaveProperty("text");
+    expect(events[2]).toMatchObject({ side: "answerer", text: "Is it in Europe?" });
+    expect(events[5]).toMatchObject({ side: "judge", text: "the Eiffel Tower" });
   });
 
   it("charges every call to the daily budget and ends with error when it runs out", async () => {

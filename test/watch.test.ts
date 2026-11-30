@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { emptyWatch, endLabel, turnsShown, watchReducer } from "../web/src/lib/watch";
+import { emptyWatch, endLabel, headStatus, liveTurns, statusText, stripCells, turnViews, turnsShown, watchReducer, wikiUrl } from "../web/src/lib/watch";
 import type { StreamEvent } from "../src/server/events";
-import type { GameResult } from "../src/engine/types";
+import type { GameResult, GuessEvent, QuestionEvent } from "../src/engine/types";
 
 const result = (outcome: GameResult["outcome"], turnsUsed = 7) => ({ outcome, turnsUsed }) as GameResult;
 
@@ -32,5 +32,72 @@ describe("endLabel", () => {
     expect(endLabel(result("lost")).text).toBe("Stumped");
     expect(endLabel(result("forfeit")).text).toBe("Game over");
     expect(endLabel(result("error")).text).toBe("Game over");
+  });
+});
+
+const q = (turn: number, answer: QuestionEvent["answer"] = "yes"): QuestionEvent => ({ type: "question", turn, question: `Q${turn}?`, answer, reason: "r", rejectedReplies: [], commands: [], cited: [], citedUnseen: [] });
+const g = (turn: number, correct: boolean): GuessEvent => ({ type: "guess", turn, guess: `G${turn}`, correct, method: "alias" });
+
+describe("liveTurns", () => {
+  it("shows the guesser's dots, then the question with the answerer's dots, then the answer", () => {
+    let s = watchReducer(emptyWatch(), { type: "thinking", side: "guesser", turn: 1 });
+    expect(liveTurns(s, false)).toEqual([{ turn: 1, kind: "question", text: null, answer: null, pending: "question" }]);
+    s = watchReducer(s, { type: "thinking", side: "answerer", turn: 1, text: "Q1?" });
+    expect(liveTurns(s, false)).toEqual([{ turn: 1, kind: "question", text: "Q1?", answer: null, pending: "answer" }]);
+    s = watchReducer(s, q(1));
+    s = watchReducer(s, { type: "thinking", side: "guesser", turn: 2 });
+    s = watchReducer(s, { type: "thinking", side: "judge", turn: 2, text: "Paris" });
+    expect(liveTurns(s, false).map((t) => [t.turn, t.kind, t.text, t.answer, t.pending])).toEqual([
+      [1, "question", "Q1?", "yes", undefined],
+      [2, "guess", "Paris", null, "answer"],
+    ]);
+    expect(liveTurns(s, true)).toHaveLength(1);
+  });
+
+  it("keeps the question but drops the dots while paused", () => {
+    let s = watchReducer(emptyWatch(), { type: "thinking", side: "answerer", turn: 1, text: "Q1?" });
+    s = watchReducer(s, { type: "paused", reason: "key_invalid", turn: 1 });
+    expect(liveTurns(s, false)).toEqual([{ turn: 1, kind: "question", text: "Q1?", answer: null, pending: undefined }]);
+  });
+
+  it("picks up a stored article note", () => {
+    expect(turnViews([{ ...q(1), note: "Born in Cardiff." } as QuestionEvent])[0]!.note).toBe("Born in Cardiff.");
+    expect(turnViews([q(1)])[0]!.note).toBeUndefined();
+  });
+});
+
+describe("stripCells", () => {
+  it("marks used, wrong, correct and the current turn", () => {
+    const cells = stripCells(turnViews([q(1), g(2, false), q(3, "no")]), false);
+    expect(cells.slice(0, 5)).toEqual(["used", "miss", "used", "now", "empty"]);
+    expect(cells).toHaveLength(20);
+    const won = stripCells(turnViews([q(1), g(2, true)]), true);
+    expect(won.slice(0, 3)).toEqual(["used", "hit", "empty"]);
+    expect(won).not.toContain("now");
+  });
+
+  it("has no current turn once all twenty are used", () => {
+    const all = Array.from({ length: 20 }, (_, i) => q(i + 1));
+    expect(stripCells(turnViews(all), false)).toEqual(Array(20).fill("used"));
+  });
+});
+
+describe("statusText", () => {
+  const turns = turnViews([q(1), g(2, false), q(3)]);
+  it("counts what's left and the wrong guesses", () => {
+    expect(statusText(headStatus(turnViews([q(1)]), null))).toBe("19 left of 20");
+    expect(statusText(headStatus(turns, null))).toBe("17 left of 20 · ✗ 1 wrong");
+  });
+  it("says how it ended", () => {
+    expect(statusText(headStatus(turnViews([q(1)]), result("won", 20)))).toBe("✓ Got it in 20");
+    expect(statusText(headStatus(turns, result("lost", 20)))).toBe("Stumped");
+  });
+});
+
+describe("wikiUrl", () => {
+  it("links the title's article", () => {
+    expect(wikiUrl("Matthew Rhys")).toBe("https://en.wikipedia.org/wiki/Matthew_Rhys");
+    expect(wikiUrl("AC/DC")).toBe("https://en.wikipedia.org/wiki/AC%2FDC");
+    expect(wikiUrl("Pokémon (video game series)")).toBe("https://en.wikipedia.org/wiki/Pok%C3%A9mon_(video_game_series)");
   });
 });

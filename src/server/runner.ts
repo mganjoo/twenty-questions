@@ -232,7 +232,7 @@ export class GameRun {
     }
     let checkpoint: Omit<Paused, "at" | "problem"> | undefined = from;
     const turn = () => this.events.filter(isMove).length + 1;
-    const thinking = (side: Side | "judge") => this.emit({ type: "thinking", side, turn: turn() });
+    const thinking = (side: Side | "judge", text?: string) => this.emit({ type: "thinking", side, turn: turn(), ...(text === undefined ? {} : { text }) });
 
     return {
       // The last checkpoint, with usage as of now so calls since then still count.
@@ -252,8 +252,8 @@ export class GameRun {
           id: config.id,
           target,
           guesser: { next: (input, onNudge) => (thinking("guesser"), guesser.next(input, onNudge)) },
-          answerer: { answer: (q) => (thinking("answerer"), answerer.answer(q)), noteWrongGuess: (g) => answerer.noteWrongGuess(g) },
-          judge: { judge: (g) => (thinking("judge"), judge.judge(g)) },
+          answerer: { answer: (q) => (thinking("answerer", q), answerer.answer(q)), noteWrongGuess: (g) => answerer.noteWrongGuess(g) },
+          judge: { judge: (g) => (thinking("judge", g), judge.judge(g)) },
           guesserModel: config.guesser,
           answererModel: config.answerer,
           revealCategory: config.revealCategory,

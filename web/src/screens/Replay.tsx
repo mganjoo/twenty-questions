@@ -1,8 +1,9 @@
-import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import type { GameResult } from "../../../src/engine/types";
 import { modelName } from "../lib/clients";
-import { Back, Confetti, Exchange, Thinking, TurnTrack, categoryColor, categoryLabel } from "../ui";
+import { endLabel, turnViews } from "../lib/watch";
+import { Back, CategoryPill, Confetti, Thinking } from "../ui";
+import { EndCard, SecretPill, Turn, WatchHeader } from "../convo";
 
 const SPEEDS = [1, 2, 4];
 
@@ -33,41 +34,29 @@ export function Replay({ path }: { path: string }) {
   }, [shown]);
 
   if (!game) return <Thinking />;
-  const used = shown ? (events[shown - 1] as { turn: number }).turn : 0;
+  const turns = turnViews(events.slice(0, shown));
   const won = done && game.outcome === "won";
+  const end = endLabel(game);
 
   return (
-    <div>
+    <div className="watch">
       <Back to="#/leaderboard" />
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 12, flexWrap: "wrap" }}>
-        <h1>{modelName(game.guesser)}</h1>
-        <div className="chips">
-          <span className="chip" style={{ color: categoryColor(categoryLabel(game.target.category)), borderColor: `${categoryColor(categoryLabel(game.target.category))}66` }}>
-            {categoryLabel(game.target.category)}
-          </span>
-          <AnimatePresence>
-            {done && (
-              <motion.span className="chip on" initial={{ scale: 0 }} animate={{ scale: 1 }}>
-                {game.target.title}
-              </motion.span>
-            )}
-          </AnimatePresence>
-        </div>
-      </div>
-      <TurnTrack used={used} won={won} />
-      <div className="feed">
-        {events.slice(0, shown).map((e, i) => (
-          <Exchange key={i} e={e} showNotes={notes} />
+      <WatchHeader
+        guesser={modelName(game.guesser)}
+        answerer={modelName(game.answerer)}
+        turns={turns}
+        result={done ? game : null}
+        // The viewer didn't pick it, so the secret stays hidden until the end.
+        secret={done ? <SecretPill title={game.target.title} /> : <CategoryPill category={game.target.category} />}
+      />
+      <div className="convo">
+        {turns.map((t) => (
+          <Turn key={t.turn} t={t} reasons={notes} />
         ))}
-        {!done && playing && <Thinking />}
       </div>
-      {done && (
-        <motion.div className="result" initial={{ opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }}>
-          <div className={`big ${won ? "win" : "lose"}`}>{won ? `Got it in ${game.turnsUsed}` : "Stumped"}</div>
-        </motion.div>
-      )}
+      {done && <EndCard win={end.win} text={end.text} title={game.target.title} />}
       {won && <Confetti />}
-      <div className="controls">
+      <div className="replay-controls">
         {done ? (
           <button className="btn small" onClick={() => setShown(0)}>
             ↺

@@ -1,8 +1,6 @@
-import { AnimatePresence, motion } from "motion/react";
-import { useMemo, useState } from "react";
-import { ANSWER_TEXT, MAX_TURNS, type Answer } from "../../src/engine/rules";
-import { CATEGORIES, type Category, type GameEvent } from "../../src/engine/types";
-import { parseReasoning } from "./reasoning";
+import { motion } from "motion/react";
+import { useMemo } from "react";
+import { CATEGORIES, type Category } from "../../src/engine/types";
 
 export const CATEGORY_COLORS: Record<Category, string> = {
   animal: "#3fe0a0",
@@ -67,102 +65,12 @@ export function Sky() {
   );
 }
 
-export function TurnTrack({ used, won }: { used: number; won?: boolean }) {
-  return (
-    <div className="track">
-      {Array.from({ length: MAX_TURNS }, (_, i) => (
-        <motion.div
-          key={i}
-          className="pip"
-          animate={{
-            background: i < used ? (won && i === used - 1 ? "#3fe0a0" : i >= 15 ? "#ff8bd0" : "#7c6cff") : "rgba(255,255,255,0.1)",
-            scaleY: i === used - 1 ? [1, 1.9, 1] : 1,
-          }}
-          transition={{ duration: 0.4 }}
-        />
-      ))}
-    </div>
-  );
-}
-
-export const AnswerStamp = ({ a }: { a: Answer }) => (
-  <motion.div
-    className={`stamp a-${a}`}
-    initial={{ scale: 2.2, opacity: 0, rotate: -12 }}
-    animate={{ scale: 1, opacity: 1, rotate: 0 }}
-    transition={{ type: "spring", stiffness: 420, damping: 18 }}
-  >
-    {ANSWER_TEXT[a] ?? a.replace(/_/g, " ")}
-  </motion.div>
-);
-
 export function Thinking() {
   return (
     <motion.div className="thinking" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
       {[0, 1, 2].map((i) => (
         <motion.span key={i} animate={{ y: [0, -7, 0], opacity: [0.4, 1, 0.4] }} transition={{ duration: 0.9, repeat: Infinity, delay: i * 0.15 }} />
       ))}
-    </motion.div>
-  );
-}
-
-function Reasoning({ text }: { text: string }) {
-  return (
-    <div className="note-block">
-      {parseReasoning(text).map((section, i) => (
-        <div key={i} className="note-section">
-          {section.title && <div className="note-title">{section.title}</div>}
-          {section.paragraphs.map((para, j) => (
-            <p key={j}>{para}</p>
-          ))}
-        </div>
-      ))}
-    </div>
-  );
-}
-
-const Brain = () => <span style={{ fontSize: 14 }}>💭</span>;
-
-// showReason puts the answerer's reason under the exchange instead of behind the 💭 toggle.
-export function Exchange({ e, showNotes, showReason }: { e: GameEvent; showNotes?: boolean; showReason?: boolean }) {
-  const [open, setOpen] = useState(false);
-  if (e.type === "nudge") return null;
-  const note = e.type === "question" ? e.reason : "";
-  const thinking = e.guesserReasoning;
-  return (
-    <motion.div layout initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} transition={{ type: "spring", stiffness: 260, damping: 26 }}>
-      <div className="exchange">
-        <div className="turn-no">{e.turn}</div>
-        <div className={`bubble ${e.type === "guess" ? "guess" : ""}`}>{e.type === "question" ? e.question : e.guess}</div>
-        {e.type === "question" ? (
-          <AnswerStamp a={e.answer} />
-        ) : (
-          <motion.div className={`stamp ${e.correct ? "a-yes" : "a-no"}`} initial={{ rotateY: 90 }} animate={{ rotateY: 0 }} transition={{ duration: 0.45 }}>
-            {e.correct ? "✓" : "✗"}
-          </motion.div>
-        )}
-        {thinking || (showNotes && note) ? (
-          <button className={`icon-btn ${open ? "on" : ""}`} onClick={() => setOpen(!open)} aria-label="reasoning">
-            <Brain />
-          </button>
-        ) : (
-          <div style={{ width: 30 }} />
-        )}
-      </div>
-      {showReason && note && <div className="reason">{note}</div>}
-      <AnimatePresence>
-        {open && (
-          <motion.div className="note" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }}>
-            {thinking && <Reasoning text={thinking} />}
-            {showNotes && note && (
-              <div className="note-block">
-                <div className="note-label">📖 Answerer</div>
-                <p>{note}</p>
-              </div>
-            )}
-          </motion.div>
-        )}
-      </AnimatePresence>
     </motion.div>
   );
 }
