@@ -20,6 +20,9 @@ export const searchPlaceholder = (c: Category, locked: boolean) => (locked ? "Co
 /** "No animals match “tig”". */
 export const noMatches = (c: Category, q: string) => `No ${PLURAL[c]} match “${q.trim()}”`;
 
+/** Shown under the "No … match" line when the Why? button is opened. */
+export const WHY_NO_MATCH = "Things come from English Wikipedia for now, so every answer can be checked against the same article.";
+
 /** What Home's picker holds: the picked category and the search text. */
 export type HomePick = { category: Category | null; q: string };
 

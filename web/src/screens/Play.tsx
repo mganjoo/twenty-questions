@@ -10,10 +10,26 @@ import { EndCard, ReportError, SecretPill, Turn, WatchHeader } from "../convo";
 import type { Category } from "../../../src/engine/types";
 import type { GameView, PauseReason } from "../../../src/server/events";
 import { Home } from "./Home";
-import { hitsView, searchPlaceholder } from "../lib/categories";
+import { WHY_NO_MATCH, hitsView, searchPlaceholder } from "../lib/categories";
 import { ModelPicker } from "./ModelPicker";
 import { homeUrl, pairHome, parseHome, type HomeState } from "../lib/homeRoute";
 import { navigate } from "../lib/nav";
+
+/** The "No … match" line, with a Why? that expands inline. Remounted (collapsed) on each new query. */
+function EmptyHits({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="hits-empty">
+      <p>
+        {text}{" "}
+        <button type="button" className="why-btn" aria-expanded={open} onClick={() => setOpen(!open)}>
+          Why?
+        </button>
+      </p>
+      {open && <p className="why-note">{WHY_NO_MATCH}</p>}
+    </div>
+  );
+}
 
 const KEY_NOTES: Record<KeyNote, { text: string; bad: boolean }> = {
   needs_limit: { text: "The key needs a spending limit and an expiry.", bad: false },
@@ -141,7 +157,7 @@ function Pick({
         <Thinking />
       </div>
     ) : view.kind === "empty" ? (
-      <p className="hits-empty">{view.text}</p>
+      <EmptyHits key={q} text={view.text} />
     ) : view.kind === "failed" ? (
       <p className="hits-empty">Search isn't working right now.</p>
     ) : null;

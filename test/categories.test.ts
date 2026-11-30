@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CATEGORIES, type Category } from "../src/engine/types";
-import { ALPHABETICAL, hitsView, noMatches, pickCategory, searchPlaceholder, withArticle } from "../web/src/lib/categories";
+import { ALPHABETICAL, WHY_NO_MATCH, hitsView, noMatches, pickCategory, searchPlaceholder, withArticle } from "../web/src/lib/categories";
 
 const hit = (title: string) => ({ title });
 
@@ -34,6 +34,10 @@ describe("Home categories", () => {
       place: "No places match “tig”",
     };
     for (const c of CATEGORIES) expect(noMatches(c, " tig ")).toBe(want[c]);
+  });
+
+  it("explains the Wikipedia-only source in one plain sentence", () => {
+    expect(WHY_NO_MATCH).toBe("Things come from English Wikipedia for now, so every answer can be checked against the same article.");
   });
 
   it("swapping category clears the search", () => {
