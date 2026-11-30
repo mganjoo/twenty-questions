@@ -26,6 +26,33 @@ export interface GameStats {
   stumped: number;
 }
 
+// Site-wide numbers for /stats. Same rule as stats(): only won and lost games count.
+export interface ModelStats {
+  model: string;
+  games: number;
+  won: number;
+  stumped: number;
+  avgTurnsOnWins: number | null;
+}
+
+export interface SiteStats {
+  played: number;
+  stumped: number;
+  avgTurnsOnWins: number | null;
+  guessers: ModelStats[];
+  answerers: ModelStats[];
+}
+
+export interface StumpedGame {
+  id: string;
+  title: string;
+  category: string;
+  guesser: string;
+  finished_at: string;
+}
+
+export const STUMPED_PAGE = 20;
+
 export interface GameRow {
   id: string;
   finished_at: string;
@@ -228,4 +255,43 @@ export class D1Archive implements Archive {
       .first<{ played: number; stumped: number }>();
     return { played: Number(row?.played ?? 0), stumped: Number(row?.stumped ?? 0) };
   }
+
+  async siteStats(): Promise<SiteStats> {
+    await this.schema();
+    const played = "outcome IN ('won', 'lost')";
+    const agg = "COUNT(*) AS games, COALESCE(SUM(outcome = 'won'), 0) AS won, COALESCE(SUM(outcome = 'lost'), 0) AS stumped, AVG(CASE WHEN outcome = 'won' THEN turns_used END) AS avgTurnsOnWins";
+    const by = (col: "guesser" | "answerer") =>
+      this.db
+        .prepare(`SELECT ${col} AS model, ${agg} FROM games WHERE ${played} GROUP BY ${col} ORDER BY CAST(won AS REAL) / games DESC, games DESC, model`)
+        .all<ModelStats>()
+        .then((r) => r.results.map(modelStats));
+    const [total, guessers, answerers] = await Promise.all([
+      this.db.prepare(`SELECT ${agg} FROM games WHERE ${played}`).first<ModelStats>(),
+      by("guesser"),
+      by("answerer"),
+    ]);
+    const t = modelStats({ ...total!, model: "" });
+    return { played: t.games, stumped: t.stumped, avgTurnsOnWins: t.avgTurnsOnWins, guessers, answerers };
+  }
+
+  // Lost games, newest first, STUMPED_PAGE at a time. `more` says whether an older page exists.
+  async stumped(before?: string): Promise<{ games: StumpedGame[]; more: boolean }> {
+    await this.schema();
+    const { results } = await this.db
+      .prepare(
+        `SELECT id, target_title AS title, category, guesser, finished_at FROM games
+         WHERE outcome = 'lost' ${before ? "AND finished_at < ?" : ""} ORDER BY finished_at DESC LIMIT ${STUMPED_PAGE + 1}`,
+      )
+      .bind(...(before ? [before] : []))
+      .all<StumpedGame>();
+    return { games: results.slice(0, STUMPED_PAGE), more: results.length > STUMPED_PAGE };
+  }
 }
+
+const modelStats = (r: ModelStats): ModelStats => ({
+  model: r.model,
+  games: Number(r.games ?? 0),
+  won: Number(r.won ?? 0),
+  stumped: Number(r.stumped ?? 0),
+  avgTurnsOnWins: r.avgTurnsOnWins == null ? null : Number(r.avgTurnsOnWins),
+});

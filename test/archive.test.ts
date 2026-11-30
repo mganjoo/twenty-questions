@@ -1,4 +1,3 @@
-import { DatabaseSync } from "node:sqlite";
 import { Sealer } from "../src/auth/seal";
 import { describe, expect, it } from "vitest";
 import type { JevClient } from "../src/engine/jev";
@@ -6,44 +5,10 @@ import { ModelError, UnavailableError } from "../src/engine/openrouter";
 import { emptyUsage } from "../src/engine/types";
 import { handleApi } from "../src/relay/handler";
 import { Caps } from "../src/relay/caps";
-import { D1Archive, type GameRow, type SqlDb, type SqlStatement } from "../src/server/archive";
+import { D1Archive } from "../src/server/archive";
 import { reportSnapshot } from "../src/server/feedback";
 import { type GameConfig, GameRun } from "../src/server/runner";
-import { MemoryStore, ScriptedClient, reply, toolCall } from "./helpers";
-
-// D1's prepare/bind/run/batch over Node's built-in SQLite.
-class LocalD1 implements SqlDb {
-  readonly sqlite = new DatabaseSync(":memory:");
-  fail = false;
-  prepare(sql: string): SqlStatement {
-    const db = this;
-    const stmt = (values: unknown[]): SqlStatement => ({
-      bind: (...v) => stmt(v),
-      async run() {
-        if (db.fail) throw new Error("D1_ERROR: database unavailable");
-        return db.sqlite.prepare(sql).run(...(values as never[]));
-      },
-      async first<T>() {
-        if (db.fail) throw new Error("D1_ERROR: database unavailable");
-        return (db.sqlite.prepare(sql).get(...(values as never[])) ?? null) as T | null;
-      },
-      async all<T>() {
-        if (db.fail) throw new Error("D1_ERROR: database unavailable");
-        return { results: db.sqlite.prepare(sql).all(...(values as never[])) as T[] };
-      },
-    });
-    return stmt([]);
-  }
-  async batch(statements: SqlStatement[]) {
-    for (const s of statements) await s.run();
-  }
-  transcripts(): Array<{ game_id: string; json: string }> {
-    return this.sqlite.prepare("SELECT * FROM transcripts").all() as never;
-  }
-  rows(): GameRow[] {
-    return this.sqlite.prepare("SELECT * FROM games").all() as unknown as GameRow[];
-  }
-}
+import { LocalD1, MemoryStore, ScriptedClient, reply, toolCall } from "./helpers";
 
 const jev: JevClient = {
   async decide(_s, questions) {

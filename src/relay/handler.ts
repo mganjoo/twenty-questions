@@ -2,7 +2,7 @@ import { type AuthDeps, type Session, handleAuth, readSession } from "../auth/se
 import type { JevClient } from "../engine/jev";
 import { classifyCategory, classifyMany } from "../engine/judge";
 import { fetchArticle, fetchRedirects, resolveTitle } from "../engine/wiki";
-import type { DebugGame, GameListing, GameStats, ThingListing } from "../server/archive";
+import type { DebugGame, GameListing, GameStats, SiteStats, StumpedGame, ThingListing } from "../server/archive";
 import { MAX_REPORT_CHARS, type FeedbackKind, type FeedbackRow, type ReportSource, reportSnapshot } from "../server/feedback";
 import type { GameConfig } from "../server/runner";
 import type { GameView } from "../server/events";
@@ -47,6 +47,12 @@ export interface FeedbackApi {
   add(r: { gameId: string; turn: number | null; kind: FeedbackKind; text: string; snapshot: unknown }): Promise<unknown>;
 }
 
+// The public /stats page: games played on the site, nothing about who played them.
+export interface SiteStatsApi {
+  stats(): Promise<SiteStats>;
+  stumped(before?: string): Promise<{ games: StumpedGame[]; more: boolean }>;
+}
+
 export interface RelayDeps {
   caps: CapsApi;
   games: GamesApi;
@@ -54,6 +60,7 @@ export interface RelayDeps {
   // Unset when the session secret isn't configured: then nobody can connect.
   auth?: AuthDeps;
   stats?: (title: string) => Promise<GameStats>;
+  site?: SiteStatsApi;
   debug?: DebugApi;
   feedback?: FeedbackApi;
   // Owner hashes (see Session) allowed into /api/debug/*. Empty locks it to everyone.
@@ -175,6 +182,20 @@ async function gameStats(title: string, d: RelayDeps): Promise<Response> {
   });
 }
 
+const cached = (data: unknown) =>
+  new Response(JSON.stringify(data), { headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=60" } });
+
+async function siteStats(url: URL, d: RelayDeps): Promise<Response | null> {
+  if (url.pathname === "/api/stats/site") {
+    return cached(d.site ? await d.site.stats() : { played: 0, stumped: 0, avgTurnsOnWins: null, guessers: [], answerers: [] });
+  }
+  if (url.pathname === "/api/stats/stumped") {
+    const before = url.searchParams.get("before")?.slice(0, 40) || undefined;
+    return cached(d.site ? await d.site.stumped(before) : { games: [], more: false });
+  }
+  return null;
+}
+
 const DEBUG_GAME = /^\/api\/debug\/games\/([\w-]{1,64})$/;
 
 // The debug routes answer only to signed-in owners on the list. A session whose
@@ -212,6 +233,7 @@ export async function handleApi(req: Request, visitor: string, d: RelayDeps): Pr
   }
   if (req.method === "GET" && path === "/api/free/status") return json(200, await d.caps.status(visitor));
   if (req.method === "GET" && path === "/api/stats") return gameStats(new URL(req.url).searchParams.get("title") ?? "", d);
+  if (req.method === "GET" && path.startsWith("/api/stats/")) return (await siteStats(new URL(req.url), d)) ?? json(404, { error: "not_found" });
   if (path.startsWith("/api/debug/")) {
     const res = (await debugGate(req, d)) ?? (req.method !== "GET" ? json(405, { error: "method" }) : d.debug && (await debugApi(new URL(req.url), d.debug))) ?? json(404, { error: "not_found" });
     res.headers.set("Cache-Control", "no-store");

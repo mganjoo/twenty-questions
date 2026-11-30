@@ -1,6 +1,8 @@
 import { MODELS } from "../../../src/engine/models";
 import type { Category } from "../../../src/engine/types";
+import type { SiteStats, StumpedGame } from "../../../src/server/archive";
 
+export type { ModelStats, SiteStats, StumpedGame } from "../../../src/server/archive";
 export { FREE_PAIR, MODELS, isFreePair, isModel, type Pair } from "../../../src/engine/models";
 
 export const modelName = (id: string) => MODELS.find((m) => m.id === id)?.name ?? id.split("/").pop()!;
@@ -47,4 +49,24 @@ export function statsLine(s: Stats | null): string | null {
   if (!s || s.played <= 0) return null;
   const stumped = s.stumped <= 0 ? "" : ` · stumped ${s.stumped === 1 ? "once" : s.stumped}`;
   return `Played ${times(s.played)}${stumped}`;
+}
+
+/** Games played on the site, for /stats. Null on failure. */
+export async function fetchSiteStats(): Promise<SiteStats | null> {
+  try {
+    const r = await fetch("/api/stats/site");
+    return r.ok ? await r.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Lost games, newest first, the page before `before` (a finished_at). Null on failure. */
+export async function fetchStumped(before?: string): Promise<{ games: StumpedGame[]; more: boolean } | null> {
+  try {
+    const r = await fetch(`/api/stats/stumped${before ? `?before=${encodeURIComponent(before)}` : ""}`);
+    return r.ok ? await r.json() : null;
+  } catch {
+    return null;
+  }
 }

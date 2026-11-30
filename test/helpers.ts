@@ -1,5 +1,7 @@
+import { DatabaseSync } from "node:sqlite";
 import type { ChatClient, ChatRequest, ChatResponse, ToolCall } from "../src/engine/openrouter";
 import { emptyUsage } from "../src/engine/types";
+import type { GameRow, SqlDb, SqlStatement } from "../src/server/archive";
 import type { RunnerStore } from "../src/server/runner";
 
 let n = 0;
@@ -37,5 +39,39 @@ export class MemoryStore implements RunnerStore {
   async list<T>(prefix: string) {
     const keys = [...this.data.keys()].filter((k) => k.startsWith(prefix)).sort();
     return new Map(keys.map((k) => [k, structuredClone(this.data.get(k)) as T]));
+  }
+}
+
+// D1's prepare/bind/run/batch over Node's built-in SQLite.
+export class LocalD1 implements SqlDb {
+  readonly sqlite = new DatabaseSync(":memory:");
+  fail = false;
+  prepare(sql: string): SqlStatement {
+    const db = this;
+    const stmt = (values: unknown[]): SqlStatement => ({
+      bind: (...v) => stmt(v),
+      async run() {
+        if (db.fail) throw new Error("D1_ERROR: database unavailable");
+        return db.sqlite.prepare(sql).run(...(values as never[]));
+      },
+      async first<T>() {
+        if (db.fail) throw new Error("D1_ERROR: database unavailable");
+        return (db.sqlite.prepare(sql).get(...(values as never[])) ?? null) as T | null;
+      },
+      async all<T>() {
+        if (db.fail) throw new Error("D1_ERROR: database unavailable");
+        return { results: db.sqlite.prepare(sql).all(...(values as never[])) as T[] };
+      },
+    });
+    return stmt([]);
+  }
+  async batch(statements: SqlStatement[]) {
+    for (const s of statements) await s.run();
+  }
+  transcripts(): Array<{ game_id: string; json: string }> {
+    return this.sqlite.prepare("SELECT * FROM transcripts").all() as never;
+  }
+  rows(): GameRow[] {
+    return this.sqlite.prepare("SELECT * FROM games").all() as unknown as GameRow[];
   }
 }

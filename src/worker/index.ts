@@ -194,6 +194,7 @@ async function api(req: Request, env: Env): Promise<Response> {
       jev: jevFor(env),
       auth: await authFor(env, req),
       stats: (title) => archiveFor(env).stats(title),
+      site: { stats: () => archiveFor(env).siteStats(), stumped: (before) => archiveFor(env).stumped(before) },
       debug: archiveFor(env),
       feedback: {
         source: async (id) => (await env.GAMES.getByName(id).reportSource()) ?? (await archiveFor(env).reportSource(id)),
@@ -220,7 +221,7 @@ export default {
     const path = new URL(req.url).pathname;
     if (!path.startsWith("/api/")) return env.ASSETS.fetch(req);
     // Stats are the same for everyone: serve them from the edge cache for a minute.
-    const cacheable = req.method === "GET" && path === "/api/stats";
+    const cacheable = req.method === "GET" && (path === "/api/stats" || path === "/api/stats/site" || path === "/api/stats/stumped");
     if (cacheable) {
       const hit = await caches.default.match(req);
       if (hit) return hit;
