@@ -96,24 +96,11 @@ export interface SearchHit {
   thumbnail?: string;
 }
 
-// Folds case, accents and punctuation so a query can be compared with a title.
-const fold = (s: string) =>
-  s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/['()ʼ,–-]/g, " ").replace(/\s+/g, " ").trim();
-
-// True when the query starts the title, or starts a later word in it.
-export function titleMatches(query: string, title: string): boolean {
-  const q = fold(query);
-  if (!q) return false;
-  const t = fold(title);
-  return t.startsWith(q) || t.includes(` ${q}`);
-}
-
 export async function searchArticles(query: string, fetchFn: Fetch = fetch, limit = 6): Promise<SearchHit[]> {
   if (!query.trim()) return [];
-  // Over-fetch: redirects and fuzzy matches are filtered out below.
   const data = await getJson(
     apiUrl({
-      action: "query", generator: "prefixsearch", gpssearch: query, gpslimit: String(limit * 3), redirects: "1",
+      action: "query", generator: "prefixsearch", gpssearch: query, gpslimit: String(limit), redirects: "1",
       prop: "description|pageimages", piprop: "thumbnail", pithumbsize: "120",
     }),
     fetchFn,
@@ -121,8 +108,6 @@ export async function searchArticles(query: string, fetchFn: Fetch = fetch, limi
   const pages: any[] = data.query?.pages ?? [];
   return pages
     .sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
-    .filter((p) => titleMatches(query, p.title ?? ""))
     .filter((p) => !/disambiguation/i.test(p.description ?? ""))
-    .slice(0, limit)
     .map((p) => ({ title: p.title, description: p.description ?? "", thumbnail: p.thumbnail?.source }));
 }
