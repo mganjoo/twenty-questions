@@ -22,15 +22,18 @@ function Tile({ category, from, onClick, picked }: { category: Category; from: n
       className={`tile-slot ${picked ? "picked-tile" : ""}`}
       aria-label={picked ? `Clear ${category}` : undefined}
       onClick={onClick}
-      initial="rest"
+      initial="from"
       animate="rest"
       whileHover={picked ? undefined : "hover"}
       whileFocus={picked ? undefined : "hover"}
     >
       <motion.span
         className="tile-tilt"
-        initial={{ rotate: from }}
-        variants={{ rest: { rotate: rest, scale: 1 }, hover: { rotate: 0, scale: 1.08 } }}
+        variants={{ from: { rotate: from, scale: 1 }, rest: { rotate: rest, scale: 1 }, hover: { rotate: 0, scale: 1.08 } }}
+        // The picked tile doesn't hover, so it runs its own mount animation. Inheriting it isn't enough:
+        // in a production build the shared-layout swap leaves the inherited one unplayed and the pill tilted.
+        initial={picked ? "from" : undefined}
+        animate={picked ? "rest" : undefined}
         transition={{ duration: 0.22, ease: [0.2, 0.8, 0.2, 1] }}
       >
         <span
