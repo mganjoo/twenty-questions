@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { InfraError, KeyError, ModelError, OpenRouterClient, buildBody } from "../src/engine/openrouter";
+import { InfraError, KeyError, ModelError, OpenRouterClient, type RetryInfo, UnavailableError, buildBody, retryAfterMs } from "../src/engine/openrouter";
 import { providerFor } from "../src/engine/providers";
 
 const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
@@ -79,6 +79,105 @@ describe("OpenRouterClient", () => {
     await expect(client(bad.fn).chat(req)).rejects.toBeInstanceOf(ModelError);
     const refused = fakeFetch([ok({ choices: [{ finish_reason: "stop", native_finish_reason: "refusal", message: {} }] })]);
     await expect(client(refused.fn).chat(req)).rejects.toBeInstanceOf(ModelError);
+  });
+});
+
+// A live game's client on a fake clock: sleeping moves the clock on, and each
+// response takes no time.
+function patient(responses: Array<Response | Error>, random = 0.5) {
+  const { fn, sent } = fakeFetch(responses);
+  let t = 0;
+  const waits: number[] = [];
+  const c = new OpenRouterClient({
+    apiKey: "sk-secret",
+    fetch: fn,
+    patienceMs: 120_000,
+    now: () => t,
+    random: () => random,
+    sleep: async (ms) => {
+      waits.push(ms);
+      t += ms;
+    },
+  });
+  return { c, sent, waits, elapsed: () => t };
+}
+const down = (n: number, init: ResponseInit = { status: 503 }, body = "down") => Array.from({ length: n }, () => new Response(body, init));
+
+describe("a live game's patience", () => {
+  it("backs off 2, 4, 8, 16, then 30 s, for about two minutes, then gives up as unavailable", async () => {
+    const p = patient(down(20));
+    const e = await p.c.chat(req).catch((e) => e);
+    expect(e).toBeInstanceOf(UnavailableError);
+    expect(e).toBeInstanceOf(InfraError);
+    expect(p.waits).toEqual([2000, 4000, 8000, 16000, 30000, 30000, 30000]);
+    expect(p.elapsed()).toBe(120_000);
+    expect(e.attempts).toHaveLength(8);
+    expect(e.attempts[0]).toEqual({ status: "503", body: "down" });
+  });
+
+  it("jitters the waits and doesn't wait past the patience", async () => {
+    const p = patient(down(20), 1);
+    await p.c.chat(req).catch(() => {});
+    expect(p.waits.slice(0, 4)).toEqual([2400, 4800, 9600, 19200]);
+    expect(p.elapsed()).toBeLessThanOrEqual(120_000);
+    const low = patient(down(20), 0);
+    await low.c.chat(req).catch(() => {});
+    expect(low.waits.slice(0, 2)).toEqual([1600, 3200]);
+  });
+
+  it("retries everything passing: rate limits, server and network errors, empty replies, 5xx provider errors", async () => {
+    const p = patient([
+      new Response("slow", { status: 429 }),
+      new TypeError("socket hang up"),
+      ok({ choices: [] }),
+      ok({ error: { code: 502, message: "upstream" } }),
+      ok({ error: { message: "no code" } }),
+      ok(completion),
+    ]);
+    expect((await p.c.chat(req)).message.content).toBe("Yes");
+    expect(p.waits).toHaveLength(5);
+  });
+
+  it("honours Retry-After, capped at 30 s", async () => {
+    const p = patient([new Response("", { status: 429, headers: { "Retry-After": "7" } }), new Response("", { status: 503, headers: { "Retry-After": "300" } }), ok(completion)]);
+    await p.c.chat(req);
+    expect(p.waits).toEqual([7000, 30000]);
+    expect(retryAfterMs("Wed, 21 Oct 2026 07:28:10 GMT", Date.parse("Wed, 21 Oct 2026 07:28:00 GMT"))).toBe(10_000);
+    expect(retryAfterMs("soon", 0)).toBeNull();
+    expect(retryAfterMs(null, 0)).toBeNull();
+  });
+
+  it("says before each wait that it's trying again", async () => {
+    const seen: RetryInfo[] = [];
+    const p = patient([...down(2), ok(completion)]);
+    await p.c.chat(req, undefined, (r) => seen.push(r));
+    expect(seen).toEqual([
+      { attempt: 1, waitMs: 2000 },
+      { attempt: 2, waitMs: 4000 },
+    ]);
+  });
+
+  it("still moves a rate-limited flex call to standard at once", async () => {
+    const tiers = { order: ["openai/flex", "openai"], allow_fallbacks: false };
+    const p = patient([new Response("busy", { status: 429 }), ok(completion)]);
+    await p.c.chat({ ...req, provider: tiers });
+    expect(p.waits).toEqual([]);
+    expect(JSON.parse(p.sent[1]!.body as string).provider.order).toEqual(["openai"]);
+  });
+
+  it("doesn't retry bad requests or key problems", async () => {
+    const bad = patient([new Response("bad tool", { status: 400 })]);
+    await expect(bad.c.chat(req)).rejects.toBeInstanceOf(ModelError);
+    const key = patient([Response.json({ error: { code: 402, message: "Insufficient credits" } }, { status: 402 })]);
+    await expect(key.c.chat(req)).rejects.toBeInstanceOf(KeyError);
+    expect(bad.waits.length + key.waits.length).toBe(0);
+  });
+
+  it("keeps the key out of error text even if the upstream echoes it", async () => {
+    const p = patient(down(20, { status: 500 }, "bad auth header Bearer sk-secret"));
+    const e = await p.c.chat(req).catch((e) => e);
+    expect(JSON.stringify(e.attempts) + e.message).not.toContain("sk-secret");
+    expect(e.attempts[0].body).toBe("bad auth header Bearer [key]");
   });
 });
 

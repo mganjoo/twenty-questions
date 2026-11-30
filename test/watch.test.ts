@@ -60,6 +60,22 @@ describe("liveTurns", () => {
     expect(liveTurns(s, false)).toEqual([{ turn: 1, kind: "question", text: "Q1?", answer: null, pending: undefined }]);
   });
 
+  it("marks the waiting side as retrying until its call gets through", () => {
+    let s = watchReducer(emptyWatch(), { type: "thinking", side: "guesser", turn: 1 });
+    s = watchReducer(s, { type: "retrying", side: "guesser", turn: 1, attempt: 1, seconds: 2 });
+    expect(liveTurns(s, false)[0]).toMatchObject({ pending: "question", retrying: true });
+    s = watchReducer(s, { type: "thinking", side: "guesser", turn: 1 });
+    expect(liveTurns(s, false)[0]!.retrying).toBeUndefined();
+
+    s = watchReducer(s, { type: "thinking", side: "answerer", turn: 1, text: "Q1?" });
+    s = watchReducer(s, { type: "retrying", side: "answerer", turn: 1, attempt: 3, seconds: 8 });
+    expect(liveTurns(s, false)[0]).toMatchObject({ text: "Q1?", pending: "answer", retrying: true });
+    expect(liveTurns(watchReducer(s, q(1)), false)[0]!.retrying).toBeUndefined();
+    const paused = watchReducer(s, { type: "paused", reason: "model_unavailable", turn: 1 });
+    expect(paused.paused).toBe("model_unavailable");
+    expect(liveTurns(paused, false)[0]!.retrying).toBeUndefined();
+  });
+
   it("picks up a stored article note", () => {
     expect(turnViews([{ ...q(1), note: "Born in Cardiff." } as QuestionEvent])[0]!.note).toBe("Born in Cardiff.");
     expect(turnViews([q(1)])[0]!.note).toBeUndefined();

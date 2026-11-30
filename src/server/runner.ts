@@ -4,13 +4,13 @@ import { type PlayState, play } from "../engine/game";
 import { type GuesserSnapshot, LlmGuesser } from "../engine/guesser";
 import type { JevClient } from "../engine/jev";
 import { JevJudge } from "../engine/judge";
-import { type ChatClient, type ChatRequest, InfraError, KeyError, type KeyProblem } from "../engine/openrouter";
+import { type ChatClient, type ChatRequest, InfraError, KeyError, type RetryInfo, UnavailableError } from "../engine/openrouter";
 import { providerFor } from "../engine/providers";
 import { writeNote } from "../engine/notes";
 import { wantsRecap, writeRecap } from "../engine/recap";
 import { firstParagraph } from "../engine/wiki";
 import { type Category, type GameEvent, type GameResult, type QuestionEvent, type Side, type Usage, addUsage, emptyUsage } from "../engine/types";
-import type { NoteEvent, StreamEvent } from "./events";
+import type { NoteEvent, PauseReason, StreamEvent } from "./events";
 
 type Awaitable<T> = T | Promise<T>;
 
@@ -63,13 +63,14 @@ export interface RunnerStore {
 }
 
 // pending → running → done, or running → paused (the player's key stopped
-// working) → resuming (a new or topped-up key came in) → running.
+// working, or a model stayed unavailable) → resuming (the player asked to carry
+// on, with a new or topped-up key on their own games) → running.
 type Status = "pending" | "running" | "paused" | "resuming" | "done";
 
 // Everything needed to carry on a paused game, minus the key.
 interface Paused {
   at: number;
-  problem: KeyProblem;
+  problem: PauseReason;
   play: PlayState;
   guesser: GuesserSnapshot;
   answerer: AnswererSnapshot;
@@ -82,21 +83,41 @@ const GAME_TIMEOUT_MS = 12 * 60_000;
 const HEARTBEAT_MS = 15_000;
 const eventKey = (seq: number) => `e:${String(seq).padStart(5, "0")}`;
 
+type CallSide = Side | "notes" | "recap";
+interface CallHooks {
+  retrying?: (side: CallSide, r: RetryInfo) => void;
+  // A call that had to be retried got through.
+  recovered?: (side: CallSide) => void;
+  gaveUp?: (side: CallSide, model: string, e: UnavailableError) => void;
+}
+
 class MeteredClient implements ChatClient {
   constructor(
     private readonly inner: ChatClient,
-    private readonly side: Side | "notes" | "recap",
+    private readonly side: CallSide,
     private readonly cap: number,
     private readonly budget?: Budget,
     private calls = 0,
+    private readonly hooks: CallHooks = {},
   ) {}
 
   async chat(req: ChatRequest, signal?: AbortSignal) {
     if (++this.calls > this.cap) throw new InfraError(`${this.side} went over ${this.cap} calls`);
     if (this.budget && !(await this.budget.budgetLeft())) throw new InfraError("free games are out of budget for today");
-    const res = await this.inner.chat({ ...req, provider: req.provider ?? providerFor(req.model) }, signal);
-    if (this.budget) await this.budget.addCost(res.usage.cost);
-    return res;
+    let retried = false;
+    const onRetry = (r: RetryInfo) => {
+      retried = true;
+      this.hooks.retrying?.(this.side, r);
+    };
+    try {
+      const res = await this.inner.chat({ ...req, provider: req.provider ?? providerFor(req.model) }, signal, onRetry);
+      if (retried) this.hooks.recovered?.(this.side);
+      if (this.budget) await this.budget.addCost(res.usage.cost);
+      return res;
+    } catch (e) {
+      if (e instanceof UnavailableError) this.hooks.gaveUp?.(this.side, req.model, e);
+      throw e;
+    }
   }
 }
 
@@ -107,6 +128,14 @@ const meteredJev = (jev: JevClient, budget?: Budget): JevClient => ({
     return res;
   },
 });
+
+// Why a game stops to wait instead of ending, if it does. Free games run on the
+// site's key, so only a model outage pauses them.
+function pauseReason(config: GameConfig, e: unknown): PauseReason | null {
+  if (e instanceof UnavailableError) return "model_unavailable";
+  if (e instanceof KeyError && config.payer.kind === "user") return e.problem;
+  return null;
+}
 
 const isMove = (e: StreamEvent): e is Extract<GameEvent, { turn: number }> => e.type === "question" || e.type === "guess";
 const isNote = (e: StreamEvent): e is NoteEvent => e.type === "note";
@@ -147,7 +176,10 @@ export class GameRun {
   }
 
   private async finish(config: GameConfig, result: GameResult, recap?: Recapper) {
-    result = this.withNotes(result);
+    // The full reason goes to the Worker log; the public one may be cut short.
+    if (result.outcome === "error" || result.outcome === "forfeit")
+      console.error("game ended", { game: config.id, outcome: result.outcome, forfeitBy: result.forfeitBy, turn: result.turnsUsed, guesser: config.guesser, answerer: config.answerer, reason: result.reason });
+    result = this.withNotes(this.redact(config, result));
     const recapping = !!recap && wantsRecap(result);
     this.emit({ type: "result", result, ...(recapping ? { recap: "pending" as const } : {}) });
     await Promise.all(this.writes);
@@ -196,18 +228,21 @@ export class GameRun {
       if (status === "resuming") this.emit({ type: "resumed" });
       const session = this.session(config, deps, status === "resuming" ? paused : undefined);
       try {
-        await this.finish(config, this.redact(config, await session.play()), session.recap);
+        await this.finish(config, await session.play(), session.recap);
       } catch (e) {
         await session.settle();
-        if (!(e instanceof KeyError) || config.payer.kind !== "user") {
-          await this.finish(config, this.redact(config, this.abandoned(config, `unexpected: ${(e as Error).stack ?? e}`, session.saved())));
+        const reason = pauseReason(config, e);
+        if (!reason) {
+          await this.finish(config, this.abandoned(config, `unexpected: ${(e as Error).stack ?? e}`, session.saved()));
           return;
         }
         const saved = session.saved()!;
         // A resume that got nowhere keeps the first pause's clock, so the hour can't be stretched.
         const stuck = status === "resuming" && paused && saved.play.events.length === paused.play.events.length;
-        const p = { ...saved, at: stuck ? paused.at : now(), problem: e.problem };
-        this.emit({ type: "paused", reason: e.problem, turn: p.play.turn + (p.play.action ? 0 : 1) });
+        const p = { ...saved, at: stuck ? paused.at : now(), problem: reason };
+        const turn = p.play.turn + (p.play.action ? 0 : 1);
+        console.error("game paused", { game: config.id, reason, turn, guesser: config.guesser, answerer: config.answerer, error: (e as Error).message });
+        this.emit({ type: "paused", reason, turn });
         await Promise.all(this.writes);
         await this.store.put("paused", p);
         await this.store.put("status", "paused" satisfies Status);
@@ -232,11 +267,12 @@ export class GameRun {
     return { ...r, reason: r.reason.split(/[:(\n]/)[0]!.trim().slice(0, 80) };
   }
 
-  // Asks a paused game to carry on. The caller then hands the runner a key and runs it.
-  async resume(owner: string, now = Date.now): Promise<"ok" | "not_paused" | "expired" | "forbidden"> {
+  // Asks a paused game to carry on. The caller then runs it, with a key for a
+  // player's game. A free game has no key to guard, so anyone with its page can.
+  async resume(owner: string | undefined, now = Date.now): Promise<"ok" | "not_paused" | "expired" | "forbidden"> {
     if ((await this.store.get<Status>("status")) !== "paused") return "not_paused";
     const config = (await this.store.get<GameConfig>("config"))!;
-    if (config.payer.kind !== "user" || config.payer.owner !== owner) return "forbidden";
+    if (config.payer.kind === "user" && config.payer.owner !== owner) return "forbidden";
     const paused = (await this.store.get<Paused>("paused"))!;
     if (now() - paused.at >= PAUSE_MS) {
       await this.load();
@@ -251,7 +287,18 @@ export class GameRun {
     const signal = AbortSignal.timeout(deps.timeoutMs ?? GAME_TIMEOUT_MS);
     const article = config.article;
     const target = { id: config.title, title: config.title, category: config.category, revid: config.revid, redirects: config.redirects };
-    const metered = (side: Side | "notes" | "recap", done = 0) => new MeteredClient(deps.chat, side, deps.callsPerSide, deps.budget, done);
+    const turn = () => this.events.filter(isMove).length + 1;
+    const hooks: CallHooks = {
+      retrying: (side, r) => {
+        if (side === "guesser" || side === "answerer") this.emit({ type: "retrying", side, turn: turn(), attempt: r.attempt, seconds: Math.ceil(r.waitMs / 1000) });
+      },
+      // Back to plain thinking, which clears the viewer's "trying again" line.
+      recovered: (side) => {
+        if (side === "guesser" || side === "answerer") thinking(side);
+      },
+      gaveUp: (side, model, e) => console.error("model call gave up", { game: config.id, side, turn: turn(), model, attempts: e.attempts }),
+    };
+    const metered = (side: CallSide, done = 0) => new MeteredClient(deps.chat, side, deps.callsPerSide, deps.budget, done, hooks);
     const guesser = new LlmGuesser(metered("guesser", from?.guesser.usage.calls), config.guesser, signal);
     const answerer = new LlmAnswerer(metered("answerer", from?.answerer.usage.calls), config.answerer, target, article, true, signal);
     const judge = new JevJudge(meteredJev(deps.jev, deps.budget), target, firstParagraph(article));
@@ -279,7 +326,6 @@ export class GameRun {
       judge.usage = structuredClone(from.judge);
     }
     let checkpoint: Omit<Paused, "at" | "problem"> | undefined = from;
-    const turn = () => this.events.filter(isMove).length + 1;
     const thinking = (side: Side | "judge", text?: string) => this.emit({ type: "thinking", side, turn: turn(), ...(text === undefined ? {} : { text }) });
 
     const recap: Recapper | undefined = deps.recap ? (r) => writeRecap(metered("recap"), config.guesser, r, undefined, deps.recapTimeoutMs) : undefined;
@@ -315,7 +361,7 @@ export class GameRun {
             if (e.type === "question") requestNote(e);
           },
           usage: () => ({ guesser: guesser.usage, answerer: answerer.usage, judge: judge.usage }),
-          pausable: config.payer.kind === "user",
+          pauseOn: (e) => pauseReason(config, e) !== null,
           from: from?.play,
           onCheckpoint: (p) => {
             checkpoint = { play: p, guesser: guesser.snapshot(), answerer: answerer.snapshot(), judge: structuredClone(judge.usage) };

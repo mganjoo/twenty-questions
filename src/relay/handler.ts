@@ -19,7 +19,8 @@ export type ResumeResult = "ok" | "not_paused" | "expired" | "forbidden";
 export interface GamesApi {
   // `key` is the player's OpenRouter key, for games they pay for. The runner keeps it in memory only.
   start(config: GameConfig, key?: string): Promise<void>;
-  resume(id: string, key: string, owner: string): Promise<ResumeResult>;
+  // Without a session, only a free game resumes.
+  resume(id: string, key?: string, owner?: string): Promise<ResumeResult>;
   events(id: string, req: Request): Promise<Response>;
 }
 
@@ -95,9 +96,9 @@ async function startGame(body: any, visitor: string, session: Session | null, d:
 }
 
 async function resumeGame(id: string, session: Session | null, d: RelayDeps): Promise<Response> {
-  if (!session) return gameError(401, "needs_key", "Connect OpenRouter to carry on.");
-  const r = await d.games.resume(id, session.key, session.owner);
+  const r = await d.games.resume(id, session?.key, session?.owner);
   if (r === "ok") return json(200, { ok: true });
+  if (r === "forbidden" && !session) return gameError(401, "needs_key", "Connect OpenRouter to carry on.");
   if (r === "forbidden") return gameError(403, "forbidden", "That game isn't yours.");
   if (r === "expired") return gameError(410, "expired", "That game timed out.");
   return gameError(409, "not_paused", "That game isn't paused.");

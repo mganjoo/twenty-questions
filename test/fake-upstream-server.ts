@@ -7,12 +7,15 @@
 //   POST /control?next=no_limit|no_expiry|ok        terms of the next sign-in's key
 //   POST /control?questions=<n>                     questions before the guesser guesses
 //   POST /control?delay=<ms>                        slow each chat reply down, to watch a game play
+//   POST /control?down=<n>                          chat calls answer 503 from the nth one after this on; 0 brings them back
 import { createServer } from "node:http";
 import { FakeUpstream, type KeyStatus } from "./fake-upstream";
 
 const port = Number(process.argv[2] ?? 5399);
 const fake = new FakeUpstream();
 let delay = 0;
+// Chat calls until the outage starts, or null when there's none.
+let downIn: number | null = null;
 
 createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", `http://localhost:${port}`);
@@ -27,10 +30,18 @@ createServer(async (req, res) => {
     if (q) fake.questions = Number(q);
     const d = url.searchParams.get("delay");
     if (d) delay = Number(d);
+    const down = url.searchParams.get("down");
+    if (down) downIn = Number(down) > 0 ? Number(down) - 1 : null;
     res.end("ok\n");
     return;
   }
   if (delay && url.pathname.endsWith("/chat/completions")) await new Promise((r) => setTimeout(r, delay));
+  if (downIn !== null && url.pathname.endsWith("/chat/completions") && downIn-- <= 0) {
+    downIn = 0;
+    res.writeHead(503, { "Content-Type": "text/plain" });
+    res.end("overloaded\n");
+    return;
+  }
   const headers = new Headers();
   for (const [k, v] of Object.entries(req.headers)) if (typeof v === "string") headers.set(k, v);
   const r = await fake.handle(

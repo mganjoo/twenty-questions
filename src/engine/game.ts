@@ -1,5 +1,5 @@
 import { MAX_TURNS, ANSWER_TEXT } from "./rules";
-import { InfraError, KeyError, ModelError } from "./openrouter";
+import { InfraError, ModelError } from "./openrouter";
 import { openingMessage, remainingNote, type Guesser, type GuesserAction } from "./guesser";
 import type { Answerer } from "./answerer";
 import type { Judge } from "./judge";
@@ -17,10 +17,11 @@ export interface PlayOptions {
   onEvent?: (e: GameEvent) => void;
   usage?: () => Partial<Record<Side | "judge", Usage>>;
   now?: () => number;
-  // Resumable games: a KeyError ends play() by throwing instead of ending the
-  // game, and `onCheckpoint` gets the loop state before each model's move, so
-  // play() can carry on from it later with `from`.
-  pausable?: boolean;
+  // Resumable games: an error `pauseOn` accepts (a key problem, a model that
+  // stayed unavailable) ends play() by throwing instead of ending the game, and
+  // `onCheckpoint` gets the loop state before each model's move, so play() can
+  // carry on from it later with `from`.
+  pauseOn?: (e: unknown) => boolean;
   onCheckpoint?: (s: PlayState) => void;
   from?: PlayState;
 }
@@ -81,7 +82,7 @@ export async function play(o: PlayOptions): Promise<GameResult> {
       action = undefined;
     }
   } catch (e) {
-    if (o.pausable && e instanceof KeyError) throw e;
+    if (o.pauseOn?.(e)) throw e;
     if (e instanceof ModelError && side !== "judge") {
       outcome = "forfeit";
       forfeitBy = side;

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { TypeSafeJev } from "../src/engine/jev";
 import { OpenRouterClient } from "../src/engine/openrouter";
 import type { StreamEvent } from "../src/server/events";
@@ -228,5 +228,130 @@ describe("a free game", () => {
     expect(await run.run(() => w.deps(key))).toBeUndefined();
     expect(await store.get("status")).toBe("done");
     expect(await run.result()).toMatchObject({ outcome: "error" });
+  });
+});
+
+// A live game's client whose sleeps take no time but move its clock on.
+function liveClient(apiKey: string, fetch: typeof globalThis.fetch) {
+  let t = 0;
+  return new OpenRouterClient({ apiKey, baseUrl: "http://fake/openrouter", fetch, patienceMs: 120_000, now: () => t, random: () => 0.5, sleep: async (ms) => void (t += ms) });
+}
+
+// A fake OpenRouter that answers 503 to chat call `downAt` and every one after,
+// until `up()`. The client is a live game's, with sleeps that take no time.
+function outage(downAt: number) {
+  const fake = new FakeUpstream();
+  let calls = 0;
+  let isDown = false;
+  const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes("/chat/")) {
+      if (++calls === downAt) isDown = true;
+      if (isDown) return new Response(`overloaded, key ${key}`, { status: 503 });
+    }
+    return fake.fetch(input, init);
+  }) as typeof globalThis.fetch;
+  const key = `sk-or-v1-fake-${crypto.randomUUID()}`;
+  fake.keys.set(key, { status: "ok", limit: 2, expiresAt: null, userId: "u" });
+  const deps = (): RunDeps => ({
+    chat: liveClient(key, fetch),
+    jev: new TypeSafeJev("jev", fetch, "http://fake/jev"),
+    callsPerSide: 45,
+  });
+  return { key, deps, up: () => void (isDown = false) };
+}
+
+describe("a model that stays unavailable", () => {
+  it("tells viewers it's retrying, pauses instead of ending, and Retry carries on from the same turn", async () => {
+    // Calls: g1 a1 g2 a2 ... the 4th is the answerer on turn 2.
+    const o = outage(4);
+    const { run, store } = await newGame();
+    const t0 = Date.now();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await run.run(o.deps, () => t0)).toBe(t0 + PAUSE_MS);
+      expect(await store.get("status")).toBe("paused");
+      const es = await eventsUntilPaused(run);
+      expect(moves(es)).toEqual(["Q1:Is it question 1?", "paused:model_unavailable@2"]);
+      const retrying = es.filter((e) => e.type === "retrying");
+      expect(retrying.length).toBeGreaterThan(4);
+      expect(retrying[0]).toEqual({ type: "retrying", side: "answerer", turn: 2, attempt: 1, seconds: 2 });
+
+      // The full error goes to the log, without the key.
+      const logged = JSON.stringify(errors.mock.calls);
+      expect(logged).toContain("model call gave up");
+      expect(logged).toContain('"model":"openai/gpt-5.6-sol"');
+      expect(logged).toContain('"status":"503"');
+      expect(logged).toContain("overloaded");
+      expect(logged).toContain("game paused");
+      expect(logged).not.toContain(o.key);
+    } finally {
+      errors.mockRestore();
+    }
+
+    o.up();
+    expect(await run.resume("owner-hash")).toBe("ok");
+    await run.run(o.deps);
+    expect(await run.result()).toMatchObject({ outcome: "won", turnsUsed: 4 });
+    expect(moves(await events(run))).toEqual(["Q1:Is it question 1?", "paused:model_unavailable@2", "resumed", "Q2:Is it question 2?", "Q3:Is it question 3?", "G4:Paris"]);
+  });
+
+  it("goes back to plain thinking once a retried call gets through", async () => {
+    const fake = new FakeUpstream();
+    let calls = 0;
+    const fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).includes("/chat/") && ++calls === 1 ? new Response("busy", { status: 503 }) : fake.fetch(input, init)) as typeof globalThis.fetch;
+    const key = "sk-or-v1-fake-x";
+    fake.keys.set(key, { status: "ok", limit: 2, expiresAt: null, userId: "u" });
+    const { run } = await newGame();
+    await run.run(() => ({
+      chat: liveClient(key, fetch),
+      jev: new TypeSafeJev("jev", fetch, "http://fake/jev"),
+      callsPerSide: 45,
+    }));
+    const es = await events(run);
+    const types = es.slice(0, 4).map((e) => (e.type === "thinking" || e.type === "retrying" ? `${e.type}:${e.side}` : e.type));
+    expect(types).toEqual(["start", "thinking:guesser", "retrying:guesser", "thinking:guesser"]);
+    expect(await run.result()).toMatchObject({ outcome: "won" });
+  });
+
+  it("pauses a free game too, and anyone with the game can resume it", async () => {
+    const o = outage(2);
+    const { run, store } = await newGame({ ...config, payer: { kind: "free", visitor: "ip" } });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    await run.run(o.deps);
+    errors.mockRestore();
+    expect(await store.get("status")).toBe("paused");
+    expect(moves(await eventsUntilPaused(run)).at(-1)).toBe("paused:model_unavailable@1");
+    o.up();
+    expect(await run.resume(undefined)).toBe("ok");
+    await run.run(o.deps);
+    expect(await run.result()).toMatchObject({ outcome: "won", turnsUsed: 4 });
+  });
+
+  it("still needs the owner to resume a player's game", async () => {
+    const o = outage(2);
+    const { run } = await newGame();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    await run.run(o.deps);
+    errors.mockRestore();
+    expect(await run.resume(undefined)).toBe("forbidden");
+    expect(await run.resume("someone-else")).toBe("forbidden");
+  });
+
+  it("logs the full reason when a game ends badly, while the public one stays short", async () => {
+    const fake = new FakeUpstream();
+    const fetch = (async () => Response.json({ error: { message: "account user_42 email a@b.c" } }, { status: 400 })) as unknown as typeof globalThis.fetch;
+    const { run } = await newGame();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    await run.run(() => ({
+      chat: liveClient("k", fetch),
+      jev: new TypeSafeJev("jev", fake.fetch, "http://fake/jev"),
+      callsPerSide: 45,
+    }));
+    const logged = JSON.stringify(errors.mock.calls);
+    errors.mockRestore();
+    expect(logged).toContain("game ended");
+    expect(logged).toContain("user_42");
+    expect((await run.result())!.reason).toBe("400");
   });
 });

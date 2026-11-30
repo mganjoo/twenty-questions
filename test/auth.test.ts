@@ -9,6 +9,8 @@ import { type GamesApi, handleApi } from "../src/relay/handler";
 import type { GameConfig } from "../src/server/runner";
 import { FakeUpstream, type KeyTerms } from "./fake-upstream";
 
+const FREE_GAME = "7c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f";
+
 const SITE = "https://tq.example";
 const SECRET = "a".repeat(40);
 const OLD_SECRET = "b".repeat(40);
@@ -54,10 +56,11 @@ async function setup(opts: { now?: () => number; sealer?: Sealer } = {}) {
     now: opts.now,
   };
   const started: Array<{ config: GameConfig; key?: string }> = [];
-  const resumed: Array<{ id: string; key: string; owner: string | null }> = [];
+  const resumed: Array<{ id: string; key?: string; owner?: string }> = [];
   const games: GamesApi = {
     start: async (config, key) => void started.push({ config, key }),
-    resume: async (id, key, owner) => (resumed.push({ id, key, owner }), "ok"),
+    // FREE_GAME stands in for a free game; any other id is a player's, and needs its owner.
+    resume: async (id, key, owner) => (id === FREE_GAME || owner ? (resumed.push({ id, key, owner }), "ok") : "forbidden"),
     events: async () => new Response(""),
   };
   const caps = new Caps();
@@ -315,6 +318,12 @@ describe("games on the player's key", () => {
     const res = await t.post(`/api/games/${id}/resume`, {});
     expect(res.status).toBe(200);
     expect(t.resumed).toEqual([{ id, key: issuedKey(t.fake), owner: expect.any(String) }]);
+  });
+
+  it("resumes a free game without a session", async () => {
+    const t = await setup();
+    expect((await t.post(`/api/games/${FREE_GAME}/resume`, {})).status).toBe(200);
+    expect(t.resumed).toEqual([{ id: FREE_GAME, key: undefined, owner: undefined }]);
   });
 });
 

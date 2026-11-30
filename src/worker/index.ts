@@ -107,6 +107,8 @@ function depsFor(env: Env, config: GameConfig, userKey: string | undefined): Run
     apiKey: config.payer.kind === "user" ? userKey : env.OPENROUTER_API_KEY,
     baseUrl: openrouterBase(env),
     headers: { "X-Title": "Twenty Questions" },
+    // Ride out a provider blip; past this the game pauses with a Retry.
+    patienceMs: 120_000,
   });
   const budget = config.payer.kind === "free" ? env.CAPS.getByName("global") : undefined;
   return { chat, jev: jevFor(env), budget, callsPerSide: DEFAULT_LIMITS.callsPerGame, notes: true, recap: true };
@@ -138,7 +140,8 @@ export class GameRunner extends DurableObject<Env> {
     await this.ctx.storage.setAlarm(Date.now());
   }
 
-  async resume(key: string, owner: string) {
+  // No key or owner for a free game.
+  async resume(key?: string, owner?: string) {
     const r = await this.game.resume(owner);
     if (r === "ok") {
       this.key = key;

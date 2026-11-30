@@ -8,6 +8,7 @@ import { emptyWatch, endLabel, forgetGame, liveTurns, recapView, rememberGame, r
 import { Confetti, Thinking, categoryColor } from "../ui";
 import { EndCard, SecretPill, Turn, WatchHeader } from "../convo";
 import type { Category } from "../../../src/engine/types";
+import type { PauseReason } from "../../../src/server/events";
 import { Home } from "./Home";
 import { hitsView, pickCategory, searchPlaceholder, type HomePick } from "../lib/categories";
 import { ModelPicker } from "./ModelPicker";
@@ -216,7 +217,7 @@ function Setup({ secret, pair, onStart, onBack }: { secret: Secret; pair: Pair; 
   );
 }
 
-function Paused({ id, secret, reason }: { id: string; secret: Secret; reason: "key_invalid" | "key_out_of_credit" }) {
+function Paused({ id, secret, reason }: { id: string; secret: Secret; reason: PauseReason }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const connectError = useConnectError();
@@ -233,18 +234,21 @@ function Paused({ id, secret, reason }: { id: string; secret: Secret; reason: "k
     signIn();
   }
 
-  const text = connectError ? KEY_NOTES[connectError].text : error ?? (reason === "key_out_of_credit" ? "Your key is out of credit." : "Your key has expired.");
+  const down = reason === "model_unavailable";
+  const text = (!down && connectError ? KEY_NOTES[connectError].text : null) ?? error ?? (down ? "The model isn't responding." : reason === "key_out_of_credit" ? "Your key is out of credit." : "Your key has expired.");
   return (
     <motion.div className="paused" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
       <p className="key-note">{text}</p>
-      {reason === "key_out_of_credit" && (
+      {reason !== "key_invalid" && (
         <button type="button" className="btn primary" onClick={retry} disabled={busy}>
           Retry
         </button>
       )}
-      <button type="button" className="connect" onClick={reconnect} disabled={busy}>
-        Connect OpenRouter
-      </button>
+      {!down && (
+        <button type="button" className="connect" onClick={reconnect} disabled={busy}>
+          Connect OpenRouter
+        </button>
+      )}
     </motion.div>
   );
 }

@@ -1,5 +1,5 @@
 import type { Pair } from "../../../src/engine/models";
-import type { PausedEvent, StartEvent, StartGameResponse, StreamEvent, ThinkingEvent } from "../../../src/server/events";
+import type { PausedEvent, RetryingEvent, StartEvent, StartGameResponse, StreamEvent, ThinkingEvent } from "../../../src/server/events";
 import type { GameEvent, GameResult } from "../../../src/engine/types";
 import { MAX_TURNS, type Answer } from "../../../src/engine/rules";
 
@@ -15,14 +15,16 @@ export interface WatchState {
   events: GameEvent[];
   thinking: ThinkingEvent["side"] | null;
   asked: Asked | null;
-  // Why the game is waiting on the player's key, while it is.
+  // The side whose model call failed and is being tried again, until it gets through.
+  retrying: RetryingEvent["side"] | null;
+  // Why the game stopped to wait, while it is.
   paused: PausedEvent["reason"] | null;
   result: GameResult | null;
   // The guesser's look-back is on its way, after the result.
   recapPending: boolean;
 }
 
-export const emptyWatch = (): WatchState => ({ start: null, events: [], thinking: null, asked: null, paused: null, result: null, recapPending: false });
+export const emptyWatch = (): WatchState => ({ start: null, events: [], thinking: null, asked: null, retrying: null, paused: null, result: null, recapPending: false });
 
 export function watchReducer(s: WatchState, e: StreamEvent): WatchState {
   switch (e.type) {
@@ -32,22 +34,25 @@ export function watchReducer(s: WatchState, e: StreamEvent): WatchState {
       return {
         ...s,
         thinking: e.side,
+        retrying: null,
         asked: e.side === "guesser" ? null : e.text === undefined ? s.asked : { turn: e.turn, kind: e.side === "judge" ? "guess" : "question", text: e.text },
       };
+    case "retrying":
+      return { ...s, retrying: e.side };
     case "paused":
-      return { ...s, thinking: null, paused: e.reason };
+      return { ...s, thinking: null, retrying: null, paused: e.reason };
     case "resumed":
       return { ...s, paused: null };
     case "result":
-      return { ...s, thinking: null, asked: null, paused: null, result: e.result, recapPending: e.recap === "pending" };
+      return { ...s, thinking: null, asked: null, retrying: null, paused: null, result: e.result, recapPending: e.recap === "pending" };
     case "recap":
       return { ...s, recapPending: false, result: s.result && e.text ? { ...s.result, recap: e.text } : s.result };
     case "nudge":
-      return s;
+      return { ...s, retrying: null };
     case "note":
       return { ...s, events: s.events.map((q) => (q.type === "question" && q.turn === e.turn ? { ...q, note: e.text } : q)) };
     default:
-      return { ...s, events: [...s.events, e], thinking: null, asked: null };
+      return { ...s, events: [...s.events, e], thinking: null, asked: null, retrying: null };
   }
 }
 
@@ -62,6 +67,8 @@ export interface TurnView {
   thinking?: string;
   // A short line from the article about the answer, from a separate model.
   note?: string;
+  // The pending side's model call is being tried again.
+  retrying?: boolean;
 }
 
 export function turnViews(events: GameEvent[]): TurnView[] {
@@ -81,8 +88,9 @@ export function turnViews(events: GameEvent[]): TurnView[] {
 export function liveTurns(s: WatchState, over: boolean): TurnView[] {
   const turns = turnViews(s.events);
   if (over) return turns;
-  if (s.asked) turns.push({ ...s.asked, answer: null, pending: s.paused ? undefined : "answer" });
-  else if (!s.paused && turns.length < MAX_TURNS) turns.push({ turn: turnsShown(s.events) + 1, kind: "question", text: null, answer: null, pending: "question" });
+  if (s.asked) turns.push({ ...s.asked, answer: null, pending: s.paused ? undefined : "answer", ...(s.retrying === "answerer" && !s.paused ? { retrying: true } : {}) });
+  else if (!s.paused && turns.length < MAX_TURNS)
+    turns.push({ turn: turnsShown(s.events) + 1, kind: "question", text: null, answer: null, pending: "question", ...(s.retrying === "guesser" ? { retrying: true } : {}) });
   return turns;
 }
 

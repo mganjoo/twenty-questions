@@ -130,6 +130,8 @@ function Thought({ text }: { text: string }) {
 
 const answerWord = (a: NonNullable<TurnView["answer"]>) => (a === "correct" ? "✓ Correct" : a === "wrong" ? "✗ Wrong" : (ANSWER_TEXT[a] ?? a));
 
+const RetryNote = ({ right }: { right?: boolean }) => <div className={`retry-note rise ${right ? "right" : ""}`}>OpenRouter is busy, trying again…</div>;
+
 // One exchange: the guesser's message on the left, the answer on the right.
 export function Turn({ t }: { t: TurnView }) {
   const [think, setThink] = useState(false);
@@ -157,6 +159,7 @@ export function Turn({ t }: { t: TurnView }) {
           </button>
         )}
       </div>
+      {t.retrying && t.pending === "question" && <RetryNote />}
       {thinking && <Thought text={t.thinking!} />}
       {(t.answer || t.pending === "answer") && (
         <div className="ans-slot">
@@ -176,6 +179,7 @@ export function Turn({ t }: { t: TurnView }) {
           )}
         </div>
       )}
+      {t.retrying && t.pending === "answer" && <RetryNote right />}
       {note && (
         <div className="ans-note rise">
           <div className="ans-note-role">From the article</div>

@@ -48,12 +48,25 @@ export interface RecapEvent {
   text?: string;
 }
 
-// A game on the player's key stopped because the key did: it's invalid or
-// expired, or out of credit. `POST /api/games/<id>/resume` carries on from
-// `turn` with the key in the current cookie, within an hour.
+// A model call failed for a passing reason (busy, down, empty reply) and will
+// be tried again in `seconds`. `attempt` is how many tries have failed so far.
+// The side's next move or a pause follows.
+export interface RetryingEvent {
+  type: "retrying";
+  side: Side;
+  turn: number;
+  attempt: number;
+  seconds: number;
+}
+
+// The game stopped and can carry on: the player's key is invalid or expired,
+// or out of credit, or a model stayed unavailable through all its retries
+// (free games too). `POST /api/games/<id>/resume` carries on from `turn`
+// within an hour, with the key in the current cookie on a player's game.
+export type PauseReason = "key_invalid" | "key_out_of_credit" | "model_unavailable";
 export interface PausedEvent {
   type: "paused";
-  reason: "key_invalid" | "key_out_of_credit";
+  reason: PauseReason;
   turn: number;
 }
 
@@ -61,7 +74,7 @@ export interface ResumedEvent {
   type: "resumed";
 }
 
-export type StreamEvent = StartEvent | ThinkingEvent | GameEvent | PausedEvent | ResumedEvent | NoteEvent | ResultEvent | RecapEvent;
+export type StreamEvent = StartEvent | ThinkingEvent | RetryingEvent | GameEvent | PausedEvent | ResumedEvent | NoteEvent | ResultEvent | RecapEvent;
 
 // POST /api/games
 export interface StartGameRequest {

@@ -430,6 +430,8 @@ button.badge-free:hover { background: rgba(63, 224, 160, 0.18); }
 
 .ans-slot { grid-column: 3; grid-row: 1; justify-self: end; display: flex; align-items: flex-start; gap: 8px; }
 .turn.open .ans-slot { grid-row: 3; }
+.retry-note { grid-column: 2 / -1; grid-row: 2; font-size: 13px; color: var(--muted); }
+.retry-note.right { text-align: right; }
 .ans {
   min-width: 92px; padding: 9px 12px; border-radius: 14px; text-align: center; white-space: nowrap;
   font-family: var(--display); font-weight: 800; font-size: 14px; line-height: 1.4; letter-spacing: 0.03em; text-transform: uppercase;
@@ -480,6 +482,7 @@ button.badge-free:hover { background: rgba(63, 224, 160, 0.18); }
   .ans-slot { grid-column: 2; grid-row: 2; padding-left: 28px; }
   .turn.open .ans-slot { grid-row: 3; }
   .ans-note { grid-column: 2; grid-row: 3; }
+  .retry-note.right { grid-row: 3; }
   .turn.open .ans-note { grid-row: 4; }
   .end-card { padding: 24px 14px 22px; }
 }
