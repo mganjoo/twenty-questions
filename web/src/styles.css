@@ -377,15 +377,15 @@ button.badge-free:hover { background: rgba(63, 224, 160, 0.18); }
 .cell.c-hit { background: var(--yes); border-color: transparent; color: #06281b; font-size: 12px; }
 .cell.c-now { border-color: var(--text); animation: now 1.2s infinite; }
 @keyframes now { 50% { border-color: rgba(255, 255, 255, 0.25); } }
-.wh-under { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 32px; }
+.wh-under { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 10px; min-height: 32px; }
 .wh-status { font-size: 13px; color: var(--muted); white-space: nowrap; }
 .wh-status b { color: var(--text); font-weight: 600; }
 .wh-status .x { color: var(--no); }
 .wh-status .ok { color: var(--yes); }
-.wh-secret { min-width: 0; display: flex; justify-content: flex-end; }
+.wh-secret { min-width: 0; max-width: 100%; display: flex; justify-content: flex-end; margin-left: auto; }
 .secret-pill {
   display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%;
-  padding: 7px 12px; border-radius: 999px; font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  padding: 7px 12px; border-radius: 999px; font-size: 14px; font-weight: 500; white-space: normal; text-align: right;
   border: 1px solid rgba(255, 139, 208, 0.4); background: rgba(255, 139, 208, 0.1);
 }
 .secret-pill:hover { background: rgba(255, 139, 208, 0.18); }
