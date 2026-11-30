@@ -149,7 +149,6 @@ export function Home({
           </div>
         </LayoutGroup>
       </div>
-      <p className="saved-note">Every game is saved. Nothing that identifies you is.</p>
     </MotionConfig>
   );
 }
