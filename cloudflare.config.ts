@@ -6,7 +6,7 @@ const devUpstream = (globalThis as { process?: { env: Record<string, string | un
 
 // Owner hashes (comma-separated) allowed into /api/debug/*. A signed-in visitor
 // not on the list sees their own hash in the 403 from any /api/debug/ route.
-const DEBUG_OWNERS = "";
+const DEBUG_OWNERS = "REDACTED_OWNER_HASH";
 
 export default defineConfig({
   worker: {
