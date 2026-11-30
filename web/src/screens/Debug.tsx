@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import type { Message } from "../../../src/engine/openrouter";
 import { signIn } from "../lib/auth";
+import { saveDebugReturn } from "../lib/signInReturn";
 import {
   bashCommand,
   byCategory,
@@ -24,8 +25,6 @@ import {
 export function Debug({ path }: { path: string }) {
   return path ? <GamePage key={path} id={decodeURIComponent(path)} /> : <ListPage />;
 }
-
-export const RETURN_KEY = "return-to";
 
 function useLoad<T>(url: string | null): Load<T> {
   const [s, set] = useState<Load<T>>({ kind: "loading" });
@@ -51,9 +50,7 @@ function Gate<T>({ s, children }: { s: Load<T>; children: (data: T) => ReactNode
         <button
           className="btn primary small"
           onClick={() => {
-            try {
-              sessionStorage.setItem(RETURN_KEY, location.hash);
-            } catch {}
+            saveDebugReturn(location.hash);
             signIn();
           }}
         >

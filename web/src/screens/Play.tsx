@@ -12,6 +12,7 @@ import type { PauseReason } from "../../../src/server/events";
 import { Home } from "./Home";
 import { hitsView, pickCategory, searchPlaceholder, type HomePick } from "../lib/categories";
 import { ModelPicker } from "./ModelPicker";
+import { forgetHome, saveHome, savedHome, type HomeReturn } from "../lib/signInReturn";
 
 // The picks survive the OpenRouter sign-in redirect, which leaves the page.
 const PAIR_KEY = "pair";
@@ -35,20 +36,30 @@ const KEY_NOTES: Record<KeyNote, { text: string; bad: boolean }> = {
   failed: { text: "Couldn't connect.", bad: true },
 };
 
-interface Secret {
-  title: string;
-  thumbnail?: string;
-  category: Category;
-}
+type Secret = HomeReturn["secret"] & {};
 
 // Filtering to one category leaves fewer rows, so ask for more; the server classifies up to 8 at once.
 const SEARCH_LIMIT = 8;
 
-function Pick({ onPick, pair, onPair, free }: { onPick: (s: Secret) => void; pair: Pair; onPair: (p: Pair) => void; free: FreeStatus | null }) {
+function Pick({
+  onPick,
+  pair,
+  onPair,
+  free,
+  initial,
+  onConnect,
+}: {
+  onPick: (s: Secret) => void;
+  pair: Pair;
+  onPair: (p: Pair) => void;
+  free: FreeStatus | null;
+  initial: HomePick | null;
+  onConnect: (p: HomePick) => void;
+}) {
   const auth = useAuth();
   const { beside, locked } = pickerState(keyWorks(auth), pair, free);
   const note = keyNote(auth, useConnectError(), beside);
-  const [{ category, q }, setPick] = useState<HomePick>({ category: null, q: "" });
+  const [{ category, q }, setPick] = useState<HomePick>(initial ?? { category: null, q: "" });
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [searchedFor, setSearchedFor] = useState("");
   const [failed, setFailed] = useState(false);
@@ -159,7 +170,7 @@ function Pick({ onPick, pair, onPair, free }: { onPick: (s: Secret) => void; pai
             value={locked ? "" : q}
             onChange={(e) => setPick({ category, q: e.target.value })}
           />
-          <ModelPicker pair={pair} onPair={onPair} free={free} beside={beside} />
+          <ModelPicker pair={pair} onPair={onPair} free={free} beside={beside} onConnect={() => onConnect({ category, q })} />
           {note && <p className={`key-note ${KEY_NOTES[note].bad ? "bad" : ""}`}>{KEY_NOTES[note].text}</p>}
           {results}
         </>
@@ -301,9 +312,12 @@ function Watch({ id, secret, onAgain, back }: { id: string; secret: Secret; onAg
 export function Play() {
   // Set when coming back from reconnecting for a paused game.
   const [away] = useState(() => rememberedGame<Secret>());
-  const [secret, setSecret] = useState<Secret | null>(away?.secret ?? null);
+  // Set when coming back from connecting on Home; used for this first visit only.
+  const [back, setBack] = useState(() => (away ? null : savedHome()));
+  const [secret, setSecret] = useState<Secret | null>(away?.secret ?? back?.secret ?? null);
   const [game, setGame] = useState<string | null>(away?.id ?? null);
   useEffect(forgetGame, []);
+  useEffect(forgetHome, []);
   const auth = useAuth();
   const connected = !!keyWorks(auth);
   const [pair, setPair] = useState(savedPair);
@@ -328,6 +342,11 @@ export function Play() {
             savePair(p);
           }}
           free={free}
+          initial={back && { category: back.category, q: back.q }}
+          onConnect={(p) => {
+            if (p.category) saveHome({ category: p.category, q: p.q, secret });
+            signIn();
+          }}
         />
       )}
       {secret && !game && <Setup secret={secret} pair={pair} onBack={() => setSecret(null)} onStart={setGame} />}
@@ -338,6 +357,7 @@ export function Play() {
           secret={secret}
           back={game === away?.id}
           onAgain={() => {
+            setBack(null);
             setGame(null);
             setSecret(null);
           }}

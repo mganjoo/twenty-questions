@@ -7,7 +7,8 @@ import { Sky } from "./ui";
 import { Leaderboard } from "./screens/Leaderboard";
 import { Replay } from "./screens/Replay";
 import { Play } from "./screens/Play";
-import { Debug, RETURN_KEY } from "./screens/Debug";
+import { Debug } from "./screens/Debug";
+import { takeDebugReturn } from "./lib/signInReturn";
 
 // Home is the picker now; old #/play links land there.
 const current = () => {
@@ -33,11 +34,8 @@ function App() {
   useEffect(() => {
     initAuth();
     // Sign-in always lands on Home; the debug page asks to come back.
-    try {
-      const back = sessionStorage.getItem(RETURN_KEY);
-      sessionStorage.removeItem(RETURN_KEY);
-      if (back && (location.hash === "" || location.hash === "#/")) location.hash = back;
-    } catch {}
+    const back = takeDebugReturn();
+    if (back && (location.hash === "" || location.hash === "#/")) location.hash = back;
   }, []);
 
   let screen = <Play key={round} />;

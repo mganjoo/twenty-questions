@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { signIn, signOut } from "../lib/auth";
+import { signOut } from "../lib/auth";
 import { FREE_PAIR, MODELS, modelName, type Pair } from "../lib/clients";
 import { roundsLabel, roundsLeft, type FreeStatus } from "../lib/picker";
 
@@ -104,11 +104,13 @@ export function ModelPicker({
   onPair,
   free,
   beside,
+  onConnect,
 }: {
   pair: Pair;
   onPair: (p: Pair) => void;
   free: FreeStatus | null;
   beside: "rounds" | "connect" | "connected" | "none";
+  onConnect: () => void;
 }) {
   return (
     <div className="model-row">
@@ -117,7 +119,7 @@ export function ModelPicker({
       <span className="model-gap" />
       {beside === "rounds" && <span className="badge badge-free">{roundsLabel(roundsLeft(free))}</span>}
       {beside === "connect" && (
-        <button type="button" className="connect" onClick={signIn}>
+        <button type="button" className="connect" onClick={onConnect}>
           Connect OpenRouter
         </button>
       )}
