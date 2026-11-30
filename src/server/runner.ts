@@ -1,5 +1,4 @@
-import { LlmAnswerer } from "../engine/answerer";
-import { type AnswererSnapshot } from "../engine/answerer";
+import { type AnswererSnapshot, LlmAnswerer, answererSystem } from "../engine/answerer";
 import { type PlayState, play } from "../engine/game";
 import { type GuesserSnapshot, LlmGuesser } from "../engine/guesser";
 import type { JevClient } from "../engine/jev";
@@ -9,7 +8,7 @@ import { providerFor } from "../engine/providers";
 import { writeNote } from "../engine/notes";
 import { wantsRecap, writeRecap } from "../engine/recap";
 import { firstParagraph } from "../engine/wiki";
-import { type Category, type GameEvent, type GameResult, type QuestionEvent, type Side, type Usage, addUsage, emptyUsage } from "../engine/types";
+import { type Category, type GameEvent, type GameResult, type QuestionEvent, type Side, type Transcript, type Usage, addUsage, emptyUsage } from "../engine/types";
 import type { NoteEvent, PauseReason, StreamEvent } from "./events";
 
 type Awaitable<T> = T | Promise<T>;
@@ -53,7 +52,7 @@ export interface RunDeps {
 
 // Where finished games are kept (D1 in production). Saving is best-effort.
 export interface Archive {
-  save(config: GameConfig, result: GameResult): Promise<void>;
+  save(config: GameConfig, result: GameResult, transcript?: Transcript): Promise<void>;
 }
 
 export interface RunnerStore {
@@ -145,6 +144,14 @@ type Recapper = (r: GameResult) => Promise<{ text: string | null; usage?: Usage 
 // The stream ends after the result, or after the recap when one is coming.
 const isEnd = (e: StreamEvent | undefined) => (e?.type === "result" && !e.recap) || e?.type === "recap";
 
+// A paused game's transcript, as of its last checkpoint.
+function savedTranscript(config: GameConfig, p: Pick<Paused, "guesser" | "answerer">): Transcript {
+  return {
+    guesser: p.guesser.messages,
+    answerer: { system: answererSystem(config, config.article.split("\n").length), turns: p.answerer.turns ?? [] },
+  };
+}
+
 export class GameRun {
   private events: StreamEvent[] = [];
   private loaded: Promise<void> | null = null;
@@ -177,7 +184,7 @@ export class GameRun {
     for (const s of this.subs) s(seq, e);
   }
 
-  private async finish(config: GameConfig, result: GameResult, recap?: Recapper) {
+  private async finish(config: GameConfig, result: GameResult, recap?: Recapper, transcript?: Transcript) {
     // The full reason goes to the Worker log; the public one may be cut short.
     if (result.outcome === "error" || result.outcome === "forfeit")
       console.error("game ended", { game: config.id, outcome: result.outcome, forfeitBy: result.forfeitBy, turn: result.turnsUsed, guesser: config.guesser, answerer: config.answerer, reason: result.reason });
@@ -195,7 +202,7 @@ export class GameRun {
     }
     // After the result is out, so a failed save never changes what the viewer sees.
     try {
-      await this.archive?.save(config, result);
+      await this.archive?.save(config, result, transcript);
     } catch (e) {
       console.error("couldn't save game", config.id, (e as Error).message);
     }
@@ -218,7 +225,7 @@ export class GameRun {
       const paused = await this.store.get<Paused>("paused");
       if (status === "paused") {
         if (now() - paused!.at < PAUSE_MS) return paused!.at + PAUSE_MS;
-        return void (await this.finish(config, this.abandoned(config, "paused too long", paused)));
+        return void (await this.finish(config, this.abandoned(config, "paused too long", paused), undefined, savedTranscript(config, paused!)));
       }
       const deps = depsFor(config);
       if (!deps) {
@@ -230,12 +237,13 @@ export class GameRun {
       if (status === "resuming") this.emit({ type: "resumed" });
       const session = this.session(config, deps, status === "resuming" ? paused : undefined);
       try {
-        await this.finish(config, await session.play(), session.recap);
+        const result = await session.play();
+        await this.finish(config, result, session.recap, session.transcript());
       } catch (e) {
         await session.settle();
         const reason = pauseReason(config, e, session.timedOut());
         if (!reason) {
-          await this.finish(config, this.abandoned(config, `unexpected: ${(e as Error).stack ?? e}`, session.saved()));
+          await this.finish(config, this.abandoned(config, `unexpected: ${(e as Error).stack ?? e}`, session.saved()), undefined, session.transcript());
           return;
         }
         const saved = session.saved()!;
@@ -278,7 +286,7 @@ export class GameRun {
     const paused = (await this.store.get<Paused>("paused"))!;
     if (now() - paused.at >= PAUSE_MS) {
       await this.load();
-      await this.finish(config, this.abandoned(config, "paused too long", paused));
+      await this.finish(config, this.abandoned(config, "paused too long", paused), undefined, savedTranscript(config, paused));
       return "expired";
     }
     await this.store.put("status", "resuming" satisfies Status);
@@ -334,6 +342,7 @@ export class GameRun {
 
     return {
       recap,
+      transcript: (): Transcript => structuredClone({ guesser: guesser.messages, answerer: { system: answerer.system, turns: answerer.turns } }),
       timedOut: () => signal.aborted,
       // The last checkpoint, with usage as of now so calls since then still count.
       saved: () =>

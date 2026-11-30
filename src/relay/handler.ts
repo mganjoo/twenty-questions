@@ -2,7 +2,7 @@ import { type AuthDeps, type Session, handleAuth, readSession } from "../auth/se
 import type { JevClient } from "../engine/jev";
 import { classifyCategory, classifyMany } from "../engine/judge";
 import { fetchArticle, fetchRedirects, resolveTitle } from "../engine/wiki";
-import type { GameStats } from "../server/archive";
+import type { DebugGame, GameListing, GameStats, ThingListing } from "../server/archive";
 import type { GameConfig } from "../server/runner";
 import { FREE_PAIR, isFreePair, isModel } from "../engine/models";
 
@@ -24,6 +24,13 @@ export interface GamesApi {
   events(id: string, req: Request): Promise<Response>;
 }
 
+// Read-only views of archived games for the debug page.
+export interface DebugApi {
+  findGames(o: { q?: string; limit?: number; before?: string }): Promise<GameListing[]>;
+  things(): Promise<ThingListing[]>;
+  game(id: string): Promise<DebugGame | null>;
+}
+
 export interface RelayDeps {
   caps: CapsApi;
   games: GamesApi;
@@ -31,6 +38,9 @@ export interface RelayDeps {
   // Unset when the session secret isn't configured: then nobody can connect.
   auth?: AuthDeps;
   stats?: (title: string) => Promise<GameStats>;
+  debug?: DebugApi;
+  // Owner hashes (see Session) allowed into /api/debug/*. Empty locks it to everyone.
+  debugOwners?: string[];
   fetch?: typeof fetch;
 }
 
@@ -117,6 +127,31 @@ async function gameStats(title: string, d: RelayDeps): Promise<Response> {
   });
 }
 
+const DEBUG_GAME = /^\/api\/debug\/games\/([\w-]{1,64})$/;
+
+// The debug routes answer only to signed-in owners on the list. A session whose
+// owner hash came from a random id (OpenRouter gave no user id) never matches.
+async function debugGate(req: Request, d: RelayDeps): Promise<Response | null> {
+  const session = d.auth ? await readSession(req, d.auth) : null;
+  if (!session) return json(401, { error: "sign_in" });
+  if (!session.identified) return json(403, { error: "not_allowed" });
+  if (!d.debugOwners?.includes(session.owner)) return json(403, { error: "not_allowed", owner: session.owner });
+  return null;
+}
+
+async function debugApi(url: URL, d: DebugApi): Promise<Response | null> {
+  const p = url.searchParams;
+  if (url.pathname === "/api/debug/games") {
+    const limit = p.has("limit") ? Number(p.get("limit")) : undefined;
+    return json(200, { games: await d.findGames({ q: p.get("q")?.slice(0, 200) ?? undefined, limit, before: p.get("before") ?? undefined }) });
+  }
+  if (url.pathname === "/api/debug/things") return json(200, { things: await d.things() });
+  const m = url.pathname.match(DEBUG_GAME);
+  if (!m) return null;
+  const game = await d.game(m[1]!);
+  return game ? json(200, game) : json(404, { error: "not_found" });
+}
+
 const JEV_ROUTES = new Set(["/api/classify", "/api/classify-hits"]);
 
 export async function handleApi(req: Request, visitor: string, d: RelayDeps): Promise<Response> {
@@ -128,6 +163,11 @@ export async function handleApi(req: Request, visitor: string, d: RelayDeps): Pr
   }
   if (req.method === "GET" && path === "/api/free/status") return json(200, await d.caps.status(visitor));
   if (req.method === "GET" && path === "/api/stats") return gameStats(new URL(req.url).searchParams.get("title") ?? "", d);
+  if (path.startsWith("/api/debug/")) {
+    const res = (await debugGate(req, d)) ?? (req.method !== "GET" ? json(405, { error: "method" }) : d.debug && (await debugApi(new URL(req.url), d.debug))) ?? json(404, { error: "not_found" });
+    res.headers.set("Cache-Control", "no-store");
+    return res;
+  }
   const game = path.match(GAME);
   if (game && req.method === "GET" && game[2] === "events") return d.games.events(game[1]!, req);
   if (game && req.method === "POST" && game[2] === "resume") return resumeGame(game[1]!, d.auth ? await readSession(req, d.auth) : null, d);

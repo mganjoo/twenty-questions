@@ -1,5 +1,7 @@
-import schema from "../../migrations/0001_games.sql?raw";
-import type { GameResult } from "../engine/types";
+import games from "../../migrations/0001_games.sql?raw";
+import transcripts from "../../migrations/0002_transcripts.sql?raw";
+import type { Message } from "../engine/openrouter";
+import type { GameResult, Transcript } from "../engine/types";
 import type { Archive, GameConfig } from "./runner";
 
 // The slice of D1Database this uses, so tests can stand in a local SQLite.
@@ -11,7 +13,11 @@ export interface SqlStatement {
   bind(...values: unknown[]): SqlStatement;
   run(): Promise<unknown>;
   first<T = Record<string, unknown>>(): Promise<T | null>;
+  all<T = Record<string, unknown>>(): Promise<{ results: T[] }>;
 }
+
+const statements = (sql: string) => sql.split(";").map((s) => s.replace(/^\s*--.*$/gm, "").trim()).filter(Boolean);
+const SCHEMA = [...statements(games), ...statements(transcripts)];
 
 export interface GameStats {
   played: number;
@@ -33,6 +39,45 @@ export interface GameRow {
   free: number;
   app_version: string;
   result_json: string;
+}
+
+export type GameListing = Pick<GameRow, "id" | "finished_at" | "category" | "guesser" | "answerer" | "outcome" | "turns_used" | "cost_usd" | "app_version"> & { title: string };
+
+export interface ThingListing {
+  title: string;
+  category: string;
+  games: number;
+  last_played: string;
+}
+
+// An answerer turn with the question event it produced. The last turn of a game
+// that ended mid-answer has no answer.
+export interface DebugAnswerTurn {
+  turn: number | null;
+  question: string;
+  answer: string | null;
+  messages: Message[];
+}
+
+export interface DebugGame {
+  game: Omit<GameRow, "result_json">;
+  result: GameResult;
+  transcript: { guesser: Message[]; answerer: { system: string; turns: DebugAnswerTurn[] } } | null;
+}
+
+// Answerer turns run in the same order as the question events, one each.
+export function debugTranscript(t: Transcript, result: GameResult): NonNullable<DebugGame["transcript"]> {
+  const questions = result.events.filter((e) => e.type === "question");
+  return {
+    guesser: t.guesser,
+    answerer: {
+      system: t.answerer.system,
+      turns: t.answerer.turns.map((a, i) => {
+        const q = questions[i];
+        return { turn: q?.turn ?? null, question: a.question, answer: q?.answer ?? null, messages: a.messages };
+      }),
+    },
+  };
 }
 
 // Built only from the config's game fields and the result: the payer's
@@ -68,22 +113,65 @@ export class D1Archive implements Archive {
   // Applies the migration once per isolate, so a fresh database (local dev, a
   // first deploy) works without a manual step.
   private schema() {
-    this.ready ??= this.db.batch(schema.split(";").map((s) => s.replace(/^\s*--.*$/gm, "").trim()).filter(Boolean).map((s) => this.db.prepare(s))).catch((e) => {
+    this.ready ??= this.db.batch(SCHEMA.map((s) => this.db.prepare(s))).catch((e) => {
       this.ready = undefined;
       throw e;
     });
     return this.ready;
   }
 
-  async save(config: GameConfig, result: GameResult): Promise<void> {
+  async save(config: GameConfig, result: GameResult, transcript?: Transcript): Promise<void> {
     await this.schema();
     const row = gameRow(config, result, this.appVersion);
     const cols = Object.keys(row);
     // OR IGNORE: a game is saved once, even if two paths race to finish it.
-    await this.db
-      .prepare(`INSERT OR IGNORE INTO games (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`)
-      .bind(...Object.values(row))
-      .run();
+    const writes = [this.db.prepare(`INSERT OR IGNORE INTO games (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`).bind(...Object.values(row))];
+    if (transcript) writes.push(this.db.prepare("INSERT OR IGNORE INTO transcripts (game_id, json) VALUES (?, ?)").bind(config.id, JSON.stringify(transcript)));
+    await this.db.batch(writes);
+  }
+
+  // Debug viewer (read-only). `q` matches an id prefix or a title substring, any case.
+  async findGames(o: { q?: string; limit?: number; before?: string } = {}): Promise<GameListing[]> {
+    await this.schema();
+    const where: string[] = [];
+    const args: unknown[] = [];
+    const q = o.q?.trim();
+    if (q) {
+      where.push("(substr(id, 1, length(?1)) = ?1 OR instr(lower(target_title), lower(?1)) > 0)");
+      args.push(q);
+    }
+    if (o.before) {
+      where.push(`finished_at < ?${args.length + 1}`);
+      args.push(o.before);
+    }
+    const limit = Math.min(Math.max(Math.trunc(o.limit ?? 50) || 50, 1), 200);
+    const { results } = await this.db
+      .prepare(
+        `SELECT id, finished_at, target_title AS title, category, guesser, answerer, outcome, turns_used, cost_usd, app_version FROM games
+         ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY finished_at DESC LIMIT ${limit}`,
+      )
+      .bind(...args)
+      .all<GameListing>();
+    return results;
+  }
+
+  // Every thing played, most recent first. The category is the latest game's.
+  async things(): Promise<ThingListing[]> {
+    await this.schema();
+    const { results } = await this.db
+      .prepare("SELECT target_title AS title, category, COUNT(*) AS games, MAX(finished_at) AS last_played FROM games GROUP BY target_title ORDER BY last_played DESC")
+      .all<ThingListing>();
+    return results;
+  }
+
+  async game(id: string): Promise<DebugGame | null> {
+    await this.schema();
+    const row = await this.db.prepare("SELECT * FROM games WHERE id = ?").bind(id).first<GameRow>();
+    if (!row) return null;
+    const t = await this.db.prepare("SELECT json FROM transcripts WHERE game_id = ?").bind(id).first<{ json: string }>();
+    const { result_json, ...game } = row;
+    const result = JSON.parse(result_json) as GameResult;
+    return { game, result, transcript: t ? debugTranscript(JSON.parse(t.json), result) : null };
   }
 
   // Only games that were played out count: forfeits and errors say nothing

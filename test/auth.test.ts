@@ -5,7 +5,7 @@ import type { JevClient } from "../src/engine/jev";
 import { FREE_PAIR } from "../src/engine/models";
 import { emptyUsage } from "../src/engine/types";
 import { Caps } from "../src/relay/caps";
-import { type GamesApi, handleApi } from "../src/relay/handler";
+import { type GamesApi, type RelayDeps, handleApi } from "../src/relay/handler";
 import type { GameConfig } from "../src/server/runner";
 import { FakeUpstream, type KeyTerms } from "./fake-upstream";
 
@@ -46,7 +46,7 @@ class Browser {
   }
 }
 
-async function setup(opts: { now?: () => number; sealer?: Sealer } = {}) {
+async function setup(opts: { now?: () => number; sealer?: Sealer; extra?: Partial<RelayDeps> } = {}) {
   const fake = new FakeUpstream(opts.now);
   const auth: AuthDeps = {
     sealer: opts.sealer ?? (await Sealer.from(SECRET)),
@@ -71,7 +71,7 @@ async function setup(opts: { now?: () => number; sealer?: Sealer } = {}) {
     if (browser.cookie) headers.set("Cookie", browser.cookie);
     const origin = init.origin === undefined ? SITE : init.origin;
     if (init.method === "POST" && origin) headers.set("Origin", origin);
-    const res = await handleApi(new Request(`${SITE}${path}`, { ...init, headers }), "1.2.3.4", { caps, games, jev, auth, fetch: wikipedia });
+    const res = await handleApi(new Request(`${SITE}${path}`, { ...init, headers }), "1.2.3.4", { caps, games, jev, auth, fetch: wikipedia, ...opts.extra });
     responses.push(res.clone());
     return browser.take(res);
   };
@@ -358,5 +358,55 @@ describe("without a session secret", () => {
     const res = await call("/api/games", { method: "POST", headers: { Origin: SITE }, body: JSON.stringify({ title: "Paris", ...FREE_PAIR }) });
     expect(res.status).toBe(200);
     expect(started[0]!.payer).toEqual({ kind: "free", visitor: "ip" });
+  });
+});
+
+describe("the debug routes", () => {
+  const ROUTES = ["/api/debug/games?q=x", "/api/debug/things", "/api/debug/games/abc"];
+  const debug = {
+    findGames: async () => [],
+    things: async () => [],
+    game: async () => ({ game: {}, result: {}, transcript: null }) as never,
+  };
+  const statuses = async (t: Awaited<ReturnType<typeof setup>>) =>
+    Promise.all(ROUTES.map(async (r) => {
+      const res = await t.call(r);
+      expect(res.headers.get("Cache-Control")).toBe("no-store");
+      return [res.status, await res.json()];
+    }));
+
+  it("want a sign-in", async () => {
+    const t = await setup({ extra: { debug, debugOwners: [] } });
+    expect(await statuses(t)).toEqual(ROUTES.map(() => [401, { error: "sign_in" }]));
+  });
+
+  it("refuse a signed-in player not on the list, and tell them their owner hash", async () => {
+    const t = await setup({ extra: { debug, debugOwners: ["someone-else"] } });
+    await t.signIn();
+    const owner = (await readSession(new Request(SITE, { headers: { Cookie: t.browser.cookie } }), t.auth))!.owner;
+    expect(owner).toMatch(/^[\w-]{43}$/);
+    expect(await statuses(t)).toEqual(ROUTES.map(() => [403, { error: "not_allowed", owner }]));
+  });
+
+  it("let a listed owner in, the same at every sign-in", async () => {
+    const first = await setup();
+    await first.signIn();
+    const owner = (await readSession(new Request(SITE, { headers: { Cookie: first.browser.cookie } }), first.auth))!.owner;
+    const t = await setup({ extra: { debug, debugOwners: [owner] } });
+    await t.signIn();
+    expect((await statuses(t)).map(([s]) => s)).toEqual([200, 200, 200]);
+    expect(await (await t.call("/api/debug/nope")).json()).toEqual({ error: "not_found" });
+  });
+
+  it("never let in a session without an OpenRouter user id", async () => {
+    const t = await setup({ extra: { debug } });
+    await t.signIn({ userId: "" });
+    const session = (await readSession(new Request(SITE, { headers: { Cookie: t.browser.cookie } }), t.auth))!;
+    expect(session.identified).toBe(false);
+    expect(await statuses(t)).toEqual(ROUTES.map(() => [403, { error: "not_allowed" }]));
+    // Not even if its random hash were somehow listed.
+    const listed = await setup({ extra: { debug, debugOwners: [session.owner] } });
+    listed.browser.jar = t.browser.jar;
+    expect((await statuses(listed)).map(([s]) => s)).toEqual([403, 403, 403]);
   });
 });

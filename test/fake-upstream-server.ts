@@ -8,6 +8,7 @@
 //   POST /control?questions=<n>                     questions before the guesser guesses
 //   POST /control?delay=<ms>                        slow each chat reply down, to watch a game play
 //   POST /control?down=<n>                          chat calls answer 503 from the nth one after this on; 0 brings them back
+//   POST /control?jev=down|up                       Jev answers 500, so a guess ends the game in an error
 import { createServer } from "node:http";
 import { FakeUpstream, type KeyStatus } from "./fake-upstream";
 
@@ -16,6 +17,7 @@ const fake = new FakeUpstream();
 let delay = 0;
 // Chat calls until the outage starts, or null when there's none.
 let downIn: number | null = null;
+let jevDown = false;
 
 createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", `http://localhost:${port}`);
@@ -32,6 +34,8 @@ createServer(async (req, res) => {
     if (d) delay = Number(d);
     const down = url.searchParams.get("down");
     if (down) downIn = Number(down) > 0 ? Number(down) - 1 : null;
+    const jev = url.searchParams.get("jev");
+    if (jev) jevDown = jev === "down";
     res.end("ok\n");
     return;
   }
@@ -40,6 +44,11 @@ createServer(async (req, res) => {
     downIn = 0;
     res.writeHead(503, { "Content-Type": "text/plain" });
     res.end("overloaded\n");
+    return;
+  }
+  if (jevDown && url.pathname.startsWith("/jev")) {
+    res.writeHead(500, { "Content-Type": "text/plain" });
+    res.end("jev is down\n");
     return;
   }
   const headers = new Headers();

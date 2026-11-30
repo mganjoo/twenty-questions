@@ -113,8 +113,8 @@ export class FakeUpstream {
           : { role: "assistant", content: null, tool_calls: [{ id, type: "function", function: { name: "make_guess", arguments: JSON.stringify({ guess: this.guess }) } }] };
     } else if ((body.messages[0] as { content?: unknown })?.content === RECAP_SYSTEM) {
       message = { role: "assistant", content: "Asking about Europe first paid off. A few questions in, a capital city was the safe bet, and the first guess landed." };
-    } else if (body.model === NOTE_MODEL) {
-      // Article notes: one on odd questions, none on even ones.
+    } else if (body.model === NOTE_MODEL && !body.tools) {
+      // Article notes (the answerer can be the same model, but it has a bash tool): one on odd questions, none on even ones.
       const asked = JSON.stringify(body.messages.at(-1) ?? "").match(/question (\d+)/)?.[1];
       message = { role: "assistant", content: Number(asked) % 2 ? `A fact for question ${asked}.` : "" };
     } else {

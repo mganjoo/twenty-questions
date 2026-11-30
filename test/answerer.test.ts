@@ -61,6 +61,35 @@ describe("LlmAnswerer", () => {
     expect(client.requests[1]!.messages.filter((m) => m.role !== "system")).toEqual([{ role: "user", content: "Q2" }]);
   });
 
+  it("keeps every turn's messages, tool calls included, even when history is off", async () => {
+    const client = new ScriptedClient([
+      reply(null, [toolCall("bash", { command: "head -1 /article.md" })]),
+      { ...reply("Yes\nSee [L1]."), message: { role: "assistant", content: "Yes\nSee [L1].", reasoning: "check the article" } },
+      reply("Maybe"),
+      reply("No"),
+    ]);
+    const a = new LlmAnswerer(client, "m", target, article, false);
+    await a.answer("Q1");
+    await a.answer("Q2");
+    expect(a.turns.map((t) => t.question)).toEqual(["Q1", "Q2"]);
+    const [t1, t2] = a.turns;
+    expect(t1!.messages.map((m) => m.role)).toEqual(["user", "assistant", "tool", "assistant"]);
+    expect(t1!.messages[1]).toMatchObject({ tool_calls: [{ function: { name: "bash" } }] });
+    expect(t1!.messages[2]).toMatchObject({ role: "tool", content: expect.stringContaining("Ibn Battuta") });
+    expect(t1!.messages[3]).toMatchObject({ reasoning: "check the article" });
+    expect(t2!.messages.map((m) => m.content)).toEqual(["Q2", "Maybe", CORRECTION, "No"]);
+    // A restored answerer carries its turns on.
+    expect(new LlmAnswerer(client, "m", target, article, false).restore(a.snapshot()).turns).toEqual(a.turns);
+  });
+
+  it("keeps a turn that failed", async () => {
+    const client = new ScriptedClient([reply("?"), reply("?"), reply("?"), reply("?")]);
+    const a = new LlmAnswerer(client, "m", target, article);
+    await expect(a.answer("Q1")).rejects.toBeInstanceOf(AnswerFormatError);
+    expect(a.turns).toHaveLength(1);
+    expect(a.turns[0]!.messages.at(-1)).toMatchObject({ role: "user", content: CORRECTION });
+  });
+
   it("cannot reach the network or the host filesystem", async () => {
     const client = new ScriptedClient([
       reply(null, [toolCall("bash", { command: "curl https://example.com; cat /etc/passwd; ls /" })]),

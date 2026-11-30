@@ -1,7 +1,7 @@
 import { Bash } from "just-bash";
 import { type Answer, MAX_ANSWER_TRIES, parseCitations, parseReply } from "./rules";
 import { type ChatClient, type Message, ModelError, type Tool } from "./openrouter";
-import { addUsage, emptyUsage, type Command, type Target, type Usage } from "./types";
+import { addUsage, emptyUsage, type AnswerTurn, type Command, type Target, type Usage } from "./types";
 
 export interface AnswerResult {
   answer: Answer;
@@ -65,12 +65,16 @@ export interface AnswererSnapshot {
   messages: Message[];
   seenOutputs: string;
   pending: string[];
+  // Optional: snapshots from before transcripts were kept have none.
+  turns?: AnswerTurn[];
 }
 
 export class LlmAnswerer implements Answerer {
   usage = emptyUsage();
   messages: Message[] = [];
-  private readonly system: string;
+  // Every turn's messages, kept even when `messages` is reset between questions.
+  turns: AnswerTurn[] = [];
+  readonly system: string;
   private readonly lines: string[];
   private bash: Bash;
   private seenOutputs = "";
@@ -91,11 +95,12 @@ export class LlmAnswerer implements Answerer {
 
   // The bash sandbox isn't saved: a restored answerer starts with a fresh copy of the article.
   snapshot(): AnswererSnapshot {
-    return structuredClone({ usage: this.usage, messages: this.messages, seenOutputs: this.seenOutputs, pending: this.pending });
+    return structuredClone({ usage: this.usage, messages: this.messages, seenOutputs: this.seenOutputs, pending: this.pending, turns: this.turns });
   }
 
   restore(s: AnswererSnapshot): this {
     ({ usage: this.usage, messages: this.messages, seenOutputs: this.seenOutputs, pending: this.pending } = structuredClone(s));
+    this.turns = structuredClone(s.turns ?? []);
     return this;
   }
 
@@ -148,8 +153,17 @@ export class LlmAnswerer implements Answerer {
       this.seenOutputs = "";
       this.bash = this.freshBash();
     }
+    const start = this.messages.length;
     this.messages.push({ role: "user", content: [...this.pending, question].join("\n") });
     this.pending = [];
+    try {
+      return await this.answerTurn();
+    } finally {
+      this.turns.push({ question, messages: structuredClone(this.messages.slice(start)) });
+    }
+  }
+
+  private async answerTurn(): Promise<AnswerResult> {
     const commands: Command[] = [];
     const attempts: string[] = [];
     for (let i = 0; i < MAX_ANSWER_TRIES; i++) {

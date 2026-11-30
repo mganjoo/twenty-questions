@@ -23,6 +23,8 @@ interface Env {
   SESSION_SECRET_PREVIOUS?: string;
   // Local dev only: base URL of a fake OpenRouter (<base>/openrouter, <base>/auth) and Jev (<base>/jev).
   DEV_UPSTREAM?: string;
+  // Comma-separated owner hashes allowed into /api/debug/* (cloudflare.config.ts).
+  DEBUG_OWNERS?: string;
 }
 
 // DEV_UPSTREAM is honoured only when it points at this machine, so a deploy
@@ -181,6 +183,8 @@ async function api(req: Request, env: Env): Promise<Response> {
       jev: jevFor(env),
       auth: await authFor(env, req),
       stats: (title) => archiveFor(env).stats(title),
+      debug: archiveFor(env),
+      debugOwners: (env.DEBUG_OWNERS ?? "").split(",").map((s) => s.trim()).filter((s) => /^[\w-]{43}$/.test(s)),
       games: {
         start: (config, key) => env.GAMES.getByName(config.id).start(config, key),
         resume: (id, key, owner) => env.GAMES.getByName(id).resume(key, owner),

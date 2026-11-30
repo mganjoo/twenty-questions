@@ -1,3 +1,4 @@
+import type { Message } from "./openrouter";
 import type { Answer } from "./rules";
 
 export const CATEGORIES = ["animal", "creative work", "fictional character", "food", "person", "place"] as const;
@@ -88,4 +89,17 @@ export interface GameResult {
   startedAt: string;
   // The guesser looking back on a won or lost site game (src/engine/recap.ts).
   recap?: string;
+}
+
+// One answerer turn: the messages it added while answering `question`, its
+// tool calls and their output included.
+export interface AnswerTurn {
+  question: string;
+  messages: Message[];
+}
+
+// What each model saw and said in a site game, kept for debugging.
+export interface Transcript {
+  guesser: Message[];
+  answerer: { system: string; turns: AnswerTurn[] };
 }

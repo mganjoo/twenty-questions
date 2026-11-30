@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import { Sealer } from "../src/auth/seal";
 import { describe, expect, it } from "vitest";
 import type { JevClient } from "../src/engine/jev";
 import { ModelError } from "../src/engine/openrouter";
@@ -25,11 +26,18 @@ class LocalD1 implements SqlDb {
         if (db.fail) throw new Error("D1_ERROR: database unavailable");
         return (db.sqlite.prepare(sql).get(...(values as never[])) ?? null) as T | null;
       },
+      async all<T>() {
+        if (db.fail) throw new Error("D1_ERROR: database unavailable");
+        return { results: db.sqlite.prepare(sql).all(...(values as never[])) as T[] };
+      },
     });
     return stmt([]);
   }
   async batch(statements: SqlStatement[]) {
     for (const s of statements) await s.run();
+  }
+  transcripts(): Array<{ game_id: string; json: string }> {
+    return this.sqlite.prepare("SELECT * FROM transcripts").all() as never;
   }
   rows(): GameRow[] {
     return this.sqlite.prepare("SELECT * FROM games").all() as unknown as GameRow[];
@@ -223,5 +231,100 @@ describe("stats for a thing", () => {
     const deps = { caps: new Caps(), games: {} as never, jev, stats: (t: string) => archive.stats(t), fetch: down };
     const res = await handleApi(new Request("https://x/api/stats?title=Paris"), "v", deps);
     expect(await res.json()).toEqual({ played: 1, stumped: 1 });
+  });
+});
+
+describe("transcripts and the debug API", () => {
+  // Signed in as a listed owner; the gate itself is tested in auth.test.ts.
+  const get = async (archive: D1Archive, path: string) => {
+    const sealer = await Sealer.from("s".repeat(40));
+    const exp = Date.now() + 60_000;
+    const cookie = await sealer.seal({ k: "sk-or-v1-x", kexp: exp, o: "me", u: 1 }, "session", exp);
+    const deps = { caps: new Caps(), games: {} as never, jev, auth: { sealer }, debug: archive, debugOwners: ["me"] };
+    const res = await handleApi(new Request(`https://x${path}`, { headers: { Cookie: `__Host-tq_session=${cookie}` } }), "v", deps);
+    return { status: res.status, body: (await res.json()) as any };
+  };
+
+  it("saves both models' messages and serves them with the game", async () => {
+    const db = new LocalD1();
+    const c = { ...config, id: "0f1e2d3c-aaaa-bbbb-cccc-000000000001" };
+    const thinking = { ...ask("Is it in Europe?"), message: { ...ask("Is it in Europe?").message, reasoning: "start broad" } };
+    await play([thinking, reply(null, [toolCall("bash", { command: "grep -n Paris /article.md" })]), yes(), guess("the Eiffel Tower")], { c, db });
+    expect(db.transcripts()).toHaveLength(1);
+    const archive = new D1Archive(db, "v");
+    const { status, body } = await get(archive, `/api/debug/games/${c.id}`);
+    expect(status).toBe(200);
+    expect(body.game).toMatchObject({ id: c.id, outcome: "won", target_title: "Eiffel Tower" });
+    expect(body.game.result_json).toBeUndefined();
+    expect(body.result).toMatchObject({ outcome: "won", turnsUsed: 2 });
+    const g = body.transcript.guesser;
+    expect(g[0]).toMatchObject({ role: "system" });
+    expect(g.filter((m: any) => m.role === "assistant").map((m: any) => m.tool_calls[0].function.name)).toEqual(["ask_question", "make_guess"]);
+    expect(g[2]).toMatchObject({ reasoning: "start broad" });
+    expect(body.transcript.answerer.system).toContain("Eiffel Tower");
+    const [turn] = body.transcript.answerer.turns;
+    expect(turn).toMatchObject({ turn: 1, question: "Is it in Europe?", answer: "yes" });
+    expect(turn.messages.map((m: any) => m.role)).toEqual(["user", "assistant", "tool", "assistant"]);
+    expect(turn.messages[2].content).toContain("A wrought-iron tower in Paris.");
+    expect(JSON.stringify(db.transcripts())).not.toMatch(new RegExp(`${VISITOR}|visitor|owner|payer|sk-or`));
+  });
+
+  it("saves the transcript of a game that ended in an error, up to the failure", async () => {
+    const db = new LocalD1();
+    await play([ask("Q1?"), () => { throw new Error("boom"); }], { db });
+    expect(db.rows().map((r) => r.outcome)).toEqual(["error"]);
+    const t = JSON.parse(db.transcripts()[0]!.json);
+    expect(t.guesser.at(-1)).toMatchObject({ tool_calls: [{ function: { name: "ask_question" } }] });
+    expect(t.answerer.turns).toEqual([{ question: "Q1?", messages: [{ role: "user", content: "Q1?" }] }]);
+    const body = (await get(new D1Archive(db, "v"), "/api/debug/games/g1")).body;
+    expect(body.transcript.answerer.turns[0]).toMatchObject({ turn: null, answer: null });
+  });
+
+  it("serves an older game with no transcript, and 404s an unknown one", async () => {
+    const db = new LocalD1();
+    const archive = new D1Archive(db, "v");
+    const { run } = await play([guess("Eiffel Tower")], { db });
+    db.sqlite.exec("DELETE FROM transcripts");
+    const { body } = await get(archive, "/api/debug/games/g1");
+    expect(body.transcript).toBeNull();
+    expect(body.result).toEqual(await run.result());
+    expect((await get(archive, "/api/debug/games/ffff")).status).toBe(404);
+  });
+
+  it("finds games by id prefix or title, newest first, and lists things", async () => {
+    const db = new LocalD1();
+    const archive = new D1Archive(db, "v");
+    await archive.stats("warm-up");
+    const insert = db.sqlite.prepare("INSERT INTO games VALUES (?, ?, ?, 1, ?, 'g', 'a', 0, 'won', 3, 0.01, 1, 'v', '{}')");
+    insert.run("abc123-1", "2026-11-28T00:00:00Z", "Eiffel Tower", "place");
+    insert.run("abd456-2", "2026-11-29T00:00:00Z", "Tower of London", "place");
+    insert.run("ffe789-3", "2026-11-30T00:00:00Z", "Tiger", "animal");
+    const ids = async (qs: string) => (await get(archive, `/api/debug/games${qs}`)).body.games.map((g: any) => g.id);
+    expect(await ids("")).toEqual(["ffe789-3", "abd456-2", "abc123-1"]);
+    expect(await ids("?q=ab")).toEqual(["abd456-2", "abc123-1"]);
+    expect(await ids("?q=abc")).toEqual(["abc123-1"]);
+    expect(await ids("?q=tOWer")).toEqual(["abd456-2", "abc123-1"]);
+    expect(await ids("?q=tower&before=2026-11-29T00:00:00Z")).toEqual(["abc123-1"]);
+    expect(await ids("?limit=1")).toEqual(["ffe789-3"]);
+    expect(await ids("?q=nothing")).toEqual([]);
+    const [first] = (await get(archive, "/api/debug/games?q=tiger")).body.games;
+    expect(first).toEqual({
+      id: "ffe789-3",
+      finished_at: "2026-11-30T00:00:00Z",
+      title: "Tiger",
+      category: "animal",
+      guesser: "g",
+      answerer: "a",
+      outcome: "won",
+      turns_used: 3,
+      cost_usd: 0.01,
+      app_version: "v",
+    });
+    insert.run("ffe789-4", "2026-11-27T00:00:00Z", "Tiger", "animal");
+    expect((await get(archive, "/api/debug/things")).body.things).toEqual([
+      { title: "Tiger", category: "animal", games: 2, last_played: "2026-11-30T00:00:00Z" },
+      { title: "Tower of London", category: "place", games: 1, last_played: "2026-11-29T00:00:00Z" },
+      { title: "Eiffel Tower", category: "place", games: 1, last_played: "2026-11-28T00:00:00Z" },
+    ]);
   });
 });

@@ -25,6 +25,8 @@ export interface Session {
   expiresAt: number;
   // Hash of the OpenRouter user id (or of a random id when OpenRouter gave none): ties a paused game to its player.
   owner: string;
+  // The owner hash came from a real OpenRouter user id, so it's the same at every sign-in.
+  identified: boolean;
 }
 
 const SESSION = "__Host-tq_session";
@@ -81,9 +83,9 @@ const now = (d: AuthDeps) => (d.now ?? Date.now)();
 export async function readSession(req: Request, d: AuthDeps): Promise<Session | null> {
   const token = readCookie(req, SESSION);
   if (!token) return null;
-  const s = await d.sealer.unseal<{ k?: unknown; kexp?: unknown; o?: unknown }>(token, "session", now(d));
+  const s = await d.sealer.unseal<{ k?: unknown; kexp?: unknown; o?: unknown; u?: unknown }>(token, "session", now(d));
   if (!s || typeof s.k !== "string" || typeof s.kexp !== "number" || s.kexp <= now(d) || typeof s.o !== "string" || !s.o) return null;
-  return { key: s.k, expiresAt: s.kexp, owner: s.o };
+  return { key: s.k, expiresAt: s.kexp, owner: s.o, identified: s.u === 1 };
 }
 
 // What OpenRouter says about a key. Never includes the key.
@@ -157,7 +159,7 @@ async function callback(req: Request, d: AuthDeps): Promise<Response> {
   const left = info.expiresAt - now(d);
   if (left <= 0) return failed("failed");
   const expiresAt = Math.min(info.expiresAt, now(d) + MAX_SESSION_MS);
-  const session = await d.sealer.seal({ k: key, kexp: expiresAt, o: await sha256(`owner:${userId ?? random()}`) }, "session", expiresAt, now(d));
+  const session = await d.sealer.seal({ k: key, kexp: expiresAt, o: await sha256(`owner:${userId ?? random()}`), ...(userId ? { u: 1 } : {}) }, "session", expiresAt, now(d));
   return redirect("/", [clearPkce(), cookie(SESSION, session, Math.floor((expiresAt - now(d)) / 1000), "Strict")]);
 }
 
