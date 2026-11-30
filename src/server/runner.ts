@@ -130,10 +130,12 @@ const meteredJev = (jev: JevClient, budget?: Budget): JevClient => ({
 });
 
 // Why a game stops to wait instead of ending, if it does. Free games run on the
-// site's key, so only a model outage pauses them.
-function pauseReason(config: GameConfig, e: unknown): PauseReason | null {
+// site's key, so only a model outage pauses them. A run that hit the game
+// timeout (usually retries eating the clock) pauses as an outage too.
+function pauseReason(config: GameConfig, e: unknown, timedOut = false): PauseReason | null {
   if (e instanceof UnavailableError) return "model_unavailable";
   if (e instanceof KeyError && config.payer.kind === "user") return e.problem;
+  if (timedOut) return "model_unavailable";
   return null;
 }
 
@@ -231,7 +233,7 @@ export class GameRun {
         await this.finish(config, await session.play(), session.recap);
       } catch (e) {
         await session.settle();
-        const reason = pauseReason(config, e);
+        const reason = pauseReason(config, e, session.timedOut());
         if (!reason) {
           await this.finish(config, this.abandoned(config, `unexpected: ${(e as Error).stack ?? e}`, session.saved()));
           return;
@@ -332,6 +334,7 @@ export class GameRun {
 
     return {
       recap,
+      timedOut: () => signal.aborted,
       // The last checkpoint, with usage as of now so calls since then still count.
       saved: () =>
         checkpoint && withNotesUsage({ ...checkpoint, guesser: { ...checkpoint.guesser, usage: guesser.usage }, answerer: { ...checkpoint.answerer, usage: answerer.usage }, judge: judge.usage }),
@@ -361,7 +364,7 @@ export class GameRun {
             if (e.type === "question") requestNote(e);
           },
           usage: () => ({ guesser: guesser.usage, answerer: answerer.usage, judge: judge.usage }),
-          pauseOn: (e) => pauseReason(config, e) !== null,
+          pauseOn: (e) => pauseReason(config, e, signal.aborted) !== null,
           from: from?.play,
           onCheckpoint: (p) => {
             checkpoint = { play: p, guesser: guesser.snapshot(), answerer: answerer.snapshot(), judge: structuredClone(judge.usage) };

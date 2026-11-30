@@ -355,3 +355,64 @@ describe("a model that stays unavailable", () => {
     expect((await run.result())!.reason).toBe("400");
   });
 });
+
+// A fake OpenRouter whose chat call `hangAt` never answers, so only the game's
+// own timeout can end it. Later calls answer at once.
+function hang(hangAt: number) {
+  const fake = new FakeUpstream();
+  let calls = 0;
+  const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes("/chat/") && ++calls === hangAt) {
+      return new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)));
+    }
+    return fake.fetch(input, init);
+  }) as typeof globalThis.fetch;
+  const key = `sk-or-v1-fake-${crypto.randomUUID()}`;
+  fake.keys.set(key, { status: "ok", limit: 2, expiresAt: null, userId: "u" });
+  const deps = (): RunDeps => ({
+    chat: liveClient(key, fetch),
+    jev: new TypeSafeJev("jev", fetch, "http://fake/jev"),
+    callsPerSide: 45,
+    timeoutMs: 50,
+  });
+  return { deps, calls: () => calls };
+}
+
+describe("a game that runs out of time", () => {
+  it("pauses as a model outage instead of ending, and Retry carries on with a new clock", async () => {
+    // Calls: g1 a1 g2 a2 ... the 4th is the answerer on turn 2.
+    const h = hang(4);
+    const { run, store } = await newGame();
+    const t0 = Date.now();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await run.run(h.deps, () => t0)).toBe(t0 + PAUSE_MS);
+      expect(JSON.stringify(errors.mock.calls)).toContain("game paused");
+    } finally {
+      errors.mockRestore();
+    }
+    expect(await store.get("status")).toBe("paused");
+    expect(await run.result()).toBeUndefined();
+    expect(moves(await eventsUntilPaused(run))).toEqual(["Q1:Is it question 1?", "paused:model_unavailable@2"]);
+
+    expect(await run.resume("owner-hash")).toBe("ok");
+    // Takes longer than the first run's 50 ms clock, which a reused signal would trip.
+    await new Promise((r) => setTimeout(r, 60));
+    await run.run(h.deps);
+    expect(await run.result()).toMatchObject({ outcome: "won", turnsUsed: 4 });
+    expect(moves(await events(run))).toEqual(["Q1:Is it question 1?", "paused:model_unavailable@2", "resumed", "Q2:Is it question 2?", "Q3:Is it question 3?", "G4:Paris"]);
+  });
+
+  it("pauses a free game too, and anyone can resume it", async () => {
+    const h = hang(2);
+    const { run, store } = await newGame({ ...config, payer: { kind: "free", visitor: "ip" } });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    await run.run(h.deps);
+    errors.mockRestore();
+    expect(await store.get("status")).toBe("paused");
+    expect(moves(await eventsUntilPaused(run)).at(-1)).toBe("paused:model_unavailable@1");
+    expect(await run.resume(undefined)).toBe("ok");
+    await run.run(h.deps);
+    expect(await run.result()).toMatchObject({ outcome: "won", turnsUsed: 4 });
+  });
+});
