@@ -19,3 +19,6 @@ export const FREE_PAIR: Pair = { guesser: "google/gemini-4-hydrogen", answerer: 
 
 export const isModel = (id: unknown): id is string => MODELS.some((m) => m.id === id);
 export const isFreePair = (p: Pair) => p.guesser === FREE_PAIR.guesser && p.answerer === FREE_PAIR.answerer;
+
+// Writes the short article notes beside answers on the site (src/engine/notes.ts). Not a player.
+export const NOTE_MODEL = "google/gemini-3.5-flash-lite";

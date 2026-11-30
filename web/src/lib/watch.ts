@@ -40,6 +40,8 @@ export function watchReducer(s: WatchState, e: StreamEvent): WatchState {
       return { ...s, thinking: null, asked: null, paused: null, result: e.result };
     case "nudge":
       return s;
+    case "note":
+      return { ...s, events: s.events.map((q) => (q.type === "question" && q.turn === e.turn ? { ...q, note: e.text } : q)) };
     default:
       return { ...s, events: [...s.events, e], thinking: null, asked: null };
   }
@@ -54,9 +56,7 @@ export interface TurnView {
   answer: Answer | "correct" | "wrong" | null;
   pending?: "question" | "answer";
   thinking?: string;
-  // The answerer's own justification; only replays show it.
-  reason?: string;
-  // A short line from the article backing the answer (0024).
+  // A short line from the article about the answer, from a separate model.
   note?: string;
 }
 
@@ -64,11 +64,10 @@ export function turnViews(events: GameEvent[]): TurnView[] {
   const out: TurnView[] = [];
   for (const e of events) {
     if (e.type === "nudge") continue;
-    const note = "note" in e && typeof e.note === "string" && e.note ? e.note : undefined;
     out.push(
       e.type === "question"
-        ? { turn: e.turn, kind: "question", text: e.question, answer: e.answer, thinking: e.guesserReasoning, reason: e.reason || undefined, note }
-        : { turn: e.turn, kind: "guess", text: e.guess, answer: e.correct ? "correct" : "wrong", thinking: e.guesserReasoning, note },
+        ? { turn: e.turn, kind: "question", text: e.question, answer: e.answer, thinking: e.guesserReasoning, note: e.note || undefined }
+        : { turn: e.turn, kind: "guess", text: e.guess, answer: e.correct ? "correct" : "wrong", thinking: e.guesserReasoning },
     );
   }
   return out;

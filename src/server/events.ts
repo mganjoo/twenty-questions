@@ -25,6 +25,14 @@ export interface ThinkingEvent {
   text?: string;
 }
 
+// A short line from the article about the answer on `turn`, sent once it's
+// written, after the answer. Some answers get none.
+export interface NoteEvent {
+  type: "note";
+  turn: number;
+  text: string;
+}
+
 export interface ResultEvent {
   type: "result";
   result: GameResult;
@@ -43,7 +51,7 @@ export interface ResumedEvent {
   type: "resumed";
 }
 
-export type StreamEvent = StartEvent | ThinkingEvent | GameEvent | PausedEvent | ResumedEvent | ResultEvent;
+export type StreamEvent = StartEvent | ThinkingEvent | GameEvent | PausedEvent | ResumedEvent | NoteEvent | ResultEvent;
 
 // POST /api/games
 export interface StartGameRequest {

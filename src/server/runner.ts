@@ -6,9 +6,10 @@ import type { JevClient } from "../engine/jev";
 import { JevJudge } from "../engine/judge";
 import { type ChatClient, type ChatRequest, InfraError, KeyError, type KeyProblem } from "../engine/openrouter";
 import { providerFor } from "../engine/providers";
+import { writeNote } from "../engine/notes";
 import { firstParagraph } from "../engine/wiki";
-import { type Category, type GameEvent, type GameResult, type Side, type Usage, emptyUsage } from "../engine/types";
-import type { StreamEvent } from "./events";
+import { type Category, type GameEvent, type GameResult, type QuestionEvent, type Side, type Usage, addUsage, emptyUsage } from "../engine/types";
+import type { NoteEvent, StreamEvent } from "./events";
 
 type Awaitable<T> = T | Promise<T>;
 
@@ -41,6 +42,9 @@ export interface RunDeps {
   budget?: Budget;
   callsPerSide: number;
   timeoutMs?: number;
+  // Write a short article note after each answer (site games). Billed and capped like the players' calls.
+  notes?: boolean;
+  noteTimeoutMs?: number;
 }
 
 // Where finished games are kept (D1 in production). Saving is best-effort.
@@ -66,6 +70,7 @@ interface Paused {
   guesser: GuesserSnapshot;
   answerer: AnswererSnapshot;
   judge: Usage;
+  notes?: Usage;
 }
 
 export const PAUSE_MS = 60 * 60_000;
@@ -76,7 +81,7 @@ const eventKey = (seq: number) => `e:${String(seq).padStart(5, "0")}`;
 class MeteredClient implements ChatClient {
   constructor(
     private readonly inner: ChatClient,
-    private readonly side: Side,
+    private readonly side: Side | "notes",
     private readonly cap: number,
     private readonly budget?: Budget,
     private calls = 0,
@@ -100,6 +105,7 @@ const meteredJev = (jev: JevClient, budget?: Budget): JevClient => ({
 });
 
 const isMove = (e: StreamEvent): e is Extract<GameEvent, { turn: number }> => e.type === "question" || e.type === "guess";
+const isNote = (e: StreamEvent): e is NoteEvent => e.type === "note";
 
 export class GameRun {
   private events: StreamEvent[] = [];
@@ -134,6 +140,7 @@ export class GameRun {
   }
 
   private async finish(config: GameConfig, result: GameResult) {
+    result = this.withNotes(result);
     this.emit({ type: "result", result });
     await Promise.all(this.writes);
     await this.store.put("status", "done" satisfies Status);
@@ -176,6 +183,7 @@ export class GameRun {
       try {
         await this.finish(config, this.redact(config, await session.play()));
       } catch (e) {
+        await session.settle();
         if (!(e instanceof KeyError) || config.payer.kind !== "user") {
           await this.finish(config, this.redact(config, this.abandoned(config, `unexpected: ${(e as Error).stack ?? e}`, session.saved())));
           return;
@@ -193,6 +201,13 @@ export class GameRun {
     } finally {
       this.running = false;
     }
+  }
+
+  // Notes arrive after their answers, so they're put on the result's turns at the end.
+  private withNotes(r: GameResult): GameResult {
+    const notes = new Map(this.events.filter(isNote).map((n) => [n.turn, n.text]));
+    if (!notes.size) return r;
+    return { ...r, events: r.events.map((e) => (e.type === "question" && notes.has(e.turn) ? { ...e, note: notes.get(e.turn) } : e)) };
   }
 
   // On the player's key, upstream error text (account details, stack traces)
@@ -221,10 +236,28 @@ export class GameRun {
     const signal = AbortSignal.timeout(deps.timeoutMs ?? GAME_TIMEOUT_MS);
     const article = config.article;
     const target = { id: config.title, title: config.title, category: config.category, revid: config.revid, redirects: config.redirects };
-    const metered = (side: Side, done = 0) => new MeteredClient(deps.chat, side, deps.callsPerSide, deps.budget, done);
+    const metered = (side: Side | "notes", done = 0) => new MeteredClient(deps.chat, side, deps.callsPerSide, deps.budget, done);
     const guesser = new LlmGuesser(metered("guesser", from?.guesser.usage.calls), config.guesser, signal);
     const answerer = new LlmAnswerer(metered("answerer", from?.answerer.usage.calls), config.answerer, target, article, true, signal);
     const judge = new JevJudge(meteredJev(deps.jev, deps.budget), target, firstParagraph(article));
+    const notesUsage = from?.notes ? structuredClone(from.notes) : emptyUsage();
+    const noteClient = deps.notes ? metered("notes", notesUsage.calls) : null;
+    const inFlight = new Set<Promise<void>>();
+    // Fired after the answer is out; the game never waits on it, only the result does.
+    const requestNote = (e: QuestionEvent) => {
+      if (!noteClient || e.answer === "invalid_question") return;
+      const prior = this.events.filter(isNote).map((n) => n.text);
+      const p = writeNote(noteClient, { question: e.question, answer: e.answer, reason: e.reason, prior }, signal, deps.noteTimeoutMs).then(({ text, usage }) => {
+        if (usage) addUsage(notesUsage, usage);
+        if (text) this.emit({ type: "note", turn: e.turn, text });
+      });
+      inFlight.add(p);
+      void p.finally(() => inFlight.delete(p));
+    };
+    const settle = async () => {
+      while (inFlight.size) await Promise.all(inFlight);
+    };
+    const withNotesUsage = <T extends object>(u: T) => (noteClient ? { ...u, notes: notesUsage } : u);
     if (from) {
       guesser.restore(from.guesser);
       answerer.restore(from.answerer);
@@ -236,8 +269,10 @@ export class GameRun {
 
     return {
       // The last checkpoint, with usage as of now so calls since then still count.
-      saved: () => checkpoint && { ...checkpoint, guesser: { ...checkpoint.guesser, usage: guesser.usage }, answerer: { ...checkpoint.answerer, usage: answerer.usage }, judge: judge.usage },
-      play: () => {
+      saved: () =>
+        checkpoint && withNotesUsage({ ...checkpoint, guesser: { ...checkpoint.guesser, usage: guesser.usage }, answerer: { ...checkpoint.answerer, usage: answerer.usage }, judge: judge.usage }),
+      settle,
+      play: async () => {
         if (!from)
           this.emit({
             type: "start",
@@ -248,7 +283,7 @@ export class GameRun {
             guesser: config.guesser,
             answerer: config.answerer,
           });
-        return play({
+        const result = await play({
           id: config.id,
           target,
           guesser: { next: (input, onNudge) => (thinking("guesser"), guesser.next(input, onNudge)) },
@@ -257,7 +292,10 @@ export class GameRun {
           guesserModel: config.guesser,
           answererModel: config.answerer,
           revealCategory: config.revealCategory,
-          onEvent: (e) => this.emit(e),
+          onEvent: (e) => {
+            this.emit(e);
+            if (e.type === "question") requestNote(e);
+          },
           usage: () => ({ guesser: guesser.usage, answerer: answerer.usage, judge: judge.usage }),
           pausable: config.payer.kind === "user",
           from: from?.play,
@@ -265,6 +303,8 @@ export class GameRun {
             checkpoint = { play: p, guesser: guesser.snapshot(), answerer: answerer.snapshot(), judge: structuredClone(judge.usage) };
           },
         });
+        await settle();
+        return { ...result, usage: withNotesUsage(result.usage) };
       },
     };
   }
@@ -282,7 +322,7 @@ export class GameRun {
       reason,
       turnsUsed: events.filter((e) => e.type !== "nudge").length,
       events,
-      usage: saved ? { guesser: saved.guesser.usage, answerer: saved.answerer.usage, judge: saved.judge } : { guesser: emptyUsage(), answerer: emptyUsage(), judge: emptyUsage() },
+      usage: saved ? { guesser: saved.guesser.usage, answerer: saved.answerer.usage, judge: saved.judge, ...(saved.notes ? { notes: saved.notes } : {}) } : { guesser: emptyUsage(), answerer: emptyUsage(), judge: emptyUsage() },
       durationMs: 0,
       startedAt: saved ? new Date(saved.play.startedAt).toISOString() : now,
     };

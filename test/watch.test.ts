@@ -101,3 +101,12 @@ describe("wikiUrl", () => {
     expect(wikiUrl("Pokémon (video game series)")).toBe("https://en.wikipedia.org/wiki/Pok%C3%A9mon_(video_game_series)");
   });
 });
+
+describe("note events", () => {
+  it("put the note on its turn", () => {
+    let s = watchReducer(emptyWatch(), q(1));
+    s = watchReducer(s, q(2));
+    s = watchReducer(s, { type: "note", turn: 1, text: "Welsh, born in Cardiff." });
+    expect(turnViews(s.events).map((t) => t.note)).toEqual(["Welsh, born in Cardiff.", undefined]);
+  });
+});

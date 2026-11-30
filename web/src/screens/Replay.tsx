@@ -12,7 +12,6 @@ export function Replay({ path }: { path: string }) {
   const [shown, setShown] = useState(0);
   const [playing, setPlaying] = useState(true);
   const [speed, setSpeed] = useState(1);
-  const [notes, setNotes] = useState(false);
   const bottom = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -51,7 +50,7 @@ export function Replay({ path }: { path: string }) {
       />
       <div className="convo">
         {turns.map((t) => (
-          <Turn key={t.turn} t={t} reasons={notes} />
+          <Turn key={t.turn} t={t} />
         ))}
       </div>
       {done && <EndCard win={end.win} text={end.text} title={game.target.title} />}
@@ -68,9 +67,6 @@ export function Replay({ path }: { path: string }) {
         )}
         <button className="btn small" onClick={() => setSpeed(SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length]!)}>
           {speed}×
-        </button>
-        <button className={`btn small ${notes ? "primary" : ""}`} onClick={() => setNotes(!notes)}>
-          📖
         </button>
         {!done && (
           <button className="btn small" onClick={() => setShown(events.length)}>

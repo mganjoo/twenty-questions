@@ -47,6 +47,9 @@ export interface QuestionEvent {
   cited: number[];
   citedUnseen: number[];
   guesserReasoning?: string;
+  // A short line from the article for viewers, written by a separate model
+  // after the answer went out (src/engine/notes.ts). Site games only.
+  note?: string;
 }
 
 export interface GuessEvent {
@@ -79,7 +82,8 @@ export interface GameResult {
   reason?: string;
   turnsUsed: number;
   events: GameEvent[];
-  usage: Record<Side | "judge", Usage>;
+  // `notes` is the article-note model's usage; only site games have it.
+  usage: Record<Side | "judge", Usage> & { notes?: Usage };
   durationMs: number;
   startedAt: string;
 }

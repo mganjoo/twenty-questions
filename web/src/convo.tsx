@@ -131,13 +131,11 @@ function Thought({ text }: { text: string }) {
 const answerWord = (a: NonNullable<TurnView["answer"]>) => (a === "correct" ? "✓ Correct" : a === "wrong" ? "✗ Wrong" : (ANSWER_TEXT[a] ?? a));
 
 // One exchange: the guesser's message on the left, the answer on the right.
-// `reasons` shows the answerer's own justification under the answer (replays).
-export function Turn({ t, reasons }: { t: TurnView; reasons?: boolean }) {
+export function Turn({ t }: { t: TurnView }) {
   const [think, setThink] = useState(false);
   const [info, setInfo] = useState(false);
   const thinking = think && !!t.thinking;
   const note = info && !!t.note;
-  const reason = reasons && t.reason;
   return (
     <div className={`turn rise ${thinking ? "open" : ""}`} data-turn={t.turn}>
       <div className="turn-num">{t.text === null ? "" : t.turn}</div>
@@ -178,20 +176,10 @@ export function Turn({ t, reasons }: { t: TurnView; reasons?: boolean }) {
           )}
         </div>
       )}
-      {(note || reason) && (
-        <div className={`ans-note rise ${note && reason ? "both" : ""}`}>
-          {note && (
-            <div>
-              <div className="ans-note-role">From the article</div>
-              {t.note}
-            </div>
-          )}
-          {reason && (
-            <div>
-              <div className="ans-note-role">Answerer</div>
-              {t.reason}
-            </div>
-          )}
+      {note && (
+        <div className="ans-note rise">
+          <div className="ans-note-role">From the article</div>
+          {t.note}
         </div>
       )}
     </div>
