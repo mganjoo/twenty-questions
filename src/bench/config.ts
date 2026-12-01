@@ -1,9 +1,9 @@
 import { join } from "node:path";
 
 export const ROOT = join(import.meta.dirname, "../..");
-export const SEASON = "season-1";
+export const SEASON = "season-2";
 
-export const ANSWERER = "anthropic/claude-opus-5.5";
+export const ANSWERER = "google/gemini-3.8-flash";
 
 export const GUESSERS = [
   "anthropic/claude-opus-5.5",

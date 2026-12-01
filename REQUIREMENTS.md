@@ -25,15 +25,15 @@ Agreed 2026-11-26. The benchmark is the main purpose; the web app is secondary.
   - food: a dish, food or drink, named the way people normally name it (pizza, kimchi, espresso). Not a brand, product or restaurant.
   - person: a real person, living or dead.
   - place: a country, city, natural landmark, or building or monument.
-- 30 benchmark targets: 10 categories × 3 difficulty tiers (by Wikipedia pageviews) × 1. Claude drafts, Milind approves; Jev suggests categories.
-- 15 targets published, 15 private (kept outside the public repo; scores shown, targets and transcripts not).
+- 18 benchmark targets: 6 categories × (1 medium by Wikipedia pageviews + 2 hard found by an adversarial answerer and verified against the article). Claude drafts, Milind approves.
+- All targets private for now.
 
 ## Benchmark
 
-- Answerer: Claude Opus 5.5. Changing the answerer starts a new leaderboard season with a full rerun.
+- Answerer: Gemini 3.8 Flash. Changing the answerer, or the target set, starts a new leaderboard season with a full rerun.
 - Guessers (7): Claude Opus 5.5, Claude Haiku 5.5, GPT-5.6 Sol, GPT-5.6 Luna, Gemini 4 Hydrogen, Gemini 4 Neon, Gemini 3.8 Flash.
 - All model calls go through OpenRouter, default effort, versions and providers pinned.
-- 2 trials per target → 420 games. Budget: $30 per full run, with a hard spend stop.
+- 2 trials per target → 252 games. Budget: $30 per full run, with a hard spend stop.
 - A cost pilot (~10 games) runs first. **The full run waits until costs have been calibrated with Milind.**
 - Scoring: win rate and average turns on wins as the headline; combined score `1 − 0.02 · max(turns − 5, 0)` (0 for a loss) to sort by. Also shown per guesser: cost, tokens, time, invalid-question count, wrong-guess count.
 - Answer accuracy: Jev grades a random 10% of answers against the article; reported as the answerer error rate.
