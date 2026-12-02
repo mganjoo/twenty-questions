@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0d1117">
+  <title>Wheelhouse — Software Factory</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' fill='none'%3E%3Ccircle cx='32' cy='32' r='19' stroke='%2338bdf8' stroke-width='5'/%3E%3Ccircle cx='32' cy='32' r='6' fill='%23ecf2f9'/%3E%3Cpath d='M32 6v9M32 49v9M6 32h9M49 32h9M13.6 13.6l6.4 6.4M44 44l6.4 6.4M50.4 13.6L44 20M20 44l-6.4 6.4' stroke='%2338bdf8' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./static/app.css">
+</head>
+<body>
+  <header class="castellan" id="castellan">
+    <div class="castellan-row">
+      <div class="brand">
+        <svg class="brand-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <circle cx="12" cy="12" r="7" stroke="currentColor" stroke-width="1.8"/>
+          <circle cx="12" cy="12" r="2.2" fill="currentColor"/>
+          <path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        </svg>
+        <span class="brand-name">Wheelhouse</span>
+        <span class="pill pill-muted" id="watchdog-pill">…</span>
+      </div>
+      <div class="castellan-actions">
+        <button class="icon-btn" id="refresh-btn" type="button" title="Refresh now" aria-label="Refresh now">
+          <svg viewBox="0 0 20 20" fill="none" width="16" height="16" aria-hidden="true">
+            <path d="M16.5 10a6.5 6.5 0 1 1-1.6-4.27M16.5 3.5v3.2h-3.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+        <button class="btn-primary btn-sm" id="new-idea-btn" type="button">+ Idea</button>
+      </div>
+    </div>
+
+    <div class="telemetry-strip" id="telemetry-strip">
+      <div class="telem-item" id="deploy-chip">
+        <span class="telem-label">Deploy</span>
+        <span class="telem-val muted">loading…</span>
+      </div>
+      <div class="telem-item" id="burn-chip">
+        <span class="telem-label">Tokens</span>
+        <span class="telem-val mono" id="burn-val">—</span>
+      </div>
+      <div class="telem-item telem-quota" id="quota-chip">
+        <span class="telem-label">Claude quota</span>
+        <div class="quota-bars" id="quota-bars">
+          <span class="muted">…</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="alerts-bar" id="alerts-bar" hidden></div>
+  </header>
+
+  <main class="shell">
+    <!-- 1. Pinned Action-Needed Cards (blocked/) -->
+    <section class="section" id="blocked-section" hidden>
+      <div class="section-head">
+        <h2 class="section-title">
+          <span class="dot dot-warn"></span>
+          Action Needed
+          <span class="count-badge count-warn" id="blocked-count">0</span>
+        </h2>
+        <span class="section-sub">Reply moves ticket to ready/</span>
+      </div>
+      <div class="stack" id="blocked-list"></div>
+    </section>
+
+    <!-- 2. Crew Rolodex -->
+    <section class="section" id="crew-section">
+      <div class="section-head">
+        <h2 class="section-title">Crew</h2>
+        <span class="section-sub">Tap seat for live pane / notes</span>
+      </div>
+      <div class="rolodex" id="crew-list"></div>
+    </section>
+
+    <!-- 3. Queue View -->
+    <section class="section" id="queue-section">
+      <div class="section-head">
+        <h2 class="section-title">Queue</h2>
+        <div class="queue-counts" id="queue-counts"></div>
+      </div>
+
+      <div class="queue-group" id="group-review" hidden>
+        <h3 class="group-title">Review <span class="count-badge count-sky" id="count-review">0</span></h3>
+        <div class="stack" id="list-review"></div>
+      </div>
+
+      <div class="queue-group" id="group-doing" hidden>
+        <h3 class="group-title">Doing <span class="count-badge count-ok" id="count-doing">0</span></h3>
+        <div class="stack" id="list-doing"></div>
+      </div>
+
+      <div class="queue-group" id="group-ready" hidden>
+        <h3 class="group-title">Ready <span class="count-badge" id="count-ready">0</span></h3>
+        <div class="stack" id="list-ready"></div>
+      </div>
+
+      <div class="queue-group" id="group-inbox" hidden>
+        <h3 class="group-title">Inbox <span class="count-badge count-violet" id="count-inbox">0</span></h3>
+        <div class="stack" id="list-inbox"></div>
+      </div>
+
+      <div class="queue-group" id="group-draft" hidden>
+        <h3 class="group-title">Draft <span class="count-badge" id="count-draft">0</span></h3>
+        <div class="stack" id="list-draft"></div>
+      </div>
+
+      <div class="empty-queue" id="empty-active-queue" hidden>
+        Active queue is clear. Use <strong>+ New Idea</strong> to file a ticket.
+      </div>
+
+      <details class="done-details" id="done-details">
+        <summary class="done-summary">
+          <span>Done <span class="count-badge" id="count-done">0</span></span>
+          <span class="chevron" aria-hidden="true">▾</span>
+        </summary>
+        <div class="stack done-list" id="list-done"></div>
+      </details>
+    </section>
+
+    <!-- 4. Screenshot Gallery Strip -->
+    <section class="section" id="gallery-section" hidden>
+      <div class="section-head">
+        <h2 class="section-title">Screenshots</h2>
+        <span class="section-sub">Review &amp; recent done · swipeable</span>
+      </div>
+      <div class="gallery-strip" id="gallery-strip"></div>
+    </section>
+
+    <!-- 5. Work Log Digest -->
+    <section class="section" id="digest-section">
+      <div class="section-head">
+        <h2 class="section-title">
+          Work Log
+          <span class="count-badge count-warn" id="unread-badge" hidden>0 new</span>
+        </h2>
+        <div class="head-controls">
+          <button class="chip-btn active" id="digest-mode-unread" type="button">Unread</button>
+          <button class="chip-btn" id="digest-mode-all" type="button">All</button>
+          <button class="chip-btn" id="mark-read-btn" type="button">Mark read</button>
+        </div>
+      </div>
+      <div class="kind-filters" id="kind-filters">
+        <button class="chip-btn active" data-kind="all" type="button">all</button>
+        <button class="chip-btn" data-kind="call" type="button">call</button>
+        <button class="chip-btn" data-kind="risk" type="button">risk</button>
+        <button class="chip-btn" data-kind="pivot" type="button">pivot</button>
+        <button class="chip-btn" data-kind="issue" type="button">issue</button>
+        <button class="chip-btn" data-kind="skip" type="button">skip</button>
+      </div>
+      <div class="digest-list" id="digest-list"></div>
+    </section>
+
+    <!-- 6. Worker / Model Scorecard -->
+    <section class="section" id="scorecard-section">
+      <div class="section-head">
+        <h2 class="section-title">Scorecard</h2>
+        <div class="head-controls">
+          <button class="chip-btn active" id="score-tab-worker" type="button">Workers</button>
+          <button class="chip-btn" id="score-tab-model" type="button">Models</button>
+        </div>
+      </div>
+      <div class="table-wrap" id="scorecard-wrap"></div>
+    </section>
+
+    <footer class="foot">
+      <span id="updated-at">Connecting…</span>
+      <span>Read-only tmux · writes via factory.sh</span>
+    </footer>
+  </main>
+
+  <!-- Modal: Live Tmux Pane / Notebook -->
+  <div class="modal-backdrop" id="pane-modal" hidden>
+    <div class="sheet sheet-tall" role="dialog" aria-modal="true" aria-labelledby="pane-title">
+      <div class="sheet-head">
+        <div class="sheet-title-wrap">
+          <h2 class="sheet-title mono" id="pane-title">seat</h2>
+          <span class="pill" id="pane-status-pill">connecting…</span>
+        </div>
+        <div class="sheet-head-actions">
+          <button class="chip-btn active" id="pane-tab-live" type="button">Live</button>
+          <button class="chip-btn" id="pane-tab-notes" type="button">Notes</button>
+          <button class="icon-btn" id="pane-close" type="button" aria-label="Close">✕</button>
+        </div>
+      </div>
+      <div class="pane-meta" id="pane-meta">
+        <span>Read-only stream (no input sent)</span>
+        <label class="autoscroll-toggle">
+          <input type="checkbox" id="pane-autoscroll" checked>
+          Auto-scroll
+        </label>
+      </div>
+      <div class="pane-body" id="pane-live-wrap">
+        <pre class="terminal" id="pane-terminal"></pre>
+      </div>
+      <div class="pane-body notes-body" id="pane-notes-wrap" hidden>
+        <pre class="notes-pre" id="pane-notes"></pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: + New Idea Drawer -->
+  <div class="modal-backdrop" id="idea-modal" hidden>
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="idea-title">
+      <div class="sheet-head">
+        <h2 class="sheet-title" id="idea-title">File New Idea</h2>
+        <button class="icon-btn" id="idea-close" type="button" aria-label="Close">✕</button>
+      </div>
+      <form class="idea-form" id="idea-form">
+        <label class="field-label" for="idea-input-title">Title (imperative)</label>
+        <input
+          class="text-input"
+          id="idea-input-title"
+          name="title"
+          type="text"
+          maxlength="200"
+          required
+          placeholder="e.g. Add keyboard shortcuts to Replay screen"
+          autocomplete="off"
+        >
+        <label class="field-label" for="idea-input-body">Notes / Spec (optional)</label>
+        <textarea
+          class="text-area"
+          id="idea-input-body"
+          name="body"
+          rows="5"
+          maxlength="10000"
+          placeholder="What's wanted or wrong, where in the code, and how you'd know it's done. Submitted to inbox/ for the mayor to triage."
+        ></textarea>
+        <div class="form-error" id="idea-error" hidden></div>
+        <div class="form-actions">
+          <button class="btn-ghost" id="idea-cancel" type="button">Cancel</button>
+          <button class="btn-primary" id="idea-submit" type="submit">Submit to Inbox</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Swipeable Screenshot Lightbox -->
+  <div class="modal-backdrop modal-dark" id="shot-modal" hidden>
+    <div class="lightbox" role="dialog" aria-modal="true" aria-labelledby="shot-title">
+      <div class="lightbox-head">
+        <div class="lightbox-title-wrap">
+          <span class="mono ticket-id" id="shot-ticket-id">#0000</span>
+          <span class="lightbox-title" id="shot-title"></span>
+        </div>
+        <div class="sheet-head-actions">
+          <a class="chip-btn" id="shot-open-raw" href="#" target="_blank" rel="noopener">Raw ↗</a>
+          <button class="icon-btn" id="shot-close" type="button" aria-label="Close">✕</button>
+        </div>
+      </div>
+
+      <div class="lightbox-stage" id="shot-stage">
+        <button class="nav-arrow nav-prev" id="shot-prev" type="button" aria-label="Previous screenshot">‹</button>
+        <img class="lightbox-img" id="shot-img" alt="">
+        <button class="nav-arrow nav-next" id="shot-next" type="button" aria-label="Next screenshot">›</button>
+      </div>
+
+      <div class="lightbox-foot">
+        <div class="shot-caption">
+          <span class="mono" id="shot-filename"></span>
+          <span class="muted" id="shot-counter"></span>
+        </div>
+        <div class="shot-thumbs" id="shot-thumbs"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="./static/app.js"></script>
+</body>
+</html>
