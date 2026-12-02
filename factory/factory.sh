@@ -4,7 +4,8 @@
 # main checkout's factory/state/ (runtime state is gitignored and shared by absolute path).
 set -euo pipefail
 
-ROOT="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$SCRIPT_DIR/.." && cd "$(git rev-parse --git-common-dir)/.." && pwd)"
 F="$ROOT/factory"
 SCRIPTS="$F/scripts"
 STATE="$F/state"
@@ -73,6 +74,28 @@ wake() { # [mayor] : run ensure now, in the background; "mayor" also flags work 
     (FACTORY_ACTOR=ensure "$F/factory.sh" ensure >/dev/null 2>&1 &)
 }
 
+state_snapshot() { # msg [push] : best-effort commit (and optional push) of factory/state/ if it is its own git repo
+  [[ "$(git -C "$STATE" rev-parse --show-toplevel 2>/dev/null)" == "$STATE" ]] || return 0
+  local msg="${1:-snapshot}" push="${2:-}" lock="$W/.state-git.lock" i=0
+  [[ -d "$lock" && -n "$(find "$lock" -maxdepth 0 -mmin +2 2>/dev/null)" ]] && rmdir "$lock" 2>/dev/null || true
+  while ! mkdir "$lock" 2>/dev/null; do
+    (( ++i >= 30 )) && return 0   # never block queue operations on a stuck lock
+    sleep 0.1
+  done
+  (
+    trap "rmdir '$lock' 2>/dev/null || true" EXIT
+    git -C "$STATE" add -A >/dev/null 2>&1 || exit 0
+    if ! git -C "$STATE" diff --cached --quiet 2>/dev/null; then
+      git -C "$STATE" commit -q -m "$msg" >/dev/null 2>&1 || true
+    fi
+    if [[ "$push" == push ]] && git -C "$STATE" rev-parse -q --verify '@{u}' >/dev/null 2>&1; then
+      if (( $(git -C "$STATE" rev-list --count '@{u}..HEAD' 2>/dev/null || echo 0) > 0 )); then
+        git -C "$STATE" push -q >/dev/null 2>&1 || true
+      fi
+    fi
+  ) || true
+}
+
 cmd_new() { # title [class]
   local title="${1:?title}" class="${2:-}"
   local slug; slug=$(echo "$title" | tr 'A-Z' 'a-z' | tr -cs 'a-z0-9' '-' | sed 's/^-//;s/-$//' | cut -c1-40)
@@ -119,6 +142,7 @@ cmd_claim() { # worker class -> prints path of claimed ticket, exit 1 if none
       set_field "$dest" assignee "$who"
       ACTOR=$who add_note "$dest" "claimed"
       ACTOR=$who ev claimed ticket="$(tid "$f")" class="$class" worker="$who"
+      state_snapshot "claim $(tid "$f") ($who)"
       echo "$dest"; return 0
     fi
   done
@@ -133,6 +157,7 @@ cmd_move() { # id state [note]
   [[ -n "${3:-}" ]] && add_note "$p" "$3"
   [[ "$s" == ready || "$s" == inbox ]] && set_field "$p" assignee ""
   mv "$p" "$T/$s/"
+  state_snapshot "move $(tid "$p") $from -> $s"
   case "$s" in ready|done) wake ;; inbox|review|blocked) wake mayor ;; esac   # done also frees overlaps
   return 0
 }
@@ -306,6 +331,7 @@ _ensure() {
     elif (( ${want[$class]:-0} > 0 )); then cmd_spawn "$name"; want[$class]=$(( want[$class] - 1 ))
     fi
   done 3<"$F/pool.txt"
+  state_snapshot "sync state ($ACTOR)" push
 }
 
 cmd_up() { # start a watchdog that re-runs ensure every 5 minutes; ensure wakes whoever has work
@@ -323,7 +349,9 @@ cmd_merge() { # id : rebase t/<id> onto main, test, fast-forward main
   local id; id=$(printf '%04d' "$((10#$1))"); local br="t/$id" mw="$ROOT/.worktrees/merge"
   if ! git -C "$ROOT" rev-parse -q --verify "$br" >/dev/null; then  # no code change: nothing to merge
     ev merged ticket="$id" sha="" commits=0 lines=0
-    cmd_move "$id" done "closed (no code change)"; echo "closed $id (no branch)"; return
+    cmd_move "$id" done "closed (no code change)"
+    state_snapshot "merge $id" push
+    echo "closed $id (no branch)"; return
   fi
   if [[ ! -d "$mw" ]]; then
     git -C "$ROOT" worktree add -q --detach "$mw" main
@@ -346,6 +374,7 @@ cmd_merge() { # id : rebase t/<id> onto main, test, fast-forward main
      lines="$(git -C "$ROOT" diff --shortstat HEAD@{1} HEAD | tr -d ',' | awk '{print $4+$6}')"
   rm -f "$W/merge-$id.out"
   cmd_move "$id" done "merged to main as $(git -C "$ROOT" rev-parse --short HEAD)"
+  state_snapshot "merge $id" push
   echo "merged $br"
 }
 
