@@ -56,6 +56,9 @@ function App() {
             20<span className="q">?</span>
           </Link>
           <div className="top-links">
+            <Link className="quiet" href="/leaderboard">
+              Leaderboard
+            </Link>
             <Link className="quiet" href="/stats">
               Stats
             </Link>

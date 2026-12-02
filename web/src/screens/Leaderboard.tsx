@@ -4,7 +4,7 @@ import type { LeaderboardRow } from "../../../src/engine/scoring";
 import { modelName } from "../lib/clients";
 import { Back, Link } from "../ui";
 
-interface Replay {
+export interface Replay {
   id: string;
   guesser: string;
   target: { title: string };
@@ -12,7 +12,7 @@ interface Replay {
   turnsUsed: number;
 }
 
-interface Board {
+export interface Board {
   season: string;
   run: string;
   rows: LeaderboardRow[];
@@ -28,12 +28,13 @@ export async function loadBoard(): Promise<Board | null> {
   }
 }
 
-export function Leaderboard() {
-  const [board, setBoard] = useState<Board | null | undefined>(undefined);
+export function Leaderboard({ initial }: { initial?: Board | null }) {
+  const [board, setBoard] = useState<Board | null | undefined>(initial);
   const [open, setOpen] = useState<string | null>(null);
   useEffect(() => {
+    if (initial !== undefined) return;
     loadBoard().then(setBoard);
-  }, []);
+  }, [initial]);
 
   return (
     <div>
@@ -50,12 +51,11 @@ export function Leaderboard() {
             <div>Model</div>
             <div className="hide-sm">Win rate</div>
             <div className="num">Win</div>
-            <div className="num">Turns</div>
-            <div className="num hide-sm">$/game</div>
           </div>
-          {board.rows.map((r, i) => (
-            <motion.div key={r.guesser} initial={{ opacity: 0, x: -24 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: i * 0.06 }}>
-              <button className="row panel" onClick={() => setOpen(open === r.guesser ? null : r.guesser)}>
+          {board.rows.map((r, i) => {
+            const replays = board.replays.filter((g) => g.guesser === r.guesser);
+            const cells = (
+              <>
                 <div className="rank">{i + 1}</div>
                 <div>
                   <div className="model">{modelName(r.guesser)}</div>
@@ -65,26 +65,33 @@ export function Leaderboard() {
                   <motion.div initial={{ width: 0 }} animate={{ width: `${r.winRate * 100}%` }} transition={{ delay: 0.3 + i * 0.06, duration: 0.8 }} />
                 </div>
                 <div className="num">{Math.round(r.winRate * 100)}%</div>
-                <div className="num">{r.avgTurnsOnWins?.toFixed(1) ?? "–"}</div>
-                <div className="num hide-sm">{r.costPerGame < 0.01 ? "<1¢" : `${(r.costPerGame * 100).toFixed(0)}¢`}</div>
-              </button>
-              <AnimatePresence>
-                {open === r.guesser && (
-                  <motion.div className="games" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}>
-                    {board.replays
-                      .filter((g) => g.guesser === r.guesser)
-                      .map((g) => (
+              </>
+            );
+            return (
+              <motion.div key={r.guesser} initial={{ opacity: 0, x: -24 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: i * 0.06 }}>
+                {replays.length > 0 ? (
+                  <button type="button" className="row panel" aria-expanded={open === r.guesser} onClick={() => setOpen(open === r.guesser ? null : r.guesser)}>
+                    {cells}
+                  </button>
+                ) : (
+                  <div className="row panel">{cells}</div>
+                )}
+                <AnimatePresence>
+                  {replays.length > 0 && open === r.guesser && (
+                    <motion.div className="games" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}>
+                      {replays.map((g) => (
                         <Link key={g.id} className="game-chip" href={`/replay/${board.season}/${board.run}/${g.id}`}>
                           <span className={g.outcome === "won" ? "w" : "l"}>{g.outcome === "won" ? "●" : "○"}</span>
                           {g.target.title}
                           <span className="muted">{g.turnsUsed}</span>
                         </Link>
                       ))}
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </motion.div>
-          ))}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </motion.div>
+            );
+          })}
         </div>
       )}
     </div>
