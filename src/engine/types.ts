@@ -1,4 +1,4 @@
-import type { Message } from "./openrouter";
+import type { Message } from "./chat";
 import type { Answer } from "./rules";
 
 export const CATEGORIES = ["animal", "creative work", "fictional character", "food", "person", "place"] as const;

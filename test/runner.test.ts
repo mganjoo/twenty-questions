@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { JevClient } from "../src/engine/jev";
-import type { ChatClient, ChatRequest, ChatResponse } from "../src/engine/openrouter";
+import type { ChatClient, ChatRequest, ChatResponse } from "../src/engine/chat";
 import { emptyUsage } from "../src/engine/types";
 import { Caps } from "../src/relay/caps";
 import type { StreamEvent } from "../src/server/events";
@@ -57,7 +57,6 @@ describe("GameRun", () => {
     const result = await run.result();
     expect(result).toMatchObject({ id: "g1", outcome: "won", turnsUsed: 2, guesser: config.guesser, answerer: config.answerer });
     expect(chat.requests.map((r) => r.model)).toEqual([config.guesser, config.answerer, config.guesser]);
-    expect(chat.requests[0]!.provider).toEqual({ order: ["google-ai-studio/flex", "google-ai-studio"], allow_fallbacks: false });
 
     const events = (await readSse((await run.stream(-1))!)).map((m) => m.event);
     expect(events.map((e) => (e.type === "thinking" ? `thinking:${e.side}:${e.turn}` : e.type))).toEqual([

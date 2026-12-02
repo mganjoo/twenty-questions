@@ -15,8 +15,6 @@ export const GUESSERS = [
   "google/gemini-3.8-flash",
 ] as const;
 
-export { providerFor } from "../engine/providers";
-
 export const paths = {
   publicTargets: join(ROOT, "benchmark/targets.json"),
   privateTargets: join(ROOT, "private/targets.json"),

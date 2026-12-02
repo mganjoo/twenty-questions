@@ -1,4 +1,4 @@
-import type { ChatClient } from "./openrouter";
+import type { ChatClient } from "./chat";
 import { ANSWER_TEXT } from "./rules";
 import type { GameResult, Usage } from "./types";
 

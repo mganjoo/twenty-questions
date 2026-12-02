@@ -1,6 +1,6 @@
 import { Bash } from "just-bash";
 import { type Answer, CORRECTION, MAX_ANSWER_TRIES, parseCitations, parseReply } from "./rules";
-import { type ChatClient, type Message, ModelError, type Tool } from "./openrouter";
+import { type ChatClient, type Message, ModelError, type Tool } from "./chat";
 import { addUsage, emptyUsage, type AnswerTurn, type Command, type Target, type Usage } from "./types";
 
 export { CORRECTION };

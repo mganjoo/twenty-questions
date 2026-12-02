@@ -1,5 +1,5 @@
 import { NOTE_MODEL } from "./models";
-import type { ChatClient } from "./openrouter";
+import type { ChatClient } from "./chat";
 import { ANSWER_TEXT, type Answer } from "./rules";
 import type { Usage } from "./types";
 
@@ -68,7 +68,7 @@ export async function writeNote(client: ChatClient, i: NoteInput, signal?: Abort
           { role: "user", content: noteRequest(i) },
         ],
         // Standard tier: flex can be slower than the timeout.
-        provider: { order: ["google-ai-studio"], allow_fallbacks: true },
+        tier: "standard",
       },
       signal ? AbortSignal.any([signal, timeout]) : timeout,
     );

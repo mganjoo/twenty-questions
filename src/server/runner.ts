@@ -3,8 +3,7 @@ import { type PlayState, play } from "../engine/game";
 import { type GuesserSnapshot, LlmGuesser } from "../engine/guesser";
 import type { JevClient } from "../engine/jev";
 import { JevJudge } from "../engine/judge";
-import { type ChatClient, type ChatRequest, InfraError, KeyError, type RetryInfo, UnavailableError } from "../engine/openrouter";
-import { providerFor } from "../engine/providers";
+import { type ChatClient, type ChatRequest, InfraError, KeyError, type RetryInfo, UnavailableError } from "../engine/chat";
 import { writeNote } from "../engine/notes";
 import { wantsRecap, writeRecap } from "../engine/recap";
 import { firstParagraph } from "../engine/wiki";
@@ -110,7 +109,7 @@ class MeteredClient implements ChatClient {
       this.hooks.retrying?.(this.side, r);
     };
     try {
-      const res = await this.inner.chat({ ...req, provider: req.provider ?? providerFor(req.model) }, signal, onRetry);
+      const res = await this.inner.chat(req, signal, onRetry);
       if (retried) this.hooks.recovered?.(this.side);
       if (this.budget) await this.budget.addCost(res.usage.cost);
       return res;

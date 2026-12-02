@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { InfraError, KeyError, ModelError, OpenRouterClient, type RetryInfo, UnavailableError, buildBody, retryAfterMs } from "../src/engine/openrouter";
+import { InfraError, KeyError, ModelError, type RetryInfo, UnavailableError, retryAfterMs } from "../src/engine/chat";
+import { OpenRouterClient, buildBody } from "../src/engine/openrouter";
 import { providerFor } from "../src/engine/providers";
 
 const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
@@ -21,14 +22,16 @@ const fakeFetch = (responses: Array<Response | Error>) => {
 
 const client = (fn: typeof fetch) => new OpenRouterClient({ apiKey: "k", fetch: fn, retries: 2 });
 const req = { model: "openai/gpt-5.6-luna", messages: [{ role: "user" as const, content: "hi" }] };
+const googleReq = { model: "google/gemini-4-neon", messages: [{ role: "user" as const, content: "hi" }] };
 
 describe("OpenRouterClient", () => {
-  it("returns the message, reasoning and real cost", async () => {
+  it("returns the message, reasoning, real cost, and pins first-party provider", async () => {
     const { fn, sent } = fakeFetch([ok(completion)]);
     const r = await client(fn).chat(req);
     expect(r.message).toMatchObject({ content: "Yes", reasoning: "thinking" });
     expect(r.usage).toMatchObject({ promptTokens: 50, cachedTokens: 40, cost: 0.0004 });
     expect(new Headers(sent[0]!.headers).get("authorization")).toBe("Bearer k");
+    expect(JSON.parse(sent[0]!.body as string).provider).toEqual({ order: ["openai/flex", "openai"], allow_fallbacks: false });
   });
 
   it("retries rate limits and network errors", async () => {
@@ -37,35 +40,47 @@ describe("OpenRouterClient", () => {
   }, 20_000);
 
   it("moves a rate-limited flex call to the standard tier straight away", async () => {
-    const tiers = { order: ["google-ai-studio/flex", "google-ai-studio"], allow_fallbacks: false };
     const { fn, sent } = fakeFetch([new Response("temporarily rate-limited upstream", { status: 429 }), ok(completion)]);
     const started = Date.now();
-    expect((await client(fn).chat({ ...req, provider: tiers })).message.content).toBe("Yes");
+    expect((await client(fn).chat(googleReq)).message.content).toBe("Yes");
     expect(Date.now() - started).toBeLessThan(500);
     const orders = sent.map((s) => JSON.parse(s.body as string).provider);
-    expect(orders).toEqual([tiers, { order: ["google-ai-studio"], allow_fallbacks: false }]);
+    expect(orders).toEqual([
+      { order: ["google-ai-studio/flex", "google-ai-studio"], allow_fallbacks: false },
+      { order: ["google-ai-studio"], allow_fallbacks: false },
+    ]);
   });
 
   it("does the same for a 429 inside a 200 response", async () => {
-    const tiers = { order: ["openai/flex", "openai"], allow_fallbacks: false };
     const { fn, sent } = fakeFetch([ok({ error: { code: 429, message: "rate-limited" } }), ok(completion)]);
-    await client(fn).chat({ ...req, provider: tiers });
+    await client(fn).chat(req);
+    expect(JSON.parse(sent[0]!.body as string).provider.order).toEqual(["openai/flex", "openai"]);
     expect(JSON.parse(sent[1]!.body as string).provider.order).toEqual(["openai"]);
+  });
+
+  it("skips flex slugs when tier: 'standard' is requested", async () => {
+    const g = fakeFetch([ok(completion)]);
+    await client(g.fn).chat({ ...googleReq, tier: "standard" });
+    expect(JSON.parse(g.sent[0]!.body as string).provider).toEqual({ order: ["google-ai-studio"], allow_fallbacks: false });
+
+    const o = fakeFetch([ok(completion)]);
+    await client(o.fn).chat({ ...req, tier: "standard" });
+    expect(JSON.parse(o.sent[0]!.body as string).provider).toEqual({ order: ["openai"], allow_fallbacks: false });
   });
 
   it("keeps the tiers for other errors and keeps standard on a standard 429", async () => {
     const tiers = { order: ["google-ai-studio/flex", "google-ai-studio"], allow_fallbacks: false };
     const flex503 = fakeFetch([new Response("down", { status: 503 }), ok(completion)]);
-    await client(flex503.fn).chat({ ...req, provider: tiers });
+    await client(flex503.fn).chat(googleReq);
     expect(flex503.sent.map((s) => JSON.parse(s.body as string).provider)).toEqual([tiers, tiers]);
 
     const standard = { order: ["google-ai-studio"], allow_fallbacks: false };
     const std429 = fakeFetch([0, 1, 2].map(() => new Response("slow down", { status: 429 })));
-    await expect(client(std429.fn).chat({ ...req, provider: standard })).rejects.toBeInstanceOf(InfraError);
+    await expect(client(std429.fn).chat({ ...googleReq, tier: "standard" })).rejects.toBeInstanceOf(InfraError);
     expect(std429.sent.map((s) => JSON.parse(s.body as string).provider)).toEqual([standard, standard, standard]);
 
     const both429 = fakeFetch([0, 1, 2].map(() => new Response("slow down", { status: 429 })));
-    await expect(client(both429.fn).chat({ ...req, provider: tiers })).rejects.toBeInstanceOf(InfraError);
+    await expect(client(both429.fn).chat(googleReq)).rejects.toBeInstanceOf(InfraError);
     expect(both429.sent.map((s) => JSON.parse(s.body as string).provider.order)).toEqual([tiers.order, ["google-ai-studio"], ["google-ai-studio"]]);
   }, 30_000);
 
@@ -134,13 +149,13 @@ describe("a live game's patience", () => {
       ok({ error: { message: "no code" } }),
       ok(completion),
     ]);
-    expect((await p.c.chat(req)).message.content).toBe("Yes");
+    expect((await p.c.chat({ ...req, tier: "standard" })).message.content).toBe("Yes");
     expect(p.waits).toHaveLength(5);
   });
 
   it("honours Retry-After, capped at 30 s", async () => {
     const p = patient([new Response("", { status: 429, headers: { "Retry-After": "7" } }), new Response("", { status: 503, headers: { "Retry-After": "300" } }), ok(completion)]);
-    await p.c.chat(req);
+    await p.c.chat({ ...req, tier: "standard" });
     expect(p.waits).toEqual([7000, 30000]);
     expect(retryAfterMs("Wed, 21 Oct 2026 07:28:10 GMT", Date.parse("Wed, 21 Oct 2026 07:28:00 GMT"))).toBe(10_000);
     expect(retryAfterMs("soon", 0)).toBeNull();
@@ -158,9 +173,8 @@ describe("a live game's patience", () => {
   });
 
   it("still moves a rate-limited flex call to standard at once", async () => {
-    const tiers = { order: ["openai/flex", "openai"], allow_fallbacks: false };
     const p = patient([new Response("busy", { status: 429 }), ok(completion)]);
-    await p.c.chat({ ...req, provider: tiers });
+    await p.c.chat(req);
     expect(p.waits).toEqual([]);
     expect(JSON.parse(p.sent[1]!.body as string).provider.order).toEqual(["openai"]);
   });
@@ -208,6 +222,12 @@ describe("buildBody", () => {
     expect(buildBody(req).cache_control).toBeUndefined();
     expect(buildBody(req).messages).toEqual(req.messages);
   });
+
+  it("sets provider from model and tier", () => {
+    expect(buildBody(googleReq).provider).toEqual({ order: ["google-ai-studio/flex", "google-ai-studio"], allow_fallbacks: false });
+    expect(buildBody({ ...googleReq, tier: "standard" }).provider).toEqual({ order: ["google-ai-studio"], allow_fallbacks: false });
+    expect(buildBody({ model: "unknown/model", messages: [] }).provider).toBeUndefined();
+  });
 });
 
 describe("providerFor", () => {
@@ -215,5 +235,12 @@ describe("providerFor", () => {
     expect(providerFor("google/gemini-4-neon")).toEqual({ order: ["google-ai-studio/flex", "google-ai-studio"], allow_fallbacks: false });
     expect(providerFor("openai/gpt-5.6-sol")).toEqual({ order: ["openai/flex", "openai"], allow_fallbacks: false });
     expect(providerFor("anthropic/claude-opus-5.5")).toEqual({ order: ["anthropic"], allow_fallbacks: false });
+  });
+
+  it("drops flex slugs when tier is standard", () => {
+    expect(providerFor("google/gemini-3.8-flash", "standard")).toEqual({ order: ["google-ai-studio"], allow_fallbacks: false });
+    expect(providerFor("openai/gpt-5.6-sol", "standard")).toEqual({ order: ["openai"], allow_fallbacks: false });
+    expect(providerFor("anthropic/claude-opus-5.5", "standard")).toEqual({ order: ["anthropic"], allow_fallbacks: false });
+    expect(providerFor("unknown/model", "standard")).toBeUndefined();
   });
 });

@@ -1,5 +1,5 @@
 import { MALFORMED_CALL, MAX_NUDGES, MAX_TURNS, NUDGE } from "./rules";
-import { type ChatClient, type Message, ModelError, type Tool } from "./openrouter";
+import { type ChatClient, type Message, ModelError, type Tool } from "./chat";
 import { emptyUsage, addUsage, type NudgeEvent, type Usage } from "./types";
 
 export type GuesserAction =
