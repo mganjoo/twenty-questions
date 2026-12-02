@@ -33,14 +33,7 @@ File a ticket instead of doing the work inline when it's outside what the user a
 - Ticket files live in `factory/tickets/<state>/`; the folder is the state. Read and edit them directly. Change state only with `factory/factory.sh move <id> <state>`, which records it for analysis.
 - Judgment calls are lines like `- **call** (who, date): ...` in each ticket's Work log: `grep -rn '^- \*\*call' factory/tickets`.
 
-**When the user asks about the factory** ("how's it going?", "what's blocked?", "what is haiku-pip doing?", "how much usage have we burned?"), find out yourself; don't send them to the mayor. Look; don't touch.
-
-- Start with `factory/factory.sh status`. It shows tickets by state, who's on what, when each session was last active (STALE if 30+ minutes while holding a ticket), plan usage (5-hour and 7-day, with reset times), and tokens today.
-- For trends and effectiveness, run `factory/factory.sh report`. It covers merges, bounces, escalations and claim-to-review time per worker and model, Work log counts, and tokens by worker, model, ticket and day.
-- For what happened on a ticket, read its file: Spec, Work log, Thread. Code is on branch `t/<id>` (`git log main..t/<id>`, `git diff main...t/<id>`). Screenshots are in `factory/shots/<id>/`. Failed merge output is in `factory/workers/merge-<id>.out`.
-- For what a session is doing right now, run `tmux capture-pane -p -t factory:<name> -S -100`. Names are `mayor`, `watchdog`, and those in `factory/pool.txt`. This is read-only; never `send-keys` into factory windows. The mayor and workers sleep (no window) when there's nothing for them and wake automatically on new work; each keeps a notebook of lessons at `factory/workers/<name>/notes.md`.
-- For a session's full history, read its transcript. The path is in the latest `"event": "spawned"` line for that name in `factory/history/events.jsonl`. It's JSONL, so search it rather than reading it whole.
-- Deploys: `gh run list --branch main --limit 5`.
+**When the user asks about the factory** (progress, blocked tickets, what a worker is doing, usage), find out yourself; don't send them to the mayor. Use the `factory-status` skill (`.claude/skills/factory-status/SKILL.md`). `tmux capture-pane` is read-only; never `send-keys` into factory windows.
 
 **When the user answers, decides or asks for something** in chat with you, put it where the factory will see it. The mayor reads tickets whenever it wakes, so nobody needs to talk to it:
 
@@ -49,8 +42,6 @@ File a ticket instead of doing the work inline when it's outside what the user a
 - Don't edit or move tickets in `doing/` or `review/` yourself unless the user asks; add a Thread note instead.
 
 Tickets don't have to be code. A ticket asking a worker to flesh out another ticket, write a spec, or split work into new tickets works the same way.
-
-**How work lands**: each ticket is built on branch `t/<id>` in a worker's worktree (`.worktrees/<name>`). The mayor rebases it onto `main`, reruns `pnpm test && pnpm typecheck`, and fast-forwards local `main`. There are no PRs. After merging, the mayor pushes `main` to GitHub. GitHub Actions (`.github/workflows/deploy.yml`) then tests it, deploys it to Cloudflare and smoke-checks it. The mayor watches those runs and turns failures into tickets. Workers verify user-visible changes with screenshots from a local dev server (`factory/shot.mjs`), saved in `factory/shots/<id>/`.
 
 **If you edit the main checkout directly** while the factory runs, commit promptly. The mayor can't fast-forward `main` over uncommitted changes to the same files.
 
