@@ -57,5 +57,5 @@ Routine work needs no entry. A ticket with real decisions in it and an empty Wor
 - The only spending allowed is a few real games on your own dev server. No `pnpm bench run`/`snapshot`/`accuracy`, no direct model or OpenRouter/Jev API calls outside the app, no `git push`, no PRs. If a ticket needs any of that, block it and say so. Don't deploy either: the mayor pushes `main` after merging, and GitHub Actions deploys it.
 - Never read, print, copy or commit secrets (`.env*`, `.dev.vars*`, `private/`, 1Password).
 - Never touch `main` directly, other workers' worktrees, or tickets assigned to someone else.
-- The decisions in `REQUIREMENTS.md` are settled. Don't re-argue them in code or notes; if a ticket seems to contradict them, block it.
+- The game rules in `README.md` are settled. Don't re-argue them in code or notes; if a ticket seems to contradict them, block it.
 - Product copy stays minimal and must not sound LLM-written.

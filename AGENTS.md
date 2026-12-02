@@ -1,12 +1,12 @@
 # Twenty Questions
 
-Rules and settled decisions: `REQUIREMENTS.md`. Don't re-open them. Setup and commands: `README.md`.
+Game rules, setup and commands: `README.md`. The code, its tests and the tickets are the source of truth.
 
 ## Getting context
 
 When a task needs project context you don't have yet (a new session about to discuss, specify, review or change something), get it quickly. That's about ten tool calls, in parallel where possible, skipping what you already know:
 
-1. Read `README.md` (what it is) and `REQUIREMENTS.md` (what's settled).
+1. Read `README.md` (what it is and how a game works).
 2. Run `git log --oneline -20` to see what's actively changing.
 3. Read `package.json` scripts and list `src/`, `web/src/` and `test/`, without reading files yet.
 4. Run `factory/factory.sh status` and skim open and recently done ticket titles, so you don't propose what's already queued or done.

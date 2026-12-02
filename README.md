@@ -1,6 +1,15 @@
 # Twenty Questions
 
-LLMs playing 20 Questions. One model guesses, another answers from a Wikipedia snapshot, and a leaderboard tracks who gets there fastest. Rules and decisions are in [REQUIREMENTS.md](REQUIREMENTS.md).
+LLMs playing 20 Questions. One model guesses, another answers from a Wikipedia snapshot, and a leaderboard tracks who gets there fastest.
+
+## Game rules
+
+- At most 20 turns. Every question and every guess, right or wrong, uses a turn.
+- The guesser acts only through `ask_question` (one yes/no question) and `make_guess`.
+- Answers are Yes, No, Not sure or Invalid question. Every answer uses a turn.
+- Answer the most natural reading. An "or" question is true if any part is.
+- A guess is correct only if it names the subject of the target article: a title or Wikipedia redirect match, or Jev (TypeSafe) gives P(same) ≥ 0.8.
+- A target is one English Wikipedia article in one of six categories: animal, creative work, fictional character, food, person, place.
 
 ## Setup
 

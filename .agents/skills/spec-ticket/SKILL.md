@@ -15,7 +15,7 @@ The conversation often starts with no ticket at all, just "I want to add X". Dis
 - **Read before you ask.** Read the ticket and the code it touches. Don't ask the user anything the repo already answers.
 - **Propose, don't interrogate.** For each open point, offer a concrete answer with your recommendation and let the user correct it. Ask one or two things at a time, the ones that change the design most first.
 - **Grill when it helps.** If the idea is still fuzzy, has big trade-offs, or the user wants it stress-tested, use the `grilling` skill for that part of the conversation, then come back here to write the ticket.
-- **Settled is settled.** Decisions in `REQUIREMENTS.md` aren't up for discussion. If the ticket conflicts with them, say so.
+- **Game rules are settled.** The rules in `README.md` aren't up for discussion. If the ticket conflicts with them, say so.
 - **Stop when it's buildable**, not when it's exhaustive. Small details a worker can reasonably decide go in as "worker's call".
 - Write into the ticket file as you go, so nothing is lost if the chat ends.
 
