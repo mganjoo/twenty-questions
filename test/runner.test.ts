@@ -139,6 +139,18 @@ describe("GameRun", () => {
     expect(await run.result()).toMatchObject({ outcome: "error", reason: "interrupted" });
   });
 
+  it("ends a game as an error when depsFor throws (e.g. missing provider key)", async () => {
+    const { run, store } = await newGame();
+    await run.run(() => {
+      throw new Error('model "openai/gpt-5.6-sol" is routed to "openai", but no "openai" client is configured');
+    });
+    expect(await store.get("status")).toBe("done");
+    expect(await run.result()).toMatchObject({
+      outcome: "error",
+      reason: 'model "openai/gpt-5.6-sol" is routed to "openai", but no "openai" client is configured',
+    });
+  });
+
   it("has no stream for an unknown game", async () => {
     expect(await new GameRun(new MemoryStore()).stream(-1)).toBeNull();
   });

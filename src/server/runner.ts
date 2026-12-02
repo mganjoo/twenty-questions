@@ -227,7 +227,13 @@ export class GameRun {
         if (now() - paused!.at < PAUSE_MS) return paused!.at + PAUSE_MS;
         return void (await this.finish(config, this.abandoned(config, "paused too long", paused), undefined, savedTranscript(config, paused!)));
       }
-      const deps = depsFor(config);
+      let deps: RunDeps | null;
+      try {
+        deps = depsFor(config);
+      } catch (e) {
+        await this.finish(config, this.abandoned(config, (e as Error).message, paused), undefined, paused ? savedTranscript(config, paused) : undefined);
+        return;
+      }
       if (!deps) {
         if (status === "pending") return void (await this.finish(config, this.abandoned(config, "interrupted")));
         await this.store.put("status", "paused" satisfies Status);

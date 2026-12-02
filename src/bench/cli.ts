@@ -1,15 +1,90 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { checkAnswers } from "../engine/accuracy";
+import { AnthropicClient } from "../engine/anthropic";
+import type { ChatClient } from "../engine/chat";
 import { TypeSafeJev } from "../engine/jev";
 import { classifyCategory } from "../engine/judge";
+import type { Provider } from "../engine/models";
+import { OpenAIClient } from "../engine/openai";
 import { OpenRouterClient } from "../engine/openrouter";
+import { type RouteTable, RoutingChatClient, parseRouteOverrides, resolveProvider } from "../engine/router";
 import { leaderboard } from "../engine/scoring";
 import { annualViews, fetchArticle, fetchRedirects } from "../engine/wiki";
-import { GUESSERS, SEASON, paths } from "./config";
+import { ANSWERER, BENCH_ROUTES, GUESSERS, SEASON, paths } from "./config";
 import { type Job, runJobs } from "./runner";
 import { articlePath, loadArticle, loadResults, loadTargets, saveTargets, writeJson } from "./store";
+
+export const PROVIDER_ENV: Record<Provider, string> = {
+  openrouter: "OPENROUTER_API_KEY",
+  openai: "OPENAI_API_KEY",
+  anthropic: "ANTHROPIC_API_KEY",
+};
+
+const defaultFactory: Record<Provider, (apiKey: string) => ChatClient> = {
+  openrouter: (apiKey) => new OpenRouterClient({ apiKey, headers: { "X-Title": "Twenty Questions Benchmark" } }),
+  openai: (apiKey) => new OpenAIClient({ apiKey }),
+  anthropic: (apiKey) => new AnthropicClient({ apiKey }),
+};
+
+export function formatRouteSummary(models: string[], routes: RouteTable): string {
+  const unique = [...new Set(models)];
+  const byVendor = new Map<string, Array<{ model: string; provider: Provider }>>();
+  for (const model of unique) {
+    const provider = resolveProvider(model, routes);
+    const vendor = model.includes("/") ? model.split("/")[0]! : model;
+    const list = byVendor.get(vendor);
+    if (list) list.push({ model, provider });
+    else byVendor.set(vendor, [{ model, provider }]);
+  }
+  const parts: string[] = [];
+  for (const [vendor, entries] of byVendor) {
+    const providers = new Set(entries.map((e) => e.provider));
+    if (providers.size === 1) parts.push(`${vendor}=${entries[0]!.provider}`);
+    else for (const e of entries) parts.push(`${e.model}=${e.provider}`);
+  }
+  return parts.join(", ");
+}
+
+export function createBenchChat(opts: {
+  models: string[];
+  route?: string;
+  env?: Record<string, string | undefined>;
+  factories?: Partial<Record<Provider, (apiKey: string) => ChatClient>>;
+}): { chat: RoutingChatClient; routes: RouteTable; providers: Provider[]; summary: string } {
+  const routes = opts.route !== undefined ? parseRouteOverrides(opts.route, BENCH_ROUTES) : BENCH_ROUTES;
+  const uniqueModels = [...new Set(opts.models)];
+  const modelsByProvider = new Map<Provider, string[]>();
+  for (const model of uniqueModels) {
+    const provider = resolveProvider(model, routes);
+    const list = modelsByProvider.get(provider);
+    if (list) list.push(model);
+    else modelsByProvider.set(provider, [model]);
+  }
+
+  const envMap = opts.env ?? process.env;
+  const clients: Partial<Record<Provider, ChatClient>> = {};
+  for (const [provider, reqModels] of modelsByProvider) {
+    const envVar = PROVIDER_ENV[provider];
+    const apiKey = envMap[envVar];
+    if (!apiKey) {
+      throw new Error(`${envVar} is not set (required for "${provider}" route used by ${reqModels.join(", ")})`);
+    }
+    const make = opts.factories?.[provider] ?? defaultFactory[provider];
+    clients[provider] = make(apiKey);
+  }
+
+  const chat = new RoutingChatClient(routes, clients);
+  chat.assertReady(uniqueModels);
+  return {
+    chat,
+    routes,
+    providers: [...modelsByProvider.keys()],
+    summary: formatRouteSummary(uniqueModels, routes),
+  };
+}
 
 const env = (name: string) => {
   const v = process.env[name];
@@ -40,17 +115,33 @@ async function snapshot(force: boolean) {
   }
 }
 
-async function run(args: { run: string; guessers?: string; targets?: string; trials: number; budget: number; concurrency: number }) {
-  const all = loadTargets();
+export async function runBench(
+  args: { run: string; guessers?: string; targets?: string; trials: number; budget: number; concurrency: number; route?: string },
+  deps: {
+    loadTargets?: typeof loadTargets;
+    runJobs?: typeof runJobs;
+    env?: Record<string, string | undefined>;
+    factories?: Partial<Record<Provider, (apiKey: string) => ChatClient>>;
+    jev?: TypeSafeJev;
+    log?: (msg: string) => void;
+  } = {},
+) {
+  const log = deps.log ?? console.log;
+  const envMap = deps.env ?? process.env;
+  const all = (deps.loadTargets ?? loadTargets)();
   const targets = args.targets ? args.targets.split(",").map((id) => all.find((t) => t.id === id) ?? fail(`unknown target ${id}`)) : all;
   const guessers = args.guessers ? args.guessers.split(",") : [...GUESSERS];
+  const { chat, summary } = createBenchChat({ models: [...guessers, ANSWERER], route: args.route, env: envMap, factories: deps.factories });
+  const jevKey = envMap.JEV_API_KEY;
+  const jev = deps.jev ?? new TypeSafeJev(jevKey || fail("JEV_API_KEY is not set"));
   const jobs: Job[] = [];
   for (let trial = 1; trial <= args.trials; trial++)
     for (const target of targets) for (const guesser of guessers) jobs.push({ target, guesser, trial });
-  console.log(`${jobs.length} games, budget $${args.budget}, concurrency ${args.concurrency}`);
-  const chat = new OpenRouterClient({ apiKey: env("OPENROUTER_API_KEY"), headers: { "X-Title": "Twenty Questions Benchmark" } });
-  const r = await runJobs({ run: args.run, jobs, budget: args.budget, concurrency: args.concurrency, chat, jev: new TypeSafeJev(env("JEV_API_KEY")) });
-  console.log(`\nspent $${r.spent.toFixed(2)} on ${r.results.length} games${r.stoppedForBudget ? " (stopped: budget reached)" : ""}`);
+  log(`${jobs.length} games, budget $${args.budget}, concurrency ${args.concurrency}`);
+  log(`routes: ${summary}`);
+  const r = await (deps.runJobs ?? runJobs)({ run: args.run, jobs, budget: args.budget, concurrency: args.concurrency, chat, jev, log });
+  log(`\nspent $${r.spent.toFixed(2)} on ${r.results.length} games${r.stoppedForBudget ? " (stopped: budget reached)" : ""}`);
+  return r;
 }
 
 function fail(msg: string): never {
@@ -93,36 +184,55 @@ async function accuracy(runName: string, fraction: number) {
   for (const c of r.checks.filter((c) => !c.agrees)) console.log(`  ${c.gameId} T${c.turn}: ${c.question} -> ${c.answer}, Jev ${c.jevAnswer} (${c.jevConfidence.toFixed(2)})`);
 }
 
-const [cmd, ...rest] = process.argv.slice(2);
-const { values } = parseArgs({
-  args: rest,
-  options: {
-    run: { type: "string", default: "main" },
-    guessers: { type: "string" },
-    targets: { type: "string" },
-    trials: { type: "string", default: "2" },
-    budget: { type: "string" },
-    concurrency: { type: "string", default: "4" },
-    fraction: { type: "string", default: "0.1" },
-    force: { type: "boolean", default: false },
-  },
-});
+export function parseBenchArgs(argv: string[]) {
+  const [cmd, ...rest] = argv;
+  const { values } = parseArgs({
+    args: rest,
+    options: {
+      run: { type: "string", default: "main" },
+      guessers: { type: "string" },
+      targets: { type: "string" },
+      trials: { type: "string", default: "2" },
+      budget: { type: "string" },
+      concurrency: { type: "string", default: "4" },
+      fraction: { type: "string", default: "0.1" },
+      route: { type: "string" },
+      force: { type: "boolean", default: false },
+    },
+  });
+  return { cmd, values };
+}
 
-switch (cmd) {
-  case "snapshot":
-    await snapshot(values.force!);
-    break;
-  case "run":
-    if (!values.budget) fail("--budget is required");
-    await run({ run: values.run!, guessers: values.guessers, targets: values.targets, trials: Number(values.trials), budget: Number(values.budget), concurrency: Number(values.concurrency) });
-    break;
-  case "aggregate":
-    aggregate(values.run!);
-    break;
-  case "accuracy":
-    await accuracy(values.run!, Number(values.fraction));
-    break;
-  default:
-    console.log("usage: bench snapshot | run --budget N [--run name --guessers a,b --targets x,y --trials 2] | aggregate | accuracy");
+async function main(argv = process.argv.slice(2)) {
+  const { cmd, values } = parseBenchArgs(argv);
+  switch (cmd) {
+    case "snapshot":
+      await snapshot(values.force!);
+      break;
+    case "run":
+      if (!values.budget) fail("--budget is required");
+      await runBench({
+        run: values.run!,
+        guessers: values.guessers,
+        targets: values.targets,
+        trials: Number(values.trials),
+        budget: Number(values.budget),
+        concurrency: Number(values.concurrency),
+        route: values.route,
+      });
+      break;
+    case "aggregate":
+      aggregate(values.run!);
+      break;
+    case "accuracy":
+      await accuracy(values.run!, Number(values.fraction));
+      break;
+    default:
+      console.log("usage: bench snapshot | run --budget N [--run name --guessers a,b --targets x,y --trials 2 --route spec] | aggregate | accuracy");
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await main();
 }
 

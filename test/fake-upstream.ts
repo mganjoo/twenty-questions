@@ -1,9 +1,11 @@
-// A stand-in for OpenRouter (sign-in, key info, chat) and Jev, for tests and
-// for `cf dev` (see fake-upstream-server.ts). Routes, relative to its base:
+// A stand-in for OpenRouter (sign-in, key info, chat), direct OpenAI/Anthropic,
+// and Jev, for tests and for `cf dev` (see fake-upstream-server.ts). Routes, relative to its base:
 //   GET  /auth                          consent page: approves at once, back to callback_url
 //   POST /openrouter/auth/keys          code → key
 //   GET  /openrouter/key                the key's limit, remaining credit and expiry
 //   POST /openrouter/chat/completions   a scripted guesser and answerer
+//   POST /openai/responses              direct OpenAI Responses API equivalent
+//   POST /anthropic/messages            direct Anthropic Messages API equivalent
 //   POST /jev/v1/systemone              classifies everything as a place; guesses are judged wrong
 // Keys can be made to fail afterwards, to test what happens mid-game.
 
@@ -29,6 +31,8 @@ export class FakeUpstream {
   readonly keys = new Map<string, IssuedKey>();
   readonly authRequests: URLSearchParams[] = [];
   readonly chatKeys: string[] = [];
+  readonly openaiKeys: string[] = [];
+  readonly anthropicKeys: string[] = [];
   private codes = new Map<string, { challenge: string; terms: KeyTerms }>();
   private n = 0;
   // What the next sign-in's consent screen hands back.
@@ -53,6 +57,8 @@ export class FakeUpstream {
     const key = (req.headers.get("Authorization") ?? "").replace(/^Bearer /, "");
     if (req.method === "GET" && path.endsWith("/openrouter/key")) return this.keyInfo(key);
     if (req.method === "POST" && path.endsWith("/openrouter/chat/completions")) return this.chat(key, await req.json());
+    if (req.method === "POST" && path.endsWith("/openai/responses")) return this.openai(key, await req.json());
+    if (req.method === "POST" && path.endsWith("/anthropic/messages")) return this.anthropic(req.headers.get("x-api-key") ?? "", await req.json());
     if (req.method === "POST" && path.endsWith("/jev/v1/systemone")) return this.jev(await req.json());
     return new Response("not found", { status: 404 });
   }
@@ -121,6 +127,65 @@ export class FakeUpstream {
       message = { role: "assistant", content: "Yes\nThe article says so [L1]." };
     }
     return Response.json({ choices: [{ message, finish_reason: "stop" }], usage });
+  }
+
+  private openai(
+    key: string,
+    body: {
+      instructions?: string;
+      input?: Array<{ type?: string; role?: string }>;
+      tools?: Array<{ name: string }>;
+      service_tier?: string;
+    },
+  ): Response {
+    this.openaiKeys.push(key);
+    const usage = { input_tokens: 1000, input_tokens_details: { cached_tokens: 0 }, output_tokens: 100 };
+    const service_tier = body.service_tier ?? "auto";
+    const guesser = body.tools?.some((t) => t.name === "ask_question");
+    if (guesser) {
+      const asked = (body.input ?? []).filter((m) => m.type === "function_call_output").length;
+      const id = `call_${++this.n}`;
+      const output =
+        asked < this.questions
+          ? [{ type: "function_call", call_id: id, name: "ask_question", arguments: JSON.stringify({ question: `Is it question ${asked + 1}?` }) }]
+          : [{ type: "function_call", call_id: id, name: "make_guess", arguments: JSON.stringify({ guess: this.guess }) }];
+      return Response.json({ status: "completed", service_tier, output, usage });
+    }
+    const text =
+      body.instructions === RECAP_SYSTEM
+        ? "Asking about Europe first paid off. A few questions in, a capital city was the safe bet, and the first guess landed."
+        : "Yes\nThe article says so [L1].";
+    return Response.json({ status: "completed", service_tier, output: [{ type: "message", content: [{ type: "output_text", text }] }], usage });
+  }
+
+  private anthropic(
+    key: string,
+    body: {
+      system?: string;
+      messages?: Array<{ role: string; content: string | Array<{ type?: string }> }>;
+      tools?: Array<{ name: string }>;
+    },
+  ): Response {
+    this.anthropicKeys.push(key);
+    const usage = { input_tokens: 1000, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 100 };
+    const guesser = body.tools?.some((t) => t.name === "ask_question");
+    if (guesser) {
+      const asked = (body.messages ?? []).reduce(
+        (sum, m) => sum + (Array.isArray(m.content) ? m.content.filter((b) => b.type === "tool_result").length : 0),
+        0,
+      );
+      const id = `call_${++this.n}`;
+      const content =
+        asked < this.questions
+          ? [{ type: "tool_use", id, name: "ask_question", input: { question: `Is it question ${asked + 1}?` } }]
+          : [{ type: "tool_use", id, name: "make_guess", input: { guess: this.guess } }];
+      return Response.json({ id: `msg_${++this.n}`, type: "message", role: "assistant", content, stop_reason: "tool_use", usage });
+    }
+    const text =
+      body.system === RECAP_SYSTEM
+        ? "Asking about Europe first paid off. A few questions in, a capital city was the safe bet, and the first guess landed."
+        : "Yes\nThe article says so [L1].";
+    return Response.json({ id: `msg_${++this.n}`, type: "message", role: "assistant", content: [{ type: "text", text }], stop_reason: "end_turn", usage });
   }
 
   private jev(body: { questions: Record<string, { type: string; criteria?: Record<string, string> }> }): Response {

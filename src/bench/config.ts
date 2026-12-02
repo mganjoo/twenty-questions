@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import type { RouteTable } from "../engine/router";
 
 export const ROOT = join(import.meta.dirname, "../..");
 export const SEASON = "season-2";
@@ -14,6 +15,12 @@ export const GUESSERS = [
   "google/gemini-4-neon",
   "google/gemini-3.8-flash",
 ] as const;
+
+export const BENCH_ROUTES: RouteTable = {
+  openai: "openai",
+  anthropic: "anthropic",
+  google: "openrouter",
+};
 
 export const paths = {
   publicTargets: join(ROOT, "benchmark/targets.json"),

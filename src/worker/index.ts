@@ -1,12 +1,11 @@
 import { DurableObject } from "cloudflare:workers";
 import { Sealer } from "../auth/seal";
 import type { AuthDeps } from "../auth/session";
-import { TypeSafeJev } from "../engine/jev";
-import { OpenRouterClient } from "../engine/openrouter";
-import { Caps, DEFAULT_LIMITS, type CapsSnapshot } from "../relay/caps";
+import { Caps, type CapsSnapshot } from "../relay/caps";
 import { handleApi } from "../relay/handler";
 import { D1Archive } from "../server/archive";
-import { GameRun, type GameConfig, type RunDeps, type RunnerStore } from "../server/runner";
+import { depsFor, devUpstream, isLocal, jevFor, openrouterBase } from "../server/deps";
+import { GameRun, type GameConfig, type RunnerStore } from "../server/runner";
 
 interface Env {
   ASSETS: Fetcher;
@@ -16,39 +15,22 @@ interface Env {
   // Deploys are tagged with the git sha (deploy.yml); the version id otherwise.
   VERSION: WorkerVersionMetadata;
   OPENROUTER_API_KEY: string;
+  // Optional direct-provider keys for free-tier routing (FREE_ROUTES). Kept out of
+  // cloudflare.config.ts like SESSION_SECRET so deploys succeed before they're provisioned.
+  OPENAI_API_KEY?: string;
+  ANTHROPIC_API_KEY?: string;
   JEV_API_KEY: string;
   // Seals the session cookie that holds a player's OpenRouter key. To rotate,
   // move the old value to SESSION_SECRET_PREVIOUS and set a new one.
   SESSION_SECRET?: string;
   SESSION_SECRET_PREVIOUS?: string;
-  // Local dev only: base URL of a fake OpenRouter (<base>/openrouter, <base>/auth) and Jev (<base>/jev).
+  // Local dev only: base URL of a fake upstream (<base>/openrouter, <base>/openai, <base>/anthropic, <base>/auth, <base>/jev).
   DEV_UPSTREAM?: string;
   // Comma-separated owner hashes allowed into /api/debug/* (cloudflare.config.ts).
   DEBUG_OWNERS?: string;
 }
 
-// DEV_UPSTREAM is honoured only when it points at this machine, so a deploy
-// from a shell that happens to have TQ_DEV_UPSTREAM set can't send keys elsewhere.
-const isLocal = (url: string) => {
-  try {
-    return ["localhost", "127.0.0.1", "[::1]"].includes(new URL(url).hostname);
-  } catch {
-    return false;
-  }
-};
-const devUpstream = (env: Env) => (env.DEV_UPSTREAM && isLocal(env.DEV_UPSTREAM) ? env.DEV_UPSTREAM : undefined);
-
-const jevFor = (env: Env) => {
-  const dev = devUpstream(env);
-  return new TypeSafeJev(env.JEV_API_KEY, undefined, dev ? `${dev}/jev` : undefined);
-};
-
 const DEV_SESSION_SECRET = "local dev only, not a secret, 32+ chars";
-
-const openrouterBase = (env: Env) => {
-  const dev = devUpstream(env);
-  return dev ? `${dev}/openrouter` : undefined;
-};
 
 let sealer: { id: string; sealer: Promise<Sealer> } | undefined;
 // Sign-in is off (auth routes answer 503) without a usable secret; the rest of the API carries on.
@@ -101,22 +83,6 @@ export class CapsStore extends DurableObject<Env> {
     this.caps.addCost(dollars);
     await this.save(undefined);
   }
-}
-
-// Which key pays for a game's model calls: the site's key for free games
-// (charged to the daily budget), or the player's own. Null when the player's
-// key should be there but isn't (the object was restarted and lost it).
-function depsFor(env: Env, config: GameConfig, userKey: string | undefined): RunDeps | null {
-  if (config.payer.kind === "user" && !userKey) return null;
-  const chat = new OpenRouterClient({
-    apiKey: config.payer.kind === "user" ? userKey : env.OPENROUTER_API_KEY,
-    baseUrl: openrouterBase(env),
-    headers: { "X-Title": "Twenty Questions" },
-    // Ride out a provider blip; past this the game pauses with a Retry.
-    patienceMs: 120_000,
-  });
-  const budget = config.payer.kind === "free" ? env.CAPS.getByName("global") : undefined;
-  return { chat, jev: jevFor(env), budget, callsPerSide: DEFAULT_LIMITS.callsPerGame, notes: true, recap: true };
 }
 
 export class GameRunner extends DurableObject<Env> {

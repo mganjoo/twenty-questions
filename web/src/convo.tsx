@@ -130,7 +130,7 @@ function Thought({ text }: { text: string }) {
 
 const answerWord = (a: NonNullable<TurnView["answer"]>) => (a === "correct" ? "✓ Correct" : a === "wrong" ? "✗ Wrong" : (ANSWER_TEXT[a] ?? a));
 
-const RetryNote = ({ right }: { right?: boolean }) => <div className={`retry-note rise ${right ? "right" : ""}`}>OpenRouter is busy, trying again…</div>;
+const RetryNote = ({ right }: { right?: boolean }) => <div className={`retry-note rise ${right ? "right" : ""}`}>Model is busy, trying again…</div>;
 
 // One exchange: the guesser's message on the left, the answer on the right.
 export function Turn({ t }: { t: TurnView }) {

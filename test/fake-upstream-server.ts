@@ -39,8 +39,10 @@ createServer(async (req, res) => {
     res.end("ok\n");
     return;
   }
-  if (delay && url.pathname.endsWith("/chat/completions")) await new Promise((r) => setTimeout(r, delay));
-  if (downIn !== null && url.pathname.endsWith("/chat/completions") && downIn-- <= 0) {
+  const pathname = url.pathname.replace(/\/+$/, "");
+  const isModelCall = pathname.endsWith("/chat/completions") || pathname.endsWith("/openai/responses") || pathname.endsWith("/anthropic/messages");
+  if (delay && isModelCall) await new Promise((r) => setTimeout(r, delay));
+  if (downIn !== null && isModelCall && downIn-- <= 0) {
     downIn = 0;
     res.writeHead(503, { "Content-Type": "text/plain" });
     res.end("overloaded\n");
