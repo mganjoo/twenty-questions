@@ -1,5 +1,5 @@
 // Screenshot a page of the local dev server with the system Chrome.
-//   node factory/shot.mjs <url> <out.png> [--mobile] [--wait <ms>] [--click <selector>]... [--type <selector>=<text>]...
+//   node factory/scripts/shot.mjs <url> <out.png> [--mobile] [--wait <ms>] [--click <selector>]... [--type <selector>=<text>]...
 // Steps (--click/--type) run in order before the shot, so you can drive the UI to the state you want.
 // For anything more involved, import { open } from this file in your own script.
 import { mkdirSync } from "node:fs";
@@ -22,7 +22,7 @@ export async function open({ mobile = false } = {}) {
 if (import.meta.url === `file://${process.argv[1]}`) {
   const [url, out, ...rest] = process.argv.slice(2);
   if (!url || !out) {
-    console.error("usage: node factory/shot.mjs <url> <out.png> [--mobile] [--wait ms] [--click sel] [--type sel=text]");
+    console.error("usage: node factory/scripts/shot.mjs <url> <out.png> [--mobile] [--wait ms] [--click sel] [--type sel=text]");
     process.exit(1);
   }
   const { browser, page, errors } = await open({ mobile: rest.includes("--mobile") });

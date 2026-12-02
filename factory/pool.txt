@@ -1,6 +1,7 @@
-# name         model   dev-port   (the mayor keeps every line here running)
-opus-atlas     opus    5301
-sonnet-wren    sonnet  5302
-sonnet-finch   sonnet  5303
-haiku-pip      haiku   5304
-haiku-moss     haiku   5305
+# name         class   runner  model               dev-port  (first matching sleeping worker wakes first)
+opus-neon      opus    agy     gemini-4-neon-high  5306
+opus-atlas     opus    claude  opus                5301
+sonnet-wren    sonnet  claude  sonnet              5302
+sonnet-finch   sonnet  claude  sonnet              5303
+haiku-pip      haiku   claude  haiku               5304
+haiku-moss     haiku   claude  haiku               5305

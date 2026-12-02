@@ -5,13 +5,13 @@ description: Turn a feature idea or an existing factory ticket into a fully spec
 
 # Spec a ticket with the user
 
-The goal is a ticket a worker can finish without asking a question. Tickets are markdown files in `factory/tickets/<state>/` (see `CLAUDE.md` and `factory/TEMPLATE.md`).
+The goal is a ticket a worker can finish without asking a question. Tickets are markdown files in `factory/state/tickets/<state>/` (see `AGENTS.md` and `factory/prompts/ticket.md`).
 
-The conversation often starts with no ticket at all, just "I want to add X". Discuss it first. Once the idea is clear enough to name, create the ticket with `factory/factory.sh new "<imperative title>"`. It starts in `factory/tickets/draft/`, where the factory ignores it, so keep filling it in there. If it grows into several pieces, split it into several tickets.
+The conversation often starts with no ticket at all, just "I want to add X". Discuss it first. Once the idea is clear enough to name, create the ticket with `factory/factory.sh new "<imperative title>"`. It starts in `factory/state/tickets/draft/`, where the factory ignores it, so keep filling it in there. If it grows into several pieces, split it into several tickets.
 
 ## How to run the conversation
 
-- **Get context first.** If you're new to the project in this session, follow "Getting context" in `CLAUDE.md` before discussing anything.
+- **Get context first.** If you're new to the project in this session, follow "Getting context" in `AGENTS.md` before discussing anything.
 - **Read before you ask.** Read the ticket and the code it touches. Don't ask the user anything the repo already answers.
 - **Propose, don't interrogate.** For each open point, offer a concrete answer with your recommendation and let the user correct it. Ask one or two things at a time, the ones that change the design most first.
 - **Grill when it helps.** If the idea is still fuzzy, has big trade-offs, or the user wants it stress-tested, use the `grilling` skill for that part of the conversation, then come back here to write the ticket.

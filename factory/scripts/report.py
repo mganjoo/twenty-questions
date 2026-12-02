@@ -1,16 +1,23 @@
-"""Factory effectiveness report from history/events.jsonl.
+"""Factory effectiveness report from state/history/events.jsonl.
 
 Usage: factory.sh report [--since YYYY-MM-DD]
 
-Per worker: tokens (from each session's transcript, also split by model, ticket and day), plan usage, spawns, claims, hand-ins to review, merges (first-try or after bounces),
-bounces back from review, failed merges, escalations, blocks, reclaims, and the
-median time from claim to review. Then the same totals per model class.
+Per worker: tokens (from each session's transcript, Claude or Antigravity, also split by model, ticket and day),
+plan usage, spawns, claims, hand-ins to review, merges (first-try or not), bounces back from review,
+failed merges, escalations, blocks, reclaims, and the median time from claim to review.
+Then the same totals per model.
 """
+import glob
 import json
+import os
+import re
 import statistics
 import sys
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta
+
+FACTORY_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+STATE_DIR = os.path.join(FACTORY_DIR, "state")
 
 path, args = sys.argv[1], sys.argv[2:]
 since = args[args.index("--since") + 1] if "--since" in args else ""
@@ -25,8 +32,8 @@ except FileNotFoundError:
 events = [e for e in events if e["ts"] >= since]
 
 real_stdout = sys.stdout
-if "--brief" in args:  # only the one-line spend summary at the end
-    sys.stdout = open(__import__("os").devnull, "w")
+if "--brief" in args:  # only the two-line spend summary at the end
+    sys.stdout = open(os.devnull, "w")
 
 model_of = {}
 stats = defaultdict(lambda: defaultdict(int))
@@ -77,10 +84,12 @@ short = ["spawn", "claim", "review", "merged", "1st-try", "bounce", "mfail", "es
 
 
 def table(rows):
-    print(f"{'':16}{'model':8}" + "".join(f"{c:>8}" for c in short) + f"{'med min':>9}")
+    name_w = max([16] + [len(r[0]) + 2 for r in rows])
+    model_w = max([8] + [len(r[1]) + 2 for r in rows])
+    print(f"{'':{name_w}}{'model':{model_w}}" + "".join(f"{c:>8}" for c in short) + f"{'med min':>9}")
     for name, model, s, d in rows:
         med = f"{statistics.median(d):.0f}" if d else "-"
-        print(f"{name:16}{model:8}" + "".join(f"{s[c]:>8}" for c in cols) + f"{med:>9}")
+        print(f"{name:{name_w}}{model:{model_w}}" + "".join(f"{s[c]:>8}" for c in cols) + f"{med:>9}")
 
 
 print(f"events: {len(events)}" + (f" since {since}" if since else ""))
@@ -99,13 +108,12 @@ table([(m, "", by_model[m], by_model_d[m]) for m in sorted(by_model)])
 print("\nmerge rate = merged / claims; first-try = merged without a bounce from review.")
 
 # Work log entries, counted straight from the ticket files ("- **call** (who, date): ...").
-import os
-import re
-
 wl = defaultdict(lambda: defaultdict(int))
-tickets = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tickets")
+tickets = os.path.join(STATE_DIR, "tickets")
 for root, _, files in os.walk(tickets):
     for f in files:
+        if not f.endswith(".md"):
+            continue
         for m in re.finditer(r"^- \*\*(call|pivot|issue|skip|risk)\*\* \(([^,)]+)", open(os.path.join(root, f)).read(), re.M):
             wl[m.group(2).strip()][m.group(1)] += 1
 if wl:
@@ -115,10 +123,7 @@ if wl:
     for w in sorted(wl):
         print(f"{w:16}" + "".join(f"{wl[w][k]:>7}" for k in kinds))
 
-# ---- token usage, read from each spawned session's transcript (+ its subagents) ----
-import glob
-import os
-
+# ---- token usage, read from each spawned session's transcript (Claude or Antigravity) ----
 TOK = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"]
 
 # When was each worker holding which ticket? (claim -> it left doing/)
@@ -142,39 +147,84 @@ def ticket_at(worker, ts):
     return "(idle/overhead)"
 
 
+def agy_transcript_for_log(log_path):
+    """Resolve an agy CLI log file to its brain/<conversationId> transcript.jsonl, if created."""
+    if not log_path or not os.path.exists(log_path):
+        return None
+    try:
+        m = re.search(r"Created conversation ([0-9a-f-]{36})", open(log_path).read())
+    except OSError:
+        return None
+    if not m:
+        return None
+    return os.path.expanduser(f"~/.gemini/antigravity-cli/brain/{m.group(1)}/.system_generated/logs/transcript.jsonl")
+
+
 now = datetime.now().astimezone()
-today, hour_ago = now.date().isoformat(), (now - __import__("datetime").timedelta(hours=1)).isoformat(timespec="seconds")
+today, hour_ago = now.date().isoformat(), (now - timedelta(hours=1)).isoformat(timespec="seconds")
 by_session = defaultdict(lambda: defaultdict(float))
 by_ticket = defaultdict(lambda: defaultdict(float))
 by_day = defaultdict(lambda: defaultdict(float))
 last_hour = defaultdict(float)
+
+
+def record_usage(w, model, ts, u):
+    for c in TOK:
+        v = u.get(c) or 0
+        by_session[(w, model)][c] += v
+        by_ticket[ticket_at(w, ts)][c] += v
+        by_day[ts[:10]][c] += v
+        if ts >= hour_ago:
+            last_hour[c] += v
+
+
 for e in events:
-    if e["event"] != "spawned" or not e.get("transcript"):
+    if e["event"] != "spawned":
         continue
-    w, tr = e["worker"], e["transcript"]
-    files = [tr] + glob.glob(os.path.join(tr[:-6], "**", "*.jsonl"), recursive=True)
+    w = e["worker"]
+    model = e.get("model") or model_of.get(w, "?")
+    tr = e.get("transcript") or agy_transcript_for_log(e.get("log"))
+    if not tr:
+        continue
+    files = [tr]
+    if tr.endswith(".jsonl") and not tr.endswith("transcript.jsonl"):
+        files += glob.glob(os.path.join(tr[:-6], "**", "*.jsonl"), recursive=True)
     seen = set()
     for f in files:
         if not os.path.exists(f):
             continue
-        for line in open(f):
+        try:
+            fh = open(f)
+        except OSError:
+            continue
+        for line in fh:
             try:
                 d = json.loads(line)
             except ValueError:
                 continue
+            # Claude Code JSONL transcript
             m = d.get("message")
-            if not isinstance(m, dict) or not m.get("usage") or m.get("id") in seen:
+            if isinstance(m, dict) and m.get("usage"):
+                mid = m.get("id")
+                if mid in seen:
+                    continue
+                seen.add(mid)
+                ts = datetime.fromisoformat(d["timestamp"].replace("Z", "+00:00")).astimezone().isoformat(timespec="seconds")
+                record_usage(w, model, ts, m["usage"])
                 continue
-            seen.add(m.get("id"))
-            ts = datetime.fromisoformat(d["timestamp"].replace("Z", "+00:00")).astimezone().isoformat(timespec="seconds")
-            u = m["usage"]
-            for c in TOK:
-                v = u.get(c) or 0
-                by_session[(w, model_of.get(w, "?"))][c] += v
-                by_ticket[ticket_at(w, ts)][c] += v
-                by_day[ts[:10]][c] += v
-                if ts >= hour_ago:
-                    last_hour[c] += v
+            # Antigravity CLI JSONL transcript
+            if d.get("type") == "PLANNER_RESPONSE" and ("input_tokens" in d or "output_tokens" in d):
+                sid = ("agy", d.get("step_index"))
+                if sid in seen:
+                    continue
+                seen.add(sid)
+                ts = datetime.fromisoformat(d["created_at"].replace("Z", "+00:00")).astimezone().isoformat(timespec="seconds")
+                record_usage(w, model, ts, {
+                    "input_tokens": d.get("input_tokens") or 0,
+                    "cache_creation_input_tokens": 0,
+                    "cache_read_input_tokens": d.get("cache_read_tokens") or 0,
+                    "output_tokens": d.get("output_tokens") or 0,
+                })
 
 
 def k(n):
@@ -182,13 +232,13 @@ def k(n):
 
 
 def plan_usage():
-    """Plan quota from the latest status-line JSON a factory session saved (factory/statusline.sh)."""
-    f = os.path.join(os.path.dirname(os.path.abspath(__file__)), "workers", "usage.json")
+    """Plan quota from the latest status-line JSON a Claude factory session saved (factory/scripts/statusline.sh)."""
+    f = os.path.join(STATE_DIR, "workers", "usage.json")
     try:
         r = json.load(open(f)).get("rate_limits") or {}
         age = int((now.timestamp() - os.path.getmtime(f)) / 60)
     except (OSError, ValueError):
-        return "plan usage: not reported yet (appears once a factory session has made a request)"
+        return "plan usage: not reported yet (appears once a Claude factory session has made a request)"
     parts = []
     for key, name in (("five_hour", "5h"), ("seven_day", "7d")):
         w = r.get(key)
@@ -215,10 +265,11 @@ if "--brief" in args:  # two lines for factory.sh status
 
 
 def usage_table(title, rows):
+    label_w = max([22] + [len(r[0]) + 2 for r in rows])
     print(f"\n{title}")
-    print(f"{'':22}{'input':>9}{'cache wr':>10}{'cache rd':>10}{'output':>9}")
+    print(f"{'':{label_w}}{'input':>9}{'cache wr':>10}{'cache rd':>10}{'output':>9}")
     for name, u in rows:
-        print(f"{name:22}" + "".join(f"{k(u[c]):>{wd}}" for c, wd in zip(TOK, (9, 10, 10, 9))))
+        print(f"{name:{label_w}}" + "".join(f"{k(u[c]):>{wd}}" for c, wd in zip(TOK, (9, 10, 10, 9))))
 
 
 if by_session:

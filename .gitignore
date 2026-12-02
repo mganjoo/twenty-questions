@@ -10,8 +10,5 @@ private/
 .dev.vars*
 
 # software factory (shared state, not versioned)
-factory/tickets/
-factory/workers/
+factory/state/
 .worktrees/
-factory/shots/
-factory/history/

@@ -2,7 +2,7 @@
 # Status line for factory sessions (set via --settings in factory.sh launch).
 # Claude Code pipes session JSON here, including plan usage (rate_limits), which is not
 # exposed anywhere else. Save the latest copy for `factory.sh status` / `report`, print a short line.
-out="$(dirname "$0")/workers/usage.json"
+out="$(dirname "$0")/../state/workers/usage.json"
 json=$(cat)
 # Only sessions that already have plan data (it appears after their first API response) overwrite it.
 [[ "$json" == *'"rate_limits"'* ]] && printf '%s' "$json" >"$out.$$" && mv "$out.$$" "$out"

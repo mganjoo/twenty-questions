@@ -1,24 +1,29 @@
 #!/usr/bin/env bash
 # Software factory CLI: tickets as markdown files, status = folder.
 # Works from the main checkout or any worker worktree; always operates on the
-# main checkout's factory/ (tickets are gitignored and shared by absolute path).
+# main checkout's factory/state/ (runtime state is gitignored and shared by absolute path).
 set -euo pipefail
 
 ROOT="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"
 F="$ROOT/factory"
-T="$F/tickets"
+SCRIPTS="$F/scripts"
+STATE="$F/state"
+T="$STATE/tickets"
+W="$STATE/workers"
+H="$STATE/history"
 STATES=(draft inbox ready doing review blocked done)
 SESSION=factory
 ACTOR="${FACTORY_ACTOR:-${USER:-someone}}"
 STALE_MIN=30
+MAYOR_RUNNER="${FACTORY_MAYOR_RUNNER:-claude}"
+MAYOR_MODEL="${FACTORY_MAYOR_MODEL:-opus}"
 
-mkdir -p "$F/workers" "$ROOT/.worktrees"
+mkdir -p "$W" "$H" "$ROOT/.worktrees"
 for s in "${STATES[@]}"; do mkdir -p "$T/$s"; done
 
 die() { echo "factory: $*" >&2; exit 1; }
 now() { date '+%Y-%m-%d %H:%M'; }
-H="$F/history"; mkdir -p "$H"
-ev() { # event [key=value ...] -> one JSON line in history/events.jsonl (kept forever, for analysis)
+ev() { # event [key=value ...] -> one JSON line in state/history/events.jsonl (kept forever, for analysis)
   python3 - "$ACTOR" "$@" >>"$H/events.jsonl" <<'PYEV'
 import json, sys, datetime
 actor, event, *kv = sys.argv[1:]
@@ -44,17 +49,24 @@ set_field() { # file key value  (only inside frontmatter)
 add_note() { printf '\n**%s** (%s): %s\n' "$ACTOR" "$(now)" "$2" >>"$1"; }
 
 transcript_age() { # name -> minutes since that session last wrote to its transcript (empty if unknown)
-  local tr
-  tr=$(grep '"event": "spawned"' "$H/events.jsonl" 2>/dev/null | grep "\"worker\": \"$1\"" | tail -1 | sed -n 's/.*"transcript": "\([^"]*\)".*/\1/p' || true)
-  if [[ -f "$tr" ]]; then echo $(( ($(date +%s) - $(stat -f %m "$tr")) / 60 ))
+  local line; line=$(grep '"event": "spawned"' "$H/events.jsonl" 2>/dev/null | grep "\"worker\": \"$1\"" | tail -1 || true)
+  [[ -n "$line" ]] || return 0
+  local tr; tr=$(sed -n 's/.*"transcript": "\([^"]*\)".*/\1/p' <<<"$line")
+  local log; log=$(sed -n 's/.*"log": "\([^"]*\)".*/\1/p' <<<"$line")
+  if [[ -z "$tr" && -n "$log" && -f "$log" ]]; then
+    local cid; cid=$(sed -n 's/.*Created conversation \([0-9a-f-]\{36\}\).*/\1/p' "$log" | head -1)
+    [[ -n "$cid" ]] && tr="$HOME/.gemini/antigravity-cli/brain/$cid/.system_generated/logs/transcript.jsonl"
+  fi
+  if [[ -n "$tr" && -f "$tr" ]]; then echo $(( ($(date +%s) - $(stat -f %m "$tr")) / 60 ))
+  elif [[ -n "$log" && -f "$log" ]]; then echo $(( ($(date +%s) - $(stat -f %m "$log")) / 60 ))
   else  # no transcript yet (e.g. hung at startup): count from the spawn
-    local ts; ts=$(grep '"event": "spawned"' "$H/events.jsonl" 2>/dev/null | grep "\"worker\": \"$1\"" | tail -1 | sed -n 's/.*"ts": "\([^"]\{19\}\).*/\1/p' || true)
+    local ts; ts=$(sed -n 's/.*"ts": "\([^"]\{19\}\).*/\1/p' <<<"$line")
     [[ -n "$ts" ]] && echo $(( ($(date +%s) - $(date -j -f '%Y-%m-%dT%H:%M:%S' "$ts" +%s)) / 60 ))
   fi
   return 0
 }
 wake() { # [mayor] : run ensure now, in the background; "mayor" also flags work for the mayor
-  [[ "${1:-}" == mayor ]] && touch "$F/workers/.mayor-wanted"
+  [[ "${1:-}" == mayor ]] && touch "$W/.mayor-wanted"
   # Run it under the tmux server, not as a child of the caller: agents' shells kill their
   # background processes when a command ends, which used to leave ensure's lock behind.
   tmux run-shell -b "FACTORY_ACTOR=ensure '$F/factory.sh' ensure >/dev/null 2>&1" 2>/dev/null ||
@@ -69,7 +81,7 @@ cmd_new() { # title [class]
     local id; id=$(printf '%04d' $((10#${max:-0} + 1)))
     local p="$T/draft/$id-$slug.md"
     if (set -o noclobber; ID=$id TITLE=$title CLASS=$class BY=$ACTOR DATE=$(now) \
-          perl -pe 's/\@(ID|TITLE|CLASS|BY|DATE)\@/$ENV{$1}/g' "$F/TEMPLATE.md" >"$p") 2>/dev/null; then
+          perl -pe 's/\@(ID|TITLE|CLASS|BY|DATE)\@/$ENV{$1}/g' "$F/prompts/ticket.md" >"$p") 2>/dev/null; then
       ev filed ticket="$id" title="$title"; echo "$p"; return
     fi
   done
@@ -144,47 +156,70 @@ cmd_status() {
     fi
     echo
   done
-  echo; python3 "$F/report.py" "$H/events.jsonl" --brief
+  echo; python3 "$SCRIPTS/report.py" "$H/events.jsonl" --brief
   echo; echo "sessions (tmux session '$SESSION'):"
   local live; live=$(running)
-  printf '  %-13s %-6s %-6s %s\n' watchdog "" "$(grep -qx watchdog <<<"$live" && echo up || echo DOWN)" ""
+  printf '  %-13s %-6s %-6s %-18s %-6s %s\n' watchdog "" "" "" "$(grep -qx watchdog <<<"$live" && echo up || echo DOWN)" ""
   local ma; ma=$(transcript_age mayor)
-  printf '  %-13s %-6s %-6s %s\n' mayor opus "$(grep -qx mayor <<<"$live" && echo awake || echo asleep)" "${ma:+last active ${ma}m ago}"
+  printf '  %-13s %-6s %-6s %-18s %-6s %s\n' mayor opus "$MAYOR_RUNNER" "$MAYOR_MODEL" "$(grep -qx mayor <<<"$live" && echo awake || echo asleep)" "${ma:+last active ${ma}m ago}"
   # Liveness = age of the worker's transcript, which updates with every message it sends.
-  local name model
-  while read -r name model _; do
+  local name class runner model
+  while read -r name class runner model _; do
     [[ -z "$name" || "$name" == \#* ]] && continue
     local age holding="" flag=""; age=$(transcript_age "$name")
     holding=$(grep -l "^assignee: $name$" "$T"/doing/*.md 2>/dev/null | head -1 || true)
     [[ -n "$holding" && -n "$age" && "$age" -ge "$STALE_MIN" ]] && flag=" STALE"
-    printf '  %-13s %-6s %-6s %s%s\n' "$name" "$model" "$(grep -qx "$name" <<<"$live" && echo awake || echo asleep)" \
+    printf '  %-13s %-6s %-6s %-18s %-6s %s%s\n' "$name" "$class" "$runner" "$model" "$(grep -qx "$name" <<<"$live" && echo awake || echo asleep)" \
       "${age:+last active ${age}m ago}${holding:+, on $(tid "$holding")}" "$flag"
   done <"$F/pool.txt"
 }
 
-launch() { # name model cwd prompt-file first-message [port]
-  local name=$1 model=$2 cwd=$3 pfile=$4 first=$5 port=${6:-}
-  local sys; sys="$(sed -e "s|@NAME@|$name|g" -e "s|@MODEL@|$model|g" -e "s|@CLASS@|$model|g" -e "s|@CLI@|$F/factory.sh|g" \
-                        -e "s|@ROOT@|$ROOT|g" -e "s|@F@|$F|g" -e "s|@PORT@|$port|g" "$pfile")"
+launch() { # name class runner model cwd prompt-file first-message [port]
+  local name=$1 class=$2 runner=$3 model=$4 cwd=$5 pfile=$6 first=$7 port=${8:-}
+  mkdir -p "$W/$name"
+  local pout="$W/$name/prompt.md"
+  sed -e "s|@NAME@|$name|g" -e "s|@CLASS@|$class|g" -e "s|@RUNNER@|$runner|g" -e "s|@MODEL@|$model|g" \
+      -e "s|@CLI@|$F/factory.sh|g" -e "s|@ROOT@|$ROOT|g" -e "s|@F@|$F|g" \
+      -e "s|@SCRIPTS@|$SCRIPTS|g" -e "s|@STATE@|$STATE|g" -e "s|@PORT@|$port|g" "$pfile" >|"$pout"
   local sid; sid=$(uuidgen | tr 'A-Z' 'a-z')
-  local cmd=(env FACTORY_ACTOR="$name" claude --model "$model" --permission-mode auto -n "$name"
-             --session-id "$sid" --append-system-prompt "$sys"
-             --settings "{\"statusLine\":{\"type\":\"command\",\"command\":\"$F/statusline.sh\",\"refreshInterval\":60}}")
-  # The mayor is reachable from the Claude app / claude.ai, so Milind can answer it in chat.
-  [[ "$name" == mayor ]] && cmd+=(--remote-control "twenty-questions mayor")
-  # Workers run in a worktree; factory/ (tickets, shots, notebooks) lives in the main checkout,
-  # outside it. Without this, auto mode asks a human for every ticket and screenshot access.
-  [[ "$name" != mayor ]] && cmd+=(--add-dir "$F")
-  cmd+=(-- "$first")   # -- : --add-dir takes several values and would swallow the prompt
-  # Every worker instance is recorded so its work can be analyzed later (factory.sh report).
-  ev spawned worker="$name" model="$model" session="$sid" cwd="$cwd" port="$port" \
-     transcript="$HOME/.claude/projects/$(echo "$cwd" | tr '/.' '--')/$sid.jsonl" \
-     prompt="$(basename "$pfile")" prompt_sha="$(git -C "$ROOT" hash-object "$pfile")" main="$(git -C "$ROOT" rev-parse --short main)"
-  local q; q=$(printf '%q ' "${cmd[@]}")
-  # Log in with a long-lived token (from `claude setup-token`) when there is one, so new sessions
-  # never read the macOS keychain, which blocks while the Mac is locked. Read at start, never in argv.
-  local tok="$HOME/.config/claude-factory/oauth-token"
-  [[ -s "$tok" ]] && q="CLAUDE_CODE_OAUTH_TOKEN=\$(cat '$tok') exec $q"
+  local q=""
+  case "$runner" in
+    claude)
+      local cmd=(env FACTORY_ACTOR="$name" claude --model "$model" --permission-mode auto -n "$name"
+                 --session-id "$sid"
+                 --settings "{\"statusLine\":{\"type\":\"command\",\"command\":\"$SCRIPTS/statusline.sh\",\"refreshInterval\":60}}")
+      # The mayor is reachable from the Claude app / claude.ai, so Milind can answer it in chat.
+      [[ "$name" == mayor ]] && cmd+=(--remote-control "twenty-questions mayor")
+      # Workers run in a worktree; factory/ (tickets, shots, notebooks) lives in the main checkout,
+      # outside it. Without this, auto mode asks a human for every ticket and screenshot access.
+      [[ "$name" != mayor ]] && cmd+=(--add-dir "$F")
+      # Every worker instance is recorded so its work can be analyzed later (factory.sh report).
+      ev spawned worker="$name" class="$class" runner=claude model="$model" session="$sid" cwd="$cwd" port="$port" \
+         transcript="$HOME/.claude/projects/$(echo "$cwd" | tr '/.' '--')/$sid.jsonl" \
+         prompt="$(basename "$pfile")" prompt_sha="$(git -C "$ROOT" hash-object "$pfile")" main="$(git -C "$ROOT" rev-parse --short main)"
+      q="$(printf '%q ' "${cmd[@]}")--append-system-prompt \"\$(cat $(printf '%q' "$pout"))\" -- $(printf '%q' "$first")"
+      # Log in with a long-lived token (from `claude setup-token`) when there is one, so new sessions
+      # never read the macOS keychain, which blocks while the Mac is locked. Read at start, never in argv.
+      local tok="$HOME/.config/claude-factory/oauth-token"
+      [[ -s "$tok" ]] && q="CLAUDE_CODE_OAUTH_TOKEN=\$(cat '$tok') exec $q"
+      ;;
+    agy)
+      mkdir -p "$W/$name/sessions"
+      local log="$W/$name/sessions/$sid.log"
+      printf '\n\n---\n\n%s\n' "$first" >>"$pout"
+      # --mode auto isn't enabled on all accounts (falls back to interactive prompts), so unattended
+      # tmux workers run with --dangerously-skip-permissions instead.
+      local cmd=(env FACTORY_ACTOR="$name" agy --model "$model" --dangerously-skip-permissions --log-file "$log")
+      [[ "$name" == mayor ]] && cmd+=(--remote-control)
+      [[ "$name" != mayor ]] && cmd+=(--add-dir "$F")
+      ev spawned worker="$name" class="$class" runner=agy model="$model" session="$sid" cwd="$cwd" port="$port" \
+         log="$log" prompt="$(basename "$pfile")" prompt_sha="$(git -C "$ROOT" hash-object "$pfile")" main="$(git -C "$ROOT" rev-parse --short main)"
+      q="exec $(printf '%q ' "${cmd[@]}")-i=\"\$(cat $(printf '%q' "$pout"))\""
+      ;;
+    *)
+      die "unknown runner '$runner' for $name"
+      ;;
+  esac
   if tmux has-session -t "$SESSION" 2>/dev/null; then
     tmux new-window -d -t "$SESSION" -n "$name" -c "$cwd" "$q"
   else
@@ -203,34 +238,36 @@ dev_vars() { # name worktree
   (umask 077; printf '%s\n' "$out" >"$2/.dev.vars")
 }
 
-cmd_spawn() { # name (model from pool.txt)
+cmd_spawn() { # name (class, runner, model, port from pool.txt)
   local name="${1:?name}"
-  local model; model=$(awk -v n="$name" '$1==n{print $2}' "$F/pool.txt"); [[ -n "$model" ]] || die "$name not in pool.txt"
+  local row; row=$(awk -v n="$name" '$1==n{print $2, $3, $4, $5}' "$F/pool.txt")
+  [[ -n "$row" ]] || die "$name not in pool.txt"
+  local class runner model port
+  read -r class runner model port <<<"$row"
   grep -qx "$name" <<<"$(running)" && { echo "$name already running"; return; }
   local wt="$ROOT/.worktrees/$name"
   if [[ ! -d "$wt" ]]; then
     git -C "$ROOT" worktree add -q --detach "$wt" main
     (cd "$wt" && pnpm install --frozen-lockfile --silent)
   fi
-  local port; port=$(awk -v n="$name" '$1==n{print $3}' "$F/pool.txt")
-  mkdir -p "$F/workers/$name"
+  mkdir -p "$W/$name"
   dev_vars "$name" "$wt"
-  launch "$name" "$model" "$wt" "$F/prompts/worker.md" "You're awake. Read your notebook, then work as described in your system prompt." "$port"
+  launch "$name" "$class" "$runner" "$model" "$wt" "$F/prompts/worker.md" "You're awake. Read your notebook, then work as described in your system prompt." "$port"
 }
 
 cmd_ensure() { # start whatever in the roster (mayor + pool.txt) isn't running; idempotent
-  local lock="$F/workers/.ensure.lock"   # one ensure at a time (the watchdog and a human can race)
+  local lock="$W/.ensure.lock"   # one ensure at a time (the watchdog and a human can race)
   [[ -d "$lock" && -n "$(find "$lock" -maxdepth 0 -mmin +2)" ]] && rmdir "$lock"
   mkdir "$lock" 2>/dev/null || return 0
   trap "rmdir '$lock' 2>/dev/null" EXIT   # expanded now: $lock is local
   _ensure
 }
 _ensure() {
-  local live name model age; live=$(running)
+  local live name class runner model age; live=$(running)
   # An awake session that has work but has been silent for STALE_MIN is hung (or idling at its
   # prompt): close it, and the passes below wake it fresh. Tickets, branches and notebooks carry
   # the state. A worker has work if it holds a ticket; the mayor if inbox/ or review/ has any.
-  while read -r name model _; do
+  while read -r name class runner model _; do
     [[ -z "$name" || "$name" == \#* ]] && continue
     grep -qx "$name" <<<"$live" || continue
     if [[ "$name" == mayor ]]; then
@@ -240,15 +277,15 @@ _ensure() {
     if [[ -n "$age" && "$age" -ge "$STALE_MIN" ]]; then
       tmux kill-window -t "$SESSION:$name"; ev restarted worker="$name" reason="silent ${age}m"
     fi
-  done < <(echo "mayor opus"; cat "$F/pool.txt")
+  done < <(echo "mayor opus $MAYOR_RUNNER $MAYOR_MODEL"; cat "$F/pool.txt")
   live=$(running)
   # The mayor sleeps too. Wake it when something was flagged for it (filed, handed in, blocked)
   # or when inbox/review has files (catches tickets dropped in by hand).
   if grep -qx mayor <<<"$live"; then
-    rm -f "$F/workers/.mayor-wanted"   # awake: it re-checks the queue before sleeping
-  elif [[ -e "$F/workers/.mayor-wanted" ]] || compgen -G "$T/inbox/*.md" >/dev/null || compgen -G "$T/review/*.md" >/dev/null; then
-    rm -f "$F/workers/.mayor-wanted"; mkdir -p "$F/workers/mayor"
-    launch mayor opus "$ROOT" "$F/prompts/mayor.md" "You're awake. Read your notebook, then work as described in your system prompt."
+    rm -f "$W/.mayor-wanted"   # awake: it re-checks the queue before sleeping
+  elif [[ -e "$W/.mayor-wanted" ]] || compgen -G "$T/inbox/*.md" >/dev/null || compgen -G "$T/review/*.md" >/dev/null; then
+    rm -f "$W/.mayor-wanted"; mkdir -p "$W/mayor"
+    launch mayor opus "$MAYOR_RUNNER" "$MAYOR_MODEL" "$ROOT" "$F/prompts/mayor.md" "You're awake. Read your notebook, then work as described in your system prompt."
   fi
   # Workers sleep when there's nothing for them. Wake one if it died holding a ticket, or if its
   # class has more claimable tickets than it has awake workers without a ticket.
@@ -257,16 +294,16 @@ _ensure() {
   for f in "$T"/ready/*.md; do
     [[ -e "$f" ]] && claimable "$f" && want[$(field "$f" class)]=$(( ${want[$(field "$f" class)]:-0} + 1 ))
   done
-  while read -r name model _; do   # awake workers without a ticket will claim first
+  while read -r name class _; do   # awake workers without a ticket will claim first
     [[ -z "$name" || "$name" == \#* ]] && continue
     grep -qx "$name" <<<"$live" && ! grep -q "^assignee: $name$" "$T"/doing/*.md 2>/dev/null &&
-      want[$model]=$(( ${want[$model]:-0} - 1 ))
+      want[$class]=$(( ${want[$class]:-0} - 1 ))
   done <"$F/pool.txt"
-  while read -r -u 3 name model _; do   # fd 3: spawn runs pnpm/tmux, which must not eat the loop's input
+  while read -r -u 3 name class _; do   # fd 3: spawn runs pnpm/tmux, which must not eat the loop's input
     [[ -z "$name" || "$name" == \#* ]] && continue
     grep -qx "$name" <<<"$live" && continue
     if grep -q "^assignee: $name$" "$T"/doing/*.md 2>/dev/null; then cmd_spawn "$name"
-    elif (( ${want[$model]:-0} > 0 )); then cmd_spawn "$name"; want[$model]=$(( want[$model] - 1 ))
+    elif (( ${want[$class]:-0} > 0 )); then cmd_spawn "$name"; want[$class]=$(( want[$class] - 1 ))
     fi
   done 3<"$F/pool.txt"
 }
@@ -296,9 +333,9 @@ cmd_merge() { # id : rebase t/<id> onto main, test, fast-forward main
   git checkout -q --detach "$br"
   if ! git rebase -q main; then git rebase --abort; ev merge_failed ticket="$id" reason=conflict; echo "CONFLICT rebasing $br onto main"; exit 2; fi
   git diff --quiet main HEAD -- pnpm-lock.yaml || pnpm install --frozen-lockfile --silent
-  if ! { pnpm -s test && pnpm -s typecheck; } >"$F/workers/merge-$id.out" 2>&1; then
+  if ! { pnpm -s test && pnpm -s typecheck; } >"$W/merge-$id.out" 2>&1; then
     ev merge_failed ticket="$id" reason=checks
-    tail -40 "$F/workers/merge-$id.out"; echo "CHECKS FAILED for $br (full output: $F/workers/merge-$id.out)"; exit 3
+    tail -40 "$W/merge-$id.out"; echo "CHECKS FAILED for $br (full output: $W/merge-$id.out)"; exit 3
   fi
   local head; head=$(git rev-parse HEAD)
   git checkout -q --detach main
@@ -307,12 +344,12 @@ cmd_merge() { # id : rebase t/<id> onto main, test, fast-forward main
   ev merged ticket="$id" sha="$(git -C "$ROOT" rev-parse --short HEAD)" \
      commits="$(git -C "$ROOT" rev-list --count "$(git -C "$ROOT" rev-parse HEAD@{1})..HEAD")" \
      lines="$(git -C "$ROOT" diff --shortstat HEAD@{1} HEAD | tr -d ',' | awk '{print $4+$6}')"
-  rm -f "$F/workers/merge-$id.out"
+  rm -f "$W/merge-$id.out"
   cmd_move "$id" done "merged to main as $(git -C "$ROOT" rev-parse --short HEAD)"
   echo "merged $br"
 }
 
-cmd_report() { python3 "$F/report.py" "$H/events.jsonl" "$@"; }
+cmd_report() { python3 "$SCRIPTS/report.py" "$H/events.jsonl" "$@"; }
 
 cmd_down() { tmux kill-session -t "$SESSION" 2>/dev/null || echo "not running"; }
 
@@ -322,7 +359,7 @@ factory.sh up                        start the watchdog; the mayor and workers w
 factory.sh down                      stop everything
 factory.sh status                    tickets by state, sessions and who's on what
 factory.sh report [--since D]        per-worker / per-model effectiveness and tokens
-factory.sh new "<title>" [class]     start a ticket in draft/ (fresh id); write it, then `move <id> inbox` to submit
+factory.sh new "<title>" [class]     start a ticket in draft/ (fresh id); write it, then \`move <id> inbox\` to submit
 factory.sh move <id> <state> [note]  change a ticket's state (recorded for report); states: ${STATES[*]}
 factory.sh claim <worker> <class>    workers: take the next ready ticket whose dependencies are done and whose touches don't overlap work in progress
 factory.sh merge <id>                mayor: rebase, test, fast-forward main (closes no-code tickets)
