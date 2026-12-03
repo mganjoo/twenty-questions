@@ -2,52 +2,203 @@ import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import type { LeaderboardRow } from "../src/engine/scoring";
+import { paretoFrontier, rowAvgTurns, rowKey } from "../web/src/lib/frontier";
 import { type Board, Leaderboard } from "../web/src/screens/Leaderboard";
 
 const season2: Board = JSON.parse(readFileSync("web/public/data/season-2/full-1/leaderboard.json", "utf8"));
 
+function makeRow(overrides: Partial<LeaderboardRow> & { guesser: string }): LeaderboardRow {
+  return {
+    games: 36,
+    wins: 24,
+    winRate: 24 / 36,
+    avgTurns: 17.0,
+    avgTurnsCi95: 1.5,
+    avgTurnsOnWins: 15.0,
+    score: 0.5,
+    forfeits: 0,
+    errors: 0,
+    costPerGame: 0.06,
+    guesserCostPerGame: 0.05,
+    tokensPerGame: 10000,
+    secondsPerGame: 60,
+    invalidPerGame: 0,
+    wrongGuessesPerGame: 0.5,
+    ...overrides,
+  };
+}
+
+describe("Leaderboard helpers", () => {
+  it("paretoFrontier minimizes (cost, avgTurns) and keeps distinct effort rows for the same model", () => {
+    const rows = [
+      makeRow({ guesser: "anthropic/claude-opus-5.5", effort: "low", avgTurns: 17.8, guesserCostPerGame: 0.015 }),
+      makeRow({ guesser: "anthropic/claude-opus-5.5", effort: "high", avgTurns: 15.4, guesserCostPerGame: 0.07 }),
+      makeRow({ guesser: "google/gemini-4-hydrogen", effort: "medium", avgTurns: 18.0, guesserCostPerGame: 0.04 }),
+    ];
+    const { frontier, ids } = paretoFrontier(rows);
+    expect(frontier.map(rowKey)).toEqual([
+      "anthropic/claude-opus-5.5@low",
+      "anthropic/claude-opus-5.5@high",
+    ]);
+    expect(ids.has("anthropic/claude-opus-5.5@low")).toBe(true);
+    expect(ids.has("anthropic/claude-opus-5.5@high")).toBe(true);
+    expect(ids.has("google/gemini-4-hydrogen@medium")).toBe(false);
+  });
+
+  it("rowAvgTurns uses avgTurns when present and falls back on legacy Season 2 data", () => {
+    expect(rowAvgTurns({ avgTurns: 14.3, winRate: 0.9, avgTurnsOnWins: 12 })).toBe(14.3);
+
+    const ranked = [...season2.rows].sort((a, b) => rowAvgTurns(a) - rowAvgTurns(b));
+    expect(ranked.map((r) => [r.guesser, rowAvgTurns(r).toFixed(1)])).toEqual([
+      ["google/gemini-4-neon", "15.9"],
+      ["anthropic/claude-opus-5.5", "17.2"],
+      ["google/gemini-4-hydrogen", "17.4"],
+      ["google/gemini-3.8-flash", "17.6"],
+      ["openai/gpt-5.6-sol", "18.1"],
+      ["openai/gpt-5.6-luna", "18.9"],
+      ["anthropic/claude-haiku-5.5", "19.3"],
+    ]);
+  });
+});
+
 describe("Leaderboard", () => {
-  it("renders season 2 with all 7 models, win %, guesser cost, frontier SVG, and non-clickable rows when there are no replays", () => {
+  it("renders season 2 sorted by avgTurns with Turns, Win %, Cost, and inverted-Y frontier SVG", () => {
     const html = renderToStaticMarkup(createElement(Leaderboard, { initial: season2 }));
 
-    // All 7 models, win %, and formatted guesser-only costs
+    // Column headers: Turns primary alongside Win and Cost
+    expect(html).toContain(">Turns<");
+    expect(html).toContain(">Win<");
+    expect(html).toContain(">Cost<");
+
+    // All 7 models, avg turns, win %, and formatted guesser-only costs
     expect(html).toContain("Gemini 4 Neon");
+    expect(html).toContain("15.9");
     expect(html).toContain("83%");
     expect(html).toContain("13.7¢");
-    expect(html).toContain("Gemini 4 Hydrogen");
-    expect(html).toContain("5.3¢");
-    expect(html).toContain("GPT-5.6 Sol");
-    expect(html).toContain("4.4¢");
     expect(html).toContain("Claude Opus 5.5");
+    expect(html).toContain("17.2");
     expect(html).toContain("3.9¢");
+    expect(html).toContain("Gemini 4 Hydrogen");
+    expect(html).toContain("17.4");
+    expect(html).toContain("5.3¢");
     expect(html).toContain("Gemini 3.8 Flash");
+    expect(html).toContain("17.6");
     expect(html).toContain("2.7¢");
+    expect(html).toContain("GPT-5.6 Sol");
+    expect(html).toContain("18.1");
+    expect(html).toContain("4.4¢");
     expect(html).toContain("GPT-5.6 Luna");
+    expect(html).toContain("18.9");
     expect(html).toContain("0.17¢");
     expect(html).toContain("Claude Haiku 5.5");
+    expect(html).toContain("19.3");
     expect(html).toContain("39%");
     expect(html).toContain("0.13¢");
 
-    // 7 data rows rendered as divs, not buttons
-    const panelRows = html.match(/<div class="row panel"[^>]*>/g) ?? [];
-    expect(panelRows).toHaveLength(7);
+    // Defensive sort puts Opus 5.5 (17.2) ahead of Hydrogen (17.4) and Sol (18.1) in the table
+    const rowOrder = [...html.matchAll(/<div class="row panel" data-row-key="([^"]+)">/g)].map((m) => m[1]);
+    expect(rowOrder).toEqual([
+      "google/gemini-4-neon",
+      "anthropic/claude-opus-5.5",
+      "google/gemini-4-hydrogen",
+      "google/gemini-3.8-flash",
+      "openai/gpt-5.6-sol",
+      "openai/gpt-5.6-luna",
+      "anthropic/claude-haiku-5.5",
+    ]);
     expect(html).not.toContain("<button");
+    expect(html).not.toContain("effort-tag");
 
-    // Frontier SVG has 7 model nodes (5 frontier, 2 dominated) and a smooth frontier curve path
+    // Inverted-Y frontier SVG: 7 nodes (5 frontier, 2 dominated), Avg turns axis, higher = fewer turns
     expect(html).toContain("<svg");
+    expect(html).toContain("Avg turns");
     const svgNodes = html.match(/class="frontier-node /g) ?? [];
     expect(svgNodes).toHaveLength(7);
     expect(html.match(/data-frontier="true"/g) ?? []).toHaveLength(5);
     expect(html.match(/data-frontier="false"/g) ?? []).toHaveLength(2);
     expect(html).toContain('data-frontier-curve="true"');
-    expect(html).toContain("Gemini 4 Neon: 83% win rate, 13.7¢ per game, on cost frontier");
-    expect(html).not.toContain("NaN");
+    expect(html).toContain("Gemini 4 Neon: 15.9 average turns, 83% win rate, 13.7¢ per game, on cost frontier");
 
-    // No turns, answerer-inclusive total cost, pilot tag, or private target copy
-    expect(html).not.toContain("Turns");
+    // Verify inverted Y: Neon (15.9 turns) renders higher (smaller cy) than Haiku (19.3 turns)
+    const cyOf = (key: string) => {
+      const m = html.match(new RegExp(`data-row-key="${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"[\\s\\S]*?<circle cx="[\\d.]+" cy="([\\d.]+)"`));
+      return m ? Number(m[1]) : Number.NaN;
+    };
+    expect(cyOf("google/gemini-4-neon")).toBeLessThan(cyOf("anthropic/claude-haiku-5.5"));
+
+    // No CI whisker at rest, no NaN, no answerer-inclusive total cost, no pilot tag
+    expect(html).not.toContain('data-ci-whisker="true"');
+    expect(html).not.toContain("NaN");
     expect(html).not.toContain("15.3¢");
     expect(html).not.toContain("Pilot");
     expect(html).not.toMatch(/private/i);
+  });
+
+  it("renders distinct effort tags, distinct chart nodes, replay isolation, and active CI whisker for multi-effort models", () => {
+    const multiEffort: Board = {
+      season: "season-3",
+      run: "full-1",
+      rows: [
+        makeRow({
+          guesser: "google/gemini-4-neon",
+          effort: "high",
+          avgTurns: 15.9,
+          avgTurnsCi95: 1.8,
+          winRate: 30 / 36,
+          guesserCostPerGame: 0.137,
+        }),
+        makeRow({
+          guesser: "google/gemini-4-neon",
+          effort: "low",
+          avgTurns: 17.6,
+          avgTurnsCi95: 1.4,
+          winRate: 22 / 36,
+          guesserCostPerGame: 0.032,
+        }),
+        makeRow({
+          guesser: "anthropic/claude-opus-5.5",
+          effort: "medium",
+          avgTurns: 17.1,
+          avgTurnsCi95: 1.5,
+          winRate: 24 / 36,
+          guesserCostPerGame: 0.055,
+        }),
+      ],
+      replays: [
+        {
+          id: "g-high",
+          guesser: "google/gemini-4-neon",
+          guesserEffort: "high",
+          target: { title: "Tiger" },
+          outcome: "won",
+          turnsUsed: 12,
+        },
+      ],
+    };
+
+    // At rest: distinct effort tags & chart nodes, no CI whisker yet, only high-effort Neon row is clickable
+    const restingHtml = renderToStaticMarkup(createElement(Leaderboard, { initial: multiEffort }));
+    expect(restingHtml).toContain('<span class="effort-tag">high</span>');
+    expect(restingHtml).toContain('<span class="effort-tag">low</span>');
+    expect(restingHtml).toContain('<span class="effort-tag">medium</span>');
+    expect(restingHtml).toContain('data-row-key="google/gemini-4-neon@high"');
+    expect(restingHtml).toContain('data-row-key="google/gemini-4-neon@low"');
+    expect(restingHtml).toContain("Gemini 4 Neon · high");
+    expect(restingHtml).toContain("Gemini 4 Neon · low");
+    expect(restingHtml.match(/<button [^>]*class="row panel"/g) ?? []).toHaveLength(1);
+    expect(restingHtml.match(/<div class="row panel"/g) ?? []).toHaveLength(2);
+    expect(restingHtml).not.toContain('data-ci-whisker="true"');
+
+    // When active: renders 95% CI whisker and turns+CI+effort callout pill
+    const activeHtml = renderToStaticMarkup(
+      createElement(Leaderboard, { initial: multiEffort, initialActive: "google/gemini-4-neon@high" }),
+    );
+    expect(activeHtml).toContain('data-ci-whisker="true"');
+    expect(activeHtml).toContain("Gemini 4 Neon (high) · 15.9 turns ±1.8 · 83% · 13.7¢");
+    expect(activeHtml).toContain('class="row panel active" data-row-key="google/gemini-4-neon@high"');
+    expect(activeHtml).not.toContain('class="row panel active" data-row-key="google/gemini-4-neon@low"');
+    expect(activeHtml).not.toContain("NaN");
   });
 
   it("renders a clickable button row only for models that have replays, and shows Pilot for pilot runs", () => {

@@ -1,6 +1,9 @@
 import type { LeaderboardRow } from "../../../src/engine/scoring";
 
 export type CostRow = Pick<LeaderboardRow, "guesser" | "winRate" | "costPerGame"> & {
+  effort?: LeaderboardRow["effort"];
+  avgTurns?: number;
+  avgTurnsOnWins?: number | null;
   guesserCostPerGame?: number;
 };
 
@@ -30,6 +33,28 @@ export interface PlacedLabel {
   anchor: "start" | "middle" | "end";
 }
 
+/** Stable unique key for a leaderboard row, distinguishing effort levels of the same model. */
+export function rowKey(row: Pick<LeaderboardRow, "guesser" | "effort">): string {
+  return row.effort ? `${row.guesser}@${row.effort}` : row.guesser;
+}
+
+/** Penalized average turns (losses count as 21), with a legacy fallback when avgTurns is absent. */
+export function rowAvgTurns(
+  row: Pick<LeaderboardRow, "winRate"> & { avgTurns?: number; avgTurnsOnWins?: number | null },
+): number {
+  if (typeof row.avgTurns === "number" && Number.isFinite(row.avgTurns)) return row.avgTurns;
+  if (row.avgTurnsOnWins != null && Number.isFinite(row.avgTurnsOnWins)) {
+    return row.winRate * row.avgTurnsOnWins + (1 - row.winRate) * 21;
+  }
+  return 21;
+}
+
+/** Format average turns to 1 decimal place (e.g. "15.9"). */
+export function formatTurns(turns: number): string {
+  if (!Number.isFinite(turns)) return "—";
+  return turns.toFixed(1);
+}
+
 /** Guesser-only cost per game in USD, falling back to total cost for older snapshots. */
 export function rowCost(row: Pick<LeaderboardRow, "costPerGame"> & { guesserCostPerGame?: number }): number {
   return row.guesserCostPerGame ?? row.costPerGame;
@@ -54,29 +79,59 @@ export function formatAxisCost(usd: number): string {
 }
 
 /**
- * Left-to-right Pareto cost frontier: positive finite cost, sorted by cost ascending
- * (tie-breaking by winRate descending), keeping a point only when winRate strictly exceeds
- * the best winRate seen so far.
+ * Left-to-right Pareto cost frontier: positive finite cost and finite avgTurns, sorted by
+ * cost ascending (tie-breaking by avgTurns ascending), keeping a point only when avgTurns
+ * is strictly lower (better) than the best seen so far.
  */
 export function paretoFrontier<T extends CostRow>(rows: readonly T[]): { frontier: T[]; ids: Set<string> } {
   const valid = rows
     .filter((r) => {
       const c = rowCost(r);
-      return Number.isFinite(c) && c > 0;
+      const t = rowAvgTurns(r);
+      return Number.isFinite(c) && c > 0 && Number.isFinite(t);
     })
-    .sort((a, b) => rowCost(a) - rowCost(b) || b.winRate - a.winRate);
+    .sort((a, b) => rowCost(a) - rowCost(b) || rowAvgTurns(a) - rowAvgTurns(b));
 
   const frontier: T[] = [];
   const ids = new Set<string>();
-  let maxWin = -Infinity;
+  let minTurns = Infinity;
   for (const r of valid) {
-    if (r.winRate > maxWin) {
+    const t = rowAvgTurns(r);
+    if (t < minTurns) {
       frontier.push(r);
-      ids.add(r.guesser);
-      maxWin = r.winRate;
+      ids.add(rowKey(r));
+      minTurns = t;
     }
   }
   return { frontier, ids };
+}
+
+/**
+ * Adaptive inverted Y-axis bounds and clean tick values for average turns.
+ * Bottom is always 21 (all losses); top is a round bound below the best model's turns.
+ */
+export function turnsAxis(minTurns: number): { yTop: number; yBottom: number; yTicks: number[] } {
+  const yBottom = 21;
+  const clampedMin = Number.isFinite(minTurns) ? Math.min(yBottom - 1, Math.max(1, minTurns)) : 14;
+  const rawTop = Math.max(1, Math.floor(clampedMin - 1.5));
+  let yTop = rawTop >= 2 ? rawTop - (rawTop % 2) : 1;
+  if (yBottom - yTop < 3) yTop = 18;
+
+  const span = yBottom - yTop;
+  const yTicks: number[] = [];
+  if (span <= 4) {
+    for (let t = yTop; t <= yBottom; t += 1) yTicks.push(t);
+  } else if (span <= 9) {
+    for (let t = yTop; t < yBottom; t += 2) yTicks.push(t);
+  } else if (span <= 15) {
+    const rem = (yBottom - yTop) % 3;
+    if (rem !== 0) yTop = Math.max(0, yTop - (3 - rem));
+    for (let t = yTop; t <= yBottom; t += 3) yTicks.push(t);
+  } else {
+    yTop = 1;
+    yTicks.push(1, 6, 11, 16, 21);
+  }
+  return { yTop, yBottom, yTicks };
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;

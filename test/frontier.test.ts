@@ -1,28 +1,41 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import type { ReasoningEffort } from "../src/engine/chat";
 import type { LeaderboardRow } from "../src/engine/scoring";
 import {
   formatAxisCost,
   formatCost,
+  formatTurns,
   logTicks,
   monotoneAreaPath,
   monotoneCurvePath,
   paretoFrontier,
+  rowAvgTurns,
   rowCost,
+  rowKey,
   shortModelName,
+  turnsAxis,
 } from "../web/src/lib/frontier";
 
 const season2: { rows: LeaderboardRow[] } = JSON.parse(
   readFileSync("web/public/data/season-2/full-1/leaderboard.json", "utf8"),
 );
 
-function row(guesser: string, winRate: number, guesserCostPerGame: number, costPerGame = guesserCostPerGame + 0.01): LeaderboardRow {
+function row(
+  guesser: string,
+  avgTurns: number,
+  guesserCostPerGame: number,
+  opts: { effort?: ReasoningEffort; winRate?: number; costPerGame?: number } = {},
+): LeaderboardRow {
+  const winRate = opts.winRate ?? Math.max(0, Math.min(1, (21 - avgTurns) / 7));
+  const costPerGame = opts.costPerGame ?? guesserCostPerGame + 0.01;
   return {
     guesser,
+    ...(opts.effort ? { effort: opts.effort } : {}),
     games: 36,
     wins: Math.round(winRate * 36),
     winRate,
-    avgTurns: winRate * 15 + (1 - winRate) * 21,
+    avgTurns,
     avgTurnsCi95: null,
     avgTurnsOnWins: 15,
     score: winRate * 0.8,
@@ -36,6 +49,40 @@ function row(guesser: string, winRate: number, guesserCostPerGame: number, costP
     wrongGuessesPerGame: 0.5,
   };
 }
+
+describe("rowKey", () => {
+  it("returns guesser alone without effort and guesser@effort when effort is set", () => {
+    expect(rowKey({ guesser: "anthropic/claude-opus-5.5" })).toBe("anthropic/claude-opus-5.5");
+    expect(rowKey({ guesser: "anthropic/claude-opus-5.5", effort: "high" })).toBe("anthropic/claude-opus-5.5@high");
+    expect(rowKey({ guesser: "anthropic/claude-opus-5.5", effort: "low" })).toBe("anthropic/claude-opus-5.5@low");
+  });
+});
+
+describe("rowAvgTurns & formatTurns", () => {
+  it("prefers finite avgTurns and falls back to penalized turns for legacy snapshots", () => {
+    expect(rowAvgTurns({ avgTurns: 15.4, winRate: 0.5, avgTurnsOnWins: 14 })).toBe(15.4);
+    expect(rowAvgTurns({ winRate: 0.5, avgTurnsOnWins: 15 })).toBe(18);
+    expect(rowAvgTurns({ winRate: 0, avgTurnsOnWins: null })).toBe(21);
+    expect(rowAvgTurns({ avgTurns: Number.NaN, winRate: 0.5, avgTurnsOnWins: 13 })).toBe(17);
+  });
+
+  it("computes season 2 legacy penalized turns accurately", () => {
+    const byModel = new Map(season2.rows.map((r) => [r.guesser, formatTurns(rowAvgTurns(r))]));
+    expect(byModel.get("google/gemini-4-neon")).toBe("15.9");
+    expect(byModel.get("anthropic/claude-opus-5.5")).toBe("17.2");
+    expect(byModel.get("google/gemini-4-hydrogen")).toBe("17.4");
+    expect(byModel.get("google/gemini-3.8-flash")).toBe("17.6");
+    expect(byModel.get("openai/gpt-5.6-sol")).toBe("18.1");
+    expect(byModel.get("openai/gpt-5.6-luna")).toBe("18.9");
+    expect(byModel.get("anthropic/claude-haiku-5.5")).toBe("19.3");
+  });
+
+  it("formats turns to 1 decimal place and handles non-finite values", () => {
+    expect(formatTurns(15.888)).toBe("15.9");
+    expect(formatTurns(21)).toBe("21.0");
+    expect(formatTurns(Number.NaN)).toBe("—");
+  });
+});
 
 describe("rowCost", () => {
   it("prefers guesserCostPerGame and falls back to costPerGame", () => {
@@ -73,41 +120,66 @@ describe("formatAxisCost & logTicks", () => {
   });
 });
 
+describe("turnsAxis", () => {
+  it("anchors bottom at 21 and adapts top and ticks cleanly across turn ranges", () => {
+    expect(turnsAxis(15.89)).toEqual({ yTop: 14, yBottom: 21, yTicks: [14, 16, 18, 20] });
+    expect(turnsAxis(14.0)).toEqual({ yTop: 12, yBottom: 21, yTicks: [12, 14, 16, 18, 20] });
+    expect(turnsAxis(12.2)).toEqual({ yTop: 9, yBottom: 21, yTicks: [9, 12, 15, 18, 21] });
+    expect(turnsAxis(19.5)).toEqual({ yTop: 18, yBottom: 21, yTicks: [18, 19, 20, 21] });
+  });
+});
+
 describe("paretoFrontier", () => {
-  it("extracts the exact season 2 frontier in ascending cost order, excluding Opus and Hydrogen", () => {
+  it("extracts the season 2 turns-primary frontier in ascending cost order, excluding Sol and Hydrogen", () => {
     const { frontier, ids } = paretoFrontier(season2.rows);
     expect(frontier.map((r) => r.guesser)).toEqual([
       "anthropic/claude-haiku-5.5",
       "openai/gpt-5.6-luna",
       "google/gemini-3.8-flash",
-      "openai/gpt-5.6-sol",
+      "anthropic/claude-opus-5.5",
       "google/gemini-4-neon",
     ]);
-    expect(ids.has("anthropic/claude-opus-5.5")).toBe(false);
+    expect(ids.has("openai/gpt-5.6-sol")).toBe(false);
     expect(ids.has("google/gemini-4-hydrogen")).toBe(false);
     expect(ids.size).toBe(5);
   });
 
-  it("handles equal winRate ties by keeping only the cheaper model", () => {
+  it("distinguishes two effort levels of the same model via rowKey", () => {
+    const rows = [
+      row("anthropic/claude-opus-5.5", 17.8, 0.02, { effort: "low" }),
+      row("anthropic/claude-opus-5.5", 15.5, 0.08, { effort: "high" }),
+      row("google/gemini-4-hydrogen", 17.9, 0.05, { effort: "medium" }),
+    ];
+    const { frontier, ids } = paretoFrontier(rows);
+    expect(frontier.map(rowKey)).toEqual([
+      "anthropic/claude-opus-5.5@low",
+      "anthropic/claude-opus-5.5@high",
+    ]);
+    expect(ids.has("anthropic/claude-opus-5.5@low")).toBe(true);
+    expect(ids.has("anthropic/claude-opus-5.5@high")).toBe(true);
+    expect(ids.has("google/gemini-4-hydrogen@medium")).toBe(false);
+  });
+
+  it("handles equal avgTurns ties by keeping only the cheaper model", () => {
     const { frontier } = paretoFrontier([
-      row("expensive", 0.7, 0.08),
-      row("cheap", 0.7, 0.03),
+      row("expensive", 16.5, 0.08),
+      row("cheap", 16.5, 0.03),
     ]);
     expect(frontier.map((r) => r.guesser)).toEqual(["cheap"]);
   });
 
-  it("handles equal cost ties by keeping the higher winRate model", () => {
+  it("handles equal cost ties by keeping the lower avgTurns model", () => {
     const { frontier } = paretoFrontier([
-      row("worse", 0.5, 0.02),
-      row("better", 0.7, 0.02),
+      row("worse", 18.0, 0.02),
+      row("better", 16.0, 0.02),
     ]);
     expect(frontier.map((r) => r.guesser)).toEqual(["better"]);
   });
 
   it("handles 0 rows, 1 row, and zero/non-positive costs", () => {
     expect(paretoFrontier([]).frontier).toEqual([]);
-    expect(paretoFrontier([row("solo", 0.5, 0.02)]).frontier.map((r) => r.guesser)).toEqual(["solo"]);
-    expect(paretoFrontier([row("free", 0.9, 0), row("neg", 0.8, -0.01), row("paid", 0.4, 0.01)]).frontier.map((r) => r.guesser)).toEqual([
+    expect(paretoFrontier([row("solo", 17.0, 0.02)]).frontier.map((r) => r.guesser)).toEqual(["solo"]);
+    expect(paretoFrontier([row("free", 14.0, 0), row("neg", 15.0, -0.01), row("paid", 18.5, 0.01)]).frontier.map((r) => r.guesser)).toEqual([
       "paid",
     ]);
   });
