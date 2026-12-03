@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { AnthropicClient, DEFAULT_MAX_TOKENS, buildBody } from "../src/engine/anthropic";
-import { InfraError, KeyError, ModelError, type ChatRequest, type Message, type RetryInfo, type Tool, UnavailableError } from "../src/engine/chat";
+import {
+  InfraError,
+  KeyError,
+  ModelError,
+  type ChatRequest,
+  type Message,
+  type ReasoningEffort,
+  type RetryInfo,
+  type Tool,
+  UnavailableError,
+} from "../src/engine/chat";
 import { directSpecFor } from "../src/engine/models";
 
 const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
@@ -246,6 +256,31 @@ describe("AnthropicClient request mapping", () => {
     expect(new Headers(sent[0]!.init.headers).get("x-custom")).toBe("1");
     expect(sent[0]!.body.model).toBe("claude-haiku-5-5");
     expect(sent[0]!.body.max_tokens).toBe(4096);
+  });
+
+  it("maps reasoningEffort to thinking and output_config and leaves payload unchanged when omitted", () => {
+    const req: ChatRequest = { model: OPUS, messages: [{ role: "user", content: "hi" }] };
+    const base = buildBody(req, "claude-opus-5-5");
+    expect("thinking" in base).toBe(false);
+    expect("output_config" in base).toBe(false);
+
+    const none = buildBody({ ...req, reasoningEffort: "none" }, "claude-opus-5-5");
+    expect(none).toEqual({ ...base, thinking: { type: "disabled" } });
+    expect("output_config" in none).toBe(false);
+
+    const adaptiveCases: Array<[ReasoningEffort, string]> = [
+      ["low", "low"],
+      ["medium", "medium"],
+      ["high", "high"],
+      ["xhigh", "max"],
+    ];
+    for (const [effort, anthropicEffort] of adaptiveCases) {
+      expect(buildBody({ ...req, reasoningEffort: effort }, "claude-opus-5-5")).toEqual({
+        ...base,
+        thinking: { type: "adaptive" },
+        output_config: { effort: anthropicEffort },
+      });
+    }
   });
 
   it("throws InfraError without fetching for non-Anthropic or unknown models", async () => {

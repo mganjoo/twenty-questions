@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { REASONING_EFFORTS, isReasoningEffort } from "../src/engine/chat";
 import { LlmGuesser } from "../src/engine/guesser";
 import { ModelError } from "../src/engine/openrouter";
 import { ScriptedClient, reply, toolCall } from "./helpers";
@@ -41,5 +42,33 @@ describe("LlmGuesser", () => {
     await g.next("Start");
     expect(g.usage.cost).toBeCloseTo(0.03);
     expect(g.usage.calls).toBe(2);
+  });
+
+  it("forwards reasoningEffort on every chat call when constructed with effort and omits it otherwise", async () => {
+    const withEffort = new ScriptedClient([
+      reply("chatting"),
+      reply(null, [toolCall("ask_question", { question: "Is it alive?" })]),
+      reply(null, [toolCall("make_guess", { guess: "Tiger" })]),
+    ]);
+    const gWith = new LlmGuesser(withEffort, "m", undefined, "low");
+    expect(gWith.effort).toBe("low");
+    await gWith.next("Start");
+    await gWith.next("Yes.");
+    expect(withEffort.requests).toHaveLength(3);
+    expect(withEffort.requests.every((r) => r.reasoningEffort === "low")).toBe(true);
+
+    const withoutEffort = new ScriptedClient([reply(null, [toolCall("make_guess", { guess: "Tiger" })])]);
+    const gWithout = new LlmGuesser(withoutEffort, "m");
+    expect(gWithout.effort).toBeUndefined();
+    await gWithout.next("Start");
+    expect("reasoningEffort" in withoutEffort.requests[0]!).toBe(false);
+  });
+
+  it("exports the five reasoning effort levels and validates them with isReasoningEffort", () => {
+    expect(REASONING_EFFORTS).toEqual(["none", "low", "medium", "high", "xhigh"]);
+    for (const level of REASONING_EFFORTS) expect(isReasoningEffort(level)).toBe(true);
+    for (const bad of ["", "max", "minimal", "LOW", "auto", null, undefined, 0, {}]) {
+      expect(isReasoningEffort(bad)).toBe(false);
+    }
   });
 });

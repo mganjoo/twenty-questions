@@ -7,6 +7,7 @@ import {
   type KeyProblem,
   type Message,
   ModelError,
+  type ReasoningEffort,
   type RetryInfo,
   type RetryOptions,
   type ToolCall,
@@ -206,15 +207,29 @@ export function translateMessages(messages: Message[]): {
   };
 }
 
+function thinkingConfigFor(effort?: ReasoningEffort): Record<string, unknown> {
+  switch (effort) {
+    case undefined:
+      return { includeThoughts: true };
+    case "none":
+      return { thinkingBudget: 0, includeThoughts: false };
+    case "low":
+      return { thinkingLevel: "LOW", includeThoughts: true };
+    case "medium":
+      return { thinkingLevel: "MEDIUM", includeThoughts: true };
+    case "high":
+    case "xhigh":
+      return { thinkingLevel: "HIGH", includeThoughts: true };
+  }
+}
+
 export function buildBody(req: ChatRequest): Record<string, unknown> {
   const { systemInstruction, contents } = translateMessages(req.messages);
   const body: Record<string, unknown> = {
     ...(systemInstruction ? { systemInstruction } : {}),
     contents,
     generationConfig: {
-      thinkingConfig: {
-        includeThoughts: true,
-      },
+      thinkingConfig: thinkingConfigFor(req.reasoningEffort),
     },
   };
   if (req.tools?.length) {

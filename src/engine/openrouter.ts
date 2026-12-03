@@ -98,6 +98,7 @@ export function buildBody(req: ChatRequest, provider: ProviderPin | undefined = 
   }
   if (provider) body.provider = provider;
   if (req.model.startsWith("anthropic/")) body.cache_control = { type: "ephemeral" };
+  if (req.reasoningEffort !== undefined) body.reasoning = { effort: req.reasoningEffort };
   return body;
 }
 

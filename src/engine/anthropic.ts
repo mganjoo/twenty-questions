@@ -163,6 +163,23 @@ export function buildBody(req: ChatRequest, model: string, maxTokens = DEFAULT_M
       ...(req.parallelToolCalls === false ? { disable_parallel_tool_use: true } : {}),
     };
   }
+  switch (req.reasoningEffort) {
+    case undefined:
+      break;
+    case "none":
+      body.thinking = { type: "disabled" };
+      break;
+    case "low":
+    case "medium":
+    case "high":
+      body.thinking = { type: "adaptive" };
+      body.output_config = { effort: req.reasoningEffort };
+      break;
+    case "xhigh":
+      body.thinking = { type: "adaptive" };
+      body.output_config = { effort: "max" };
+      break;
+  }
   return body;
 }
 

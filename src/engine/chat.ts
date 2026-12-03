@@ -22,6 +22,11 @@ export interface Tool {
   function: { name: string; description: string; parameters: Record<string, unknown> };
 }
 
+export const REASONING_EFFORTS = ["none", "low", "medium", "high", "xhigh"] as const;
+export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
+export const isReasoningEffort = (v: unknown): v is ReasoningEffort =>
+  typeof v === "string" && (REASONING_EFFORTS as readonly string[]).includes(v);
+
 export interface ChatRequest {
   model: string;
   messages: Message[];
@@ -29,6 +34,7 @@ export interface ChatRequest {
   parallelToolCalls?: boolean;
   // Provider-neutral latency hint: "standard" opts out of slower flex tiers.
   tier?: "standard";
+  reasoningEffort?: ReasoningEffort;
 }
 
 export interface RetryInfo {

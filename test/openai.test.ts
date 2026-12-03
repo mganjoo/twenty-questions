@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { InfraError, KeyError, type Message, ModelError } from "../src/engine/chat";
+import { InfraError, KeyError, type Message, ModelError, type ReasoningEffort } from "../src/engine/chat";
 import { directSpecFor } from "../src/engine/models";
-import { OpenAIClient } from "../src/engine/openai";
+import { OpenAIClient, buildResponsesBody } from "../src/engine/openai";
 
 const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
 const fail = (status: number, error: unknown = { message: "nope" }) => new Response(JSON.stringify({ error }), { status });
@@ -238,6 +238,26 @@ describe("OpenAIClient", () => {
     const gave = await client(down.fn).chat(req).catch((e) => e);
     expect(gave).toBeInstanceOf(InfraError);
     expect(gave.message).not.toContain("sk-secret");
+  });
+
+  it("maps reasoningEffort on Responses requests and preserves default reasoning when omitted", () => {
+    const spec = directSpecFor(MODEL)!;
+    const base = buildResponsesBody(req, spec, "flex");
+    expect(base.reasoning).toEqual({ summary: "auto" });
+
+    const cases: Array<[ReasoningEffort, Record<string, unknown>]> = [
+      ["none", { effort: "none" }],
+      ["low", { effort: "low", summary: "auto" }],
+      ["medium", { effort: "medium", summary: "auto" }],
+      ["high", { effort: "high", summary: "auto" }],
+      ["xhigh", { effort: "xhigh", summary: "auto" }],
+    ];
+    for (const [effort, expected] of cases) {
+      expect(buildResponsesBody({ ...req, reasoningEffort: effort }, spec, "flex")).toEqual({
+        ...base,
+        reasoning: expected,
+      });
+    }
   });
 
   it("rejects models without a direct OpenAI spec", async () => {

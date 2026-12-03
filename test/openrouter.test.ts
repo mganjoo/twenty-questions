@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { InfraError, KeyError, ModelError, type RetryInfo, UnavailableError, retryAfterMs } from "../src/engine/chat";
+import { InfraError, KeyError, ModelError, REASONING_EFFORTS, type RetryInfo, UnavailableError, retryAfterMs } from "../src/engine/chat";
 import { OpenRouterClient, buildBody } from "../src/engine/openrouter";
 import { providerFor } from "../src/engine/providers";
 
@@ -259,6 +259,17 @@ describe("buildBody", () => {
     expect(buildBody(googleReq).provider).toEqual({ order: ["google-ai-studio/flex", "google-ai-studio"], allow_fallbacks: false });
     expect(buildBody({ ...googleReq, tier: "standard" }).provider).toEqual({ order: ["google-ai-studio"], allow_fallbacks: false });
     expect(buildBody({ model: "unknown/model", messages: [] }).provider).toBeUndefined();
+  });
+
+  it("maps reasoningEffort to reasoning.effort and omits reasoning when undefined", () => {
+    const base = buildBody(req);
+    expect("reasoning" in base).toBe(false);
+    for (const effort of REASONING_EFFORTS) {
+      expect(buildBody({ ...req, reasoningEffort: effort })).toEqual({
+        ...base,
+        reasoning: { effort },
+      });
+    }
   });
 });
 

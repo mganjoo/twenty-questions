@@ -5,6 +5,7 @@ import {
   KeyError,
   type Message,
   ModelError,
+  type ReasoningEffort,
   type RetryInfo,
   type Tool,
   UnavailableError,
@@ -251,6 +252,26 @@ describe("GoogleClient request mapping", () => {
     await client.chat({ model: NEON, messages: [{ role: "user", content: "hi" }] });
     expect(sent[0]!.url).toBe("https://proxy.example.com/v1beta/models/gemini-4-neon:generateContent");
     expect(new Headers(sent[0]!.init.headers).get("x-custom")).toBe("1");
+  });
+
+  it("maps reasoningEffort into generationConfig.thinkingConfig and leaves payload unchanged when omitted", () => {
+    const req: ChatRequest = { model: NEON, messages: [{ role: "user", content: "hi" }] };
+    const base = buildBody(req);
+    expect(base.generationConfig).toEqual({ thinkingConfig: { includeThoughts: true } });
+
+    const cases: Array<[ReasoningEffort, Record<string, unknown>]> = [
+      ["none", { thinkingBudget: 0, includeThoughts: false }],
+      ["low", { thinkingLevel: "LOW", includeThoughts: true }],
+      ["medium", { thinkingLevel: "MEDIUM", includeThoughts: true }],
+      ["high", { thinkingLevel: "HIGH", includeThoughts: true }],
+      ["xhigh", { thinkingLevel: "HIGH", includeThoughts: true }],
+    ];
+    for (const [effort, expected] of cases) {
+      expect(buildBody({ ...req, reasoningEffort: effort })).toEqual({
+        ...base,
+        generationConfig: { thinkingConfig: expected },
+      });
+    }
   });
 
   it("throws InfraError without fetching for non-Google or unknown models", async () => {

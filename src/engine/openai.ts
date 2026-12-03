@@ -6,6 +6,7 @@ import {
   KeyError,
   type Message,
   ModelError,
+  type ReasoningEffort,
   type RetryInfo,
   type RetryOptions,
   type ToolCall,
@@ -43,6 +44,20 @@ function toInput(messages: Message[]): unknown[] {
   return input;
 }
 
+function reasoningFor(effort?: ReasoningEffort): Record<string, unknown> {
+  switch (effort) {
+    case undefined:
+      return { summary: "auto" };
+    case "none":
+      return { effort: "none" };
+    case "low":
+    case "medium":
+    case "high":
+    case "xhigh":
+      return { effort, summary: "auto" };
+  }
+}
+
 export function buildResponsesBody(req: ChatRequest, spec: DirectSpec, tier: ServiceTier): Record<string, unknown> {
   const system = req.messages.filter((m) => m.role === "system").map((m) => m.content);
   const body: Record<string, unknown> = {
@@ -50,7 +65,7 @@ export function buildResponsesBody(req: ChatRequest, spec: DirectSpec, tier: Ser
     store: false,
     input: toInput(req.messages),
     include: ["reasoning.encrypted_content"],
-    reasoning: { summary: "auto" },
+    reasoning: reasoningFor(req.reasoningEffort),
     service_tier: tier,
   };
   if (system.length) body.instructions = system.join("\n\n");

@@ -1,5 +1,5 @@
 import { MALFORMED_CALL, MAX_NUDGES, MAX_TURNS, NUDGE } from "./rules";
-import { type ChatClient, type Message, ModelError, type Tool } from "./chat";
+import { type ChatClient, type Message, ModelError, type ReasoningEffort, type Tool } from "./chat";
 import { emptyUsage, addUsage, type NudgeEvent, type Usage } from "./types";
 
 export type GuesserAction =
@@ -90,6 +90,7 @@ export class LlmGuesser implements Guesser {
     private readonly client: ChatClient,
     readonly model: string,
     private readonly signal?: AbortSignal,
+    readonly effort?: ReasoningEffort,
   ) {}
 
   async next(input: string, onNudge?: (e: NudgeEvent) => void): Promise<GuesserAction> {
@@ -101,7 +102,13 @@ export class LlmGuesser implements Guesser {
     }
     for (let nudges = 0; ; nudges++) {
       const res = await this.client.chat(
-        { model: this.model, messages: this.messages, tools: GUESSER_TOOLS, parallelToolCalls: false },
+        {
+          model: this.model,
+          messages: this.messages,
+          tools: GUESSER_TOOLS,
+          parallelToolCalls: false,
+          ...(this.effort !== undefined ? { reasoningEffort: this.effort } : {}),
+        },
         this.signal,
       );
       addUsage(this.usage, res.usage);
