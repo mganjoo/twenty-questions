@@ -21,7 +21,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 # Ensure sibling modules (`ansi`, `data`) resolve regardless of working directory.
 UI_DIR = Path(__file__).resolve().parent
@@ -355,6 +355,16 @@ class WheelhouseHandler(BaseHTTPRequestHandler):
                 try:
                     snap = self.server.monitor.capture_pane(parts[0])
                     self._send_json(HTTPStatus.OK, snap)
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+                return
+
+        if sub.startswith("/api/transcript/"):
+            parts = [unquote(p) for p in sub[len("/api/transcript/") :].split("/") if p]
+            if len(parts) == 1:
+                session = (parse_qs(parsed.query).get("session") or [""])[0] or None
+                try:
+                    self._send_json(HTTPStatus.OK, self.server.monitor.read_transcript(parts[0], session))
                 except ValueError as exc:
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
                 return

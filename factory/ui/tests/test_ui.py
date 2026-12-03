@@ -19,7 +19,14 @@ if str(UI_DIR) not in sys.path:
     sys.path.insert(0, str(UI_DIR))
 
 from ansi import ansi_to_html  # noqa: E402
-from data import FactoryMonitor, parse_ticket_file, touches_overlap  # noqa: E402
+from data import (  # noqa: E402
+    FactoryMonitor,
+    bound_transcript,
+    parse_agy_transcript,
+    parse_claude_transcript,
+    parse_ticket_file,
+    touches_overlap,
+)
 from server import WheelhouseServer  # noqa: E402
 
 
@@ -89,6 +96,91 @@ Do the thing.
             self.assertEqual(t["worklog"][1]["kind"], "risk")
             self.assertIn("asked Milind", t["question"])
             self.assertIn("Recommendation", t["recommendation"])
+
+
+CLAUDE_LINES = [
+    {"type": "file-history-snapshot", "snapshot": {"x": 1}},
+    {"type": "user", "timestamp": "2026-12-01T19:00:00Z", "message": {"role": "user", "content": "You're awake."}},
+    {"type": "user", "isMeta": True, "timestamp": "2026-12-01T19:00:00Z", "message": {"role": "user", "content": "meta noise"}},
+    {"type": "api-request-blob", "message": {"content": [{"type": "text", "text": "blob noise"}]}},
+    {"type": "assistant", "timestamp": "2026-12-01T19:00:01Z", "message": {"role": "assistant", "content": [
+        {"type": "thinking", "thinking": "", "signature": "sig"},
+        {"type": "text", "text": "Claiming a ticket."},
+        {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "factory.sh claim", "description": "Claim a ticket"}},
+    ]}},
+    {"type": "user", "timestamp": "2026-12-01T19:00:02Z", "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "t1", "content": "x" * 5000, "is_error": False},
+    ]}},
+    {"type": "assistant", "isSidechain": True, "timestamp": "2026-12-01T19:00:03Z", "message": {"content": [{"type": "text", "text": "subagent"}]}},
+    {"type": "assistant", "timestamp": "2026-12-01T19:00:04Z", "message": {"content": [
+        {"type": "tool_use", "id": "t2", "name": "Read", "input": {"file_path": "/a.md"}},
+    ]}},
+    {"type": "user", "timestamp": "2026-12-01T19:00:05Z", "message": {"content": [
+        {"type": "tool_result", "tool_use_id": "t2", "content": [{"type": "text", "text": "no such file"}], "is_error": True},
+    ]}},
+]
+
+AGY_LINES = [
+    {"step_index": 0, "type": "USER_INPUT", "created_at": "2026-12-01T19:00:00Z", "content": "<USER_REQUEST>wake</USER_REQUEST>"},
+    {"step_index": 1, "type": "PLANNER_RESPONSE", "created_at": "2026-12-01T19:00:01Z", "thinking": "Look first.",
+     "tool_calls": [
+         {"name": "read_file", "args": {"Path": '"/notes.md"'}},
+         {"name": "run_command", "args": {"CommandLine": '"ls"', "toolSummary": '"List files"'}},
+     ]},
+    {"step_index": 2, "type": "GENERIC", "status": "DONE", "created_at": "2026-12-01T19:00:02Z",
+     "content": "Created At: 2026-12-01T11:00:02-08:00\nCompleted At: 2026-12-01T11:00:02-08:00\n1: # notes"},
+    {"step_index": 3, "type": "GENERIC", "status": "ERROR", "error": "boom", "created_at": "2026-12-01T19:00:03Z",
+     "content": "Created At: x\nEncountered error"},
+    {"step_index": 4, "type": "SYSTEM_MESSAGE", "created_at": "2026-12-01T19:00:04Z", "content": "task done"},
+    {"step_index": 5, "type": "PLANNER_RESPONSE", "created_at": "2026-12-01T19:00:05Z", "content": "All done."},
+]
+
+
+def _write_jsonl(path: Path, rows: list[dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(json.dumps(r) for r in rows) + "\nnot json\n", encoding="utf-8")
+
+
+class TranscriptParseTest(unittest.TestCase):
+    def test_claude_transcript_pairs_tools_and_skips_noise(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "s.jsonl"
+            _write_jsonl(p, CLAUDE_LINES)
+            entries = parse_claude_transcript(str(p))
+        self.assertEqual([e["kind"] for e in entries], ["user", "assistant", "tool", "tool"])
+        self.assertEqual(entries[1]["text"], "Claiming a ticket.")
+        bash = entries[2]
+        self.assertEqual((bash["name"], bash["summary"]), ("Bash", "Claim a ticket"))
+        self.assertTrue(bash["output_clipped"])
+        self.assertLess(len(bash["output"]), 5000)
+        read = entries[3]
+        self.assertEqual(read["summary"], "/a.md")
+        self.assertTrue(read["is_error"])
+        self.assertEqual(read["output"], "no such file")
+        joined = json.dumps(entries)
+        for noise in ("meta noise", "blob noise", "subagent", "sig"):
+            self.assertNotIn(noise, joined)
+
+    def test_agy_transcript_pairs_generic_results_in_order(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "transcript.jsonl"
+            _write_jsonl(p, AGY_LINES)
+            entries = parse_agy_transcript(str(p))
+        self.assertEqual([e["kind"] for e in entries], ["user", "thinking", "tool", "tool", "system", "assistant"])
+        read, cmd = entries[2], entries[3]
+        self.assertEqual((read["name"], read["summary"], read["output"]), ("read_file", "/notes.md", "1: # notes"))
+        self.assertFalse(read["is_error"])
+        self.assertEqual(cmd["summary"], "List files")
+        self.assertIn('"CommandLine": "ls"', cmd["input"])
+        self.assertTrue(cmd["is_error"])
+        self.assertEqual(entries[-1]["text"], "All done.")
+
+    def test_bound_keeps_most_recent(self) -> None:
+        entries = [{"kind": "assistant", "ts": None, "text": str(i), "clipped": False} for i in range(1000)]
+        kept, omitted = bound_transcript(entries)
+        self.assertEqual(len(kept) + omitted, 1000)
+        self.assertEqual(kept[-1]["text"], "999")
+        self.assertGreater(omitted, 0)
 
 
 class ServerIntegrationTest(unittest.TestCase):
@@ -408,6 +500,100 @@ esac
         self.assertIsNone(neon["active_ticket"])
         self.assertTrue(neon["stale"])
         self.assertIn("opus-neon", data["castellan"]["stale_workers"])
+
+    def _add_transcript_sessions(self) -> dict[str, str]:
+        sdir = self.root / "factory" / "state"
+        claude_dir = self.root / "home" / "claude"
+        brain_dir = self.root / "home" / "brain"
+        self.monitor.claude_projects_dir = claude_dir
+        self.monitor.agy_brain_dir = brain_dir
+        old_sid, new_sid, agy_sid, missing_sid = (
+            "aaaaaaaa-0000-0000-0000-000000000001",
+            "aaaaaaaa-0000-0000-0000-000000000002",
+            "bbbbbbbb-0000-0000-0000-000000000001",
+            "aaaaaaaa-0000-0000-0000-000000000003",
+        )
+        _write_jsonl(claude_dir / "proj" / f"{old_sid}.jsonl", CLAUDE_LINES[:2])
+        _write_jsonl(claude_dir / "proj" / f"{new_sid}.jsonl", CLAUDE_LINES)
+        cid = "cccccccc-0000-0000-0000-000000000001"
+        log = sdir / "workers" / "opus-neon" / "sessions" / f"{agy_sid}.log"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text(f"Created conversation {cid}\n", encoding="utf-8")
+        _write_jsonl(brain_dir / cid / ".system_generated" / "logs" / "transcript.jsonl", AGY_LINES)
+        outside = self.root / "outside.jsonl"
+        _write_jsonl(outside, CLAUDE_LINES)
+        events = [
+            {"ts": "2026-12-01T12:00:00-08:00", "event": "spawned", "worker": "mayor", "runner": "claude", "model": "opus",
+             "session": old_sid, "transcript": str(claude_dir / "proj" / f"{old_sid}.jsonl")},
+            {"ts": "2026-12-01T12:05:00-08:00", "actor": "mayor", "event": "moved", "ticket": "0011", "from": "inbox", "to": "ready"},
+            {"ts": "2026-12-01T13:00:00-08:00", "event": "spawned", "worker": "mayor", "runner": "claude", "model": "opus",
+             "session": new_sid, "transcript": str(claude_dir / "proj" / f"{new_sid}.jsonl")},
+            {"ts": "2026-12-01T13:01:00-08:00", "actor": "mayor", "event": "moved", "ticket": "0013", "from": "inbox", "to": "blocked"},
+            {"ts": "2026-12-01T13:02:00-08:00", "actor": "opus-neon", "event": "moved", "ticket": "0009", "from": "ready", "to": "doing"},
+            {"ts": "2026-12-01T13:03:00-08:00", "event": "spawned", "worker": "opus-neon", "runner": "agy", "model": "gemini-4-neon-high",
+             "session": agy_sid, "log": str(log)},
+            {"ts": "2026-12-01T13:04:00-08:00", "event": "spawned", "worker": "watchdog", "runner": "claude",
+             "session": "dddddddd-0000-0000-0000-000000000001", "transcript": str(outside)},
+            {"ts": "2026-12-01T13:05:00-08:00", "event": "spawned", "worker": "mayor", "runner": "claude",
+             "session": missing_sid, "transcript": str(outside)},
+        ]
+        with (sdir / "history" / "events.jsonl").open("a", encoding="utf-8") as fh:
+            for e in events:
+                fh.write(json.dumps(e) + "\n")
+        return {"old": old_sid, "new": new_sid, "agy": agy_sid, "missing": missing_sid}
+
+    def _get(self, path: str) -> tuple[int, dict]:
+        try:
+            with urlopen(self._url("/personal/apps/factory" + path)) as resp:
+                return resp.status, json.loads(resp.read())
+        except HTTPError as err:
+            return err.code, json.loads(err.read())
+
+    def test_transcript_sessions_and_selection(self) -> None:
+        sids = self._add_transcript_sessions()
+
+        # Latest mayor session points outside the Claude projects dir: listed, but never read.
+        status, data = self._get("/api/transcript/mayor")
+        self.assertEqual(status, 200)
+        self.assertEqual([s["session"] for s in data["sessions"]], [sids["missing"], sids["new"], sids["old"]])
+        self.assertEqual(data["session"], sids["missing"])
+        self.assertEqual(data["entries"], [])
+        self.assertTrue(data["error"])
+        self.assertNotIn("_event", data["sessions"][0])
+        self.assertNotIn("transcript", data["sessions"][0])
+
+        status, data = self._get(f"/api/transcript/mayor?session={sids['new']}")
+        self.assertEqual(status, 200)
+        self.assertIsNone(data["error"])
+        self.assertEqual([e["kind"] for e in data["entries"]], ["user", "assistant", "tool", "tool"])
+        new = next(s for s in data["sessions"] if s["session"] == sids["new"])
+        self.assertEqual(new["tickets"], ["0013"])
+        old = next(s for s in data["sessions"] if s["session"] == sids["old"])
+        self.assertEqual(old["tickets"], ["0011"])
+
+        status, data = self._get("/api/transcript/opus-neon")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["session"], sids["agy"])
+        self.assertEqual(data["sessions"][0]["runner"], "agy")
+        self.assertEqual(data["entries"][-1]["text"], "All done.")
+
+    def test_transcript_rejects_unknown_seat_and_session(self) -> None:
+        sids = self._add_transcript_sessions()
+        for path in (
+            "/api/transcript/nobody",
+            "/api/transcript/watchdog",
+            "/api/transcript/..%2F..%2Fetc",
+            f"/api/transcript/opus-neon?session={sids['new']}",
+            "/api/transcript/mayor?session=../../outside",
+        ):
+            status, data = self._get(path)
+            self.assertEqual(status, 404, path)
+            self.assertIn("error", data)
+
+    def test_transcript_with_no_sessions(self) -> None:
+        status, data = self._get("/api/transcript/mayor")
+        self.assertEqual(status, 200)
+        self.assertEqual((data["sessions"], data["session"], data["entries"]), ([], None, []))
 
 
 if __name__ == "__main__":

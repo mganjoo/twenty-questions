@@ -277,7 +277,11 @@ def format_tokens(n: float) -> str:
     return f"{n / 1_000_000:.1f}M"
 
 
-def agy_transcript_for_log(log_path: str | None) -> str | None:
+AGY_BRAIN_DIR = "~/.gemini/antigravity-cli/brain"
+CLAUDE_PROJECTS_DIR = "~/.claude/projects"
+
+
+def agy_transcript_for_log(log_path: str | None, brain_dir: str = AGY_BRAIN_DIR) -> str | None:
     if not log_path or not os.path.exists(log_path):
         return None
     try:
@@ -287,9 +291,198 @@ def agy_transcript_for_log(log_path: str | None) -> str | None:
     m = re.search(r"Created conversation ([0-9a-f-]{36})", content)
     if not m:
         return None
-    return os.path.expanduser(
-        f"~/.gemini/antigravity-cli/brain/{m.group(1)}/.system_generated/logs/transcript.jsonl"
+    return os.path.join(
+        os.path.expanduser(brain_dir), m.group(1), ".system_generated", "logs", "transcript.jsonl"
     )
+
+
+# ---- Session transcripts (normalized for the Crew modal's Transcript tab) ----
+
+TRANSCRIPT_SESSIONS = 10
+TRANSCRIPT_MAX_ENTRIES = 400
+TRANSCRIPT_MAX_BYTES = 600_000
+TRANSCRIPT_TEXT_CHARS = 6000
+TRANSCRIPT_TOOL_CHARS = 2000
+_SAFE_SESSION_RE = re.compile(r"^[0-9A-Za-z-]{8,64}$")
+_AGY_STAMP_RE = re.compile(r"^(?:Created At|Completed At): .*$\n?", re.MULTILINE)
+
+
+def _clip(text: Any, limit: int) -> tuple[str, bool]:
+    s = text if isinstance(text, str) else json.dumps(text, ensure_ascii=False)
+    if len(s) <= limit:
+        return s, False
+    return s[:limit], True
+
+
+def _tool_summary(args: dict[str, Any]) -> str:
+    for key in (
+        "description", "toolSummary", "command", "CommandLine", "file_path", "Path",
+        "AbsolutePath", "TargetFile", "pattern", "Query", "url", "Url", "prompt", "skill", "query",
+    ):
+        v = args.get(key)
+        if isinstance(v, str) and v.strip():
+            return " ".join(v.split())[:160]
+    if not args:
+        return ""
+    return " ".join(json.dumps(args, ensure_ascii=False).split())[:160]
+
+
+def _tool_entry(ts: str | None, name: str, args: dict[str, Any]) -> dict[str, Any]:
+    full, clipped = _clip(json.dumps(args, ensure_ascii=False, indent=1) if args else "", TRANSCRIPT_TOOL_CHARS)
+    return {
+        "kind": "tool",
+        "ts": ts,
+        "name": name or "?",
+        "summary": _tool_summary(args),
+        "input": full,
+        "input_clipped": clipped,
+        "output": None,
+        "output_clipped": False,
+        "is_error": False,
+    }
+
+
+def _set_tool_output(entry: dict[str, Any], output: str, is_error: bool) -> None:
+    entry["output"], entry["output_clipped"] = _clip(output, TRANSCRIPT_TOOL_CHARS)
+    entry["is_error"] = bool(is_error)
+
+
+def _text_entry(kind: str, ts: str | None, text: str) -> dict[str, Any]:
+    body, clipped = _clip(text, TRANSCRIPT_TEXT_CHARS)
+    return {"kind": kind, "ts": ts, "text": body, "clipped": clipped}
+
+
+def _iter_jsonl(path: str):
+    with open(path, "r", encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(d, dict):
+                yield d
+
+
+def _result_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for b in content:
+            if not isinstance(b, dict):
+                continue
+            if b.get("type") == "text":
+                parts.append(str(b.get("text", "")))
+            elif b.get("type") == "image":
+                parts.append("[image]")
+        return "\n".join(parts)
+    return "" if content is None else str(content)
+
+
+def parse_claude_transcript(path: str) -> list[dict[str, Any]]:
+    """Main-thread user/assistant turns from a Claude Code session file; metadata records are skipped."""
+    entries: list[dict[str, Any]] = []
+    tools: dict[str, dict[str, Any]] = {}
+    for d in _iter_jsonl(path):
+        kind = d.get("type")
+        if kind not in ("user", "assistant") or d.get("isSidechain") or d.get("isMeta"):
+            continue
+        msg = d.get("message")
+        if not isinstance(msg, dict):
+            continue
+        ts = d.get("timestamp")
+        content = msg.get("content")
+        if isinstance(content, str):
+            if content.strip():
+                entries.append(_text_entry(kind, ts, content))
+            continue
+        if not isinstance(content, list):
+            continue
+        for b in content:
+            if not isinstance(b, dict):
+                continue
+            bt = b.get("type")
+            if bt == "text" and str(b.get("text", "")).strip():
+                entries.append(_text_entry(kind, ts, str(b["text"])))
+            elif bt == "tool_use":
+                args = b.get("input") if isinstance(b.get("input"), dict) else {}
+                e = _tool_entry(ts, str(b.get("name", "")), args)
+                tools[str(b.get("id", ""))] = e
+                entries.append(e)
+            elif bt == "tool_result":
+                out = _result_text(b.get("content"))
+                e = tools.pop(str(b.get("tool_use_id", "")), None)
+                if e is not None:
+                    _set_tool_output(e, out, bool(b.get("is_error")))
+                else:
+                    entries.append(_text_entry("result", ts, out))
+    return entries
+
+
+def _agy_args(raw: Any) -> dict[str, Any]:
+    """agy records each tool arg as a JSON-encoded string; decode where possible."""
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, Any] = {}
+    for k, v in raw.items():
+        if isinstance(v, str):
+            try:
+                out[k] = json.loads(v)
+                continue
+            except ValueError:
+                pass
+        out[k] = v
+    return out
+
+
+def parse_agy_transcript(path: str) -> list[dict[str, Any]]:
+    """Antigravity steps: planner text/thinking, tool calls paired in order with GENERIC results."""
+    entries: list[dict[str, Any]] = []
+    pending: list[dict[str, Any]] = []
+    for d in _iter_jsonl(path):
+        kind = d.get("type")
+        ts = d.get("created_at")
+        if kind == "USER_INPUT":
+            entries.append(_text_entry("user", ts, str(d.get("content", ""))))
+        elif kind == "SYSTEM_MESSAGE":
+            entries.append(_text_entry("system", ts, str(d.get("content", ""))))
+        elif kind == "PLANNER_RESPONSE":
+            if isinstance(d.get("thinking"), str) and d["thinking"].strip():
+                entries.append(_text_entry("thinking", ts, d["thinking"]))
+            if isinstance(d.get("content"), str) and d["content"].strip():
+                entries.append(_text_entry("assistant", ts, d["content"]))
+            calls = d.get("tool_calls")
+            for c in calls if isinstance(calls, list) else []:
+                if not isinstance(c, dict):
+                    continue
+                e = _tool_entry(ts, str(c.get("name", "")), _agy_args(c.get("args")))
+                pending.append(e)
+                entries.append(e)
+        elif kind == "GENERIC":
+            out = _AGY_STAMP_RE.sub("", str(d.get("content", ""))).strip()
+            is_error = d.get("status") == "ERROR" or bool(d.get("error"))
+            if pending:
+                _set_tool_output(pending.pop(0), out, is_error)
+            elif out:
+                entries.append(_text_entry("result", ts, out))
+    return entries
+
+
+def bound_transcript(entries: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
+    """Keep the most recent entries within TRANSCRIPT_MAX_ENTRIES / _BYTES; return (kept, omitted)."""
+    kept: list[dict[str, Any]] = []
+    total = 0
+    for e in reversed(entries):
+        size = len(json.dumps(e, ensure_ascii=False))
+        if len(kept) >= TRANSCRIPT_MAX_ENTRIES or (kept and total + size > TRANSCRIPT_MAX_BYTES):
+            break
+        kept.append(e)
+        total += size
+    kept.reverse()
+    return kept, len(entries) - len(kept)
 
 
 class FactoryMonitor:
@@ -302,6 +495,8 @@ class FactoryMonitor:
         self._gh_refreshing = False
         self._analytics_cache: dict[str, Any] = {"fetched_at": 0.0, "mtime": 0.0, "data": None}
         self._diff_cache: dict[str, tuple[float, str]] = {}
+        self.claude_projects_dir = Path(os.path.expanduser(CLAUDE_PROJECTS_DIR))
+        self.agy_brain_dir = Path(os.path.expanduser(AGY_BRAIN_DIR))
 
     # ---- Crew & tmux ----
 
@@ -451,6 +646,101 @@ class FactoryMonitor:
             except ValueError:
                 pass
         return None
+
+    def seat_sessions(self, seat: str) -> list[dict[str, Any]]:
+        """The seat's recent spawns, newest first, each with the tickets it claimed or moved."""
+        events, _ = self.read_events()
+        spawns: list[tuple[int, dict[str, Any]]] = []
+        seen: set[str] = set()
+        for i, e in enumerate(events):
+            if e.get("event") != "spawned" or e.get("worker") != seat:
+                continue
+            sid = str(e.get("session") or "")
+            if not _SAFE_SESSION_RE.match(sid) or sid in seen:
+                continue
+            seen.add(sid)
+            spawns.append((i, e))
+        out: list[dict[str, Any]] = []
+        for n, (i, e) in enumerate(spawns):
+            end = spawns[n + 1][0] if n + 1 < len(spawns) else len(events)
+            tickets: list[str] = []
+            for ev in events[i + 1 : end]:
+                t = str(ev.get("ticket") or "")
+                if t and seat in (ev.get("actor"), ev.get("worker")) and t not in tickets:
+                    tickets.append(t)
+            out.append(
+                {
+                    "session": e["session"],
+                    "ts": e.get("ts"),
+                    "model": e.get("model"),
+                    "runner": e.get("runner") or ("agy" if e.get("log") and not e.get("transcript") else "claude"),
+                    "tickets": tickets[:12],
+                    "_event": e,
+                }
+            )
+        out.reverse()
+        return out[:TRANSCRIPT_SESSIONS]
+
+    def _session_transcript_path(self, e: dict[str, Any]) -> tuple[str | None, str]:
+        """Resolve a spawned event's transcript, refusing anything outside the expected roots."""
+
+        def inside(p: str | None, root: Path) -> str | None:
+            if not p:
+                return None
+            try:
+                rp = Path(p).resolve()
+                return str(rp) if rp.is_relative_to(root.resolve()) and rp.suffix == ".jsonl" else None
+            except (OSError, ValueError):
+                return None
+
+        if e.get("transcript"):
+            return inside(str(e["transcript"]), self.claude_projects_dir), "claude"
+        log = e.get("log")
+        if not log:
+            return None, "claude"
+        try:
+            log_ok = Path(str(log)).resolve().is_relative_to(self.paths.workers_dir.resolve())
+        except (OSError, ValueError):
+            log_ok = False
+        if not log_ok:
+            return None, "agy"
+        return inside(agy_transcript_for_log(str(log), str(self.agy_brain_dir)), self.agy_brain_dir), "agy"
+
+    def read_transcript(self, seat: str, session: str | None = None) -> dict[str, Any]:
+        """Normalized transcript for one of a seat's recent sessions (default: latest).
+
+        Raises ValueError for an unknown seat, or a session that isn't one of the seat's recent spawns.
+        """
+        if seat not in {m["name"] for m in self.read_pool()}:
+            raise ValueError(f"unknown crew seat: {seat}")
+        sessions = self.seat_sessions(seat)
+        chosen = sessions[0] if sessions and not session else None
+        if session:
+            chosen = next((s for s in sessions if s["session"] == session), None)
+            if chosen is None:
+                raise ValueError(f"unknown session for {seat}: {session}")
+        entries: list[dict[str, Any]] = []
+        omitted = 0
+        error: str | None = None
+        if chosen is not None:
+            path, fmt = self._session_transcript_path(chosen["_event"])
+            if not path or not os.path.isfile(path):
+                error = "No transcript file for this session."
+            else:
+                try:
+                    raw = parse_agy_transcript(path) if fmt == "agy" else parse_claude_transcript(path)
+                    entries, omitted = bound_transcript(raw)
+                except OSError as exc:
+                    error = f"Could not read transcript: {exc.strerror or exc}"
+        public = [{k: v for k, v in s.items() if k != "_event"} for s in sessions]
+        return {
+            "seat": seat,
+            "sessions": public,
+            "session": chosen["session"] if chosen else None,
+            "entries": entries,
+            "omitted": omitted,
+            "error": error,
+        }
 
     def read_quota(self) -> dict[str, Any]:
         usage_path = self.paths.workers_dir / "usage.json"

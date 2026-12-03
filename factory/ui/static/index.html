@@ -180,6 +180,7 @@
         <div class="sheet-head-actions">
           <button class="chip-btn active" id="pane-tab-live" type="button">Live</button>
           <button class="chip-btn" id="pane-tab-notes" type="button">Notes</button>
+          <button class="chip-btn" id="pane-tab-transcript" type="button">Transcript</button>
           <button class="icon-btn" id="pane-close" type="button" aria-label="Close">✕</button>
         </div>
       </div>
@@ -195,6 +196,13 @@
       </div>
       <div class="pane-body notes-body" id="pane-notes-wrap" hidden>
         <pre class="notes-pre" id="pane-notes"></pre>
+      </div>
+      <div class="pane-body tx-body" id="pane-transcript-wrap" hidden>
+        <div class="tx-bar">
+          <select class="tx-select" id="tx-session" aria-label="Session"></select>
+          <button class="chip-btn" id="tx-reload" type="button" aria-label="Reload transcript">↻</button>
+        </div>
+        <div class="tx-list" id="tx-list"></div>
       </div>
     </div>
   </div>

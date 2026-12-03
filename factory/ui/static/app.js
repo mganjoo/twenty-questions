@@ -11,6 +11,8 @@ const state = {
   paneSource: null,
   paneSeat: null,
   paneTab: "live",
+  txLoadedFor: null, // "<seat>|<session>" currently rendered in the Transcript tab
+  txReq: 0,
   shotGroup: null,
   shotIndex: 0,
   toastTimer: null,
@@ -785,6 +787,9 @@ function openPaneModal(seat) {
   closePaneModal();
   state.paneSeat = seat;
   state.paneTab = "live";
+  state.txLoadedFor = null;
+  document.getElementById("tx-session").innerHTML = "";
+  document.getElementById("tx-list").innerHTML = "";
 
   const modal = document.getElementById("pane-modal");
   const title = document.getElementById("pane-title");
@@ -820,10 +825,10 @@ function openPaneModal(seat) {
   es.addEventListener("asleep", (ev) => {
     const payload = JSON.parse(ev.data);
     pill.className = "pill pill-muted";
-    pill.textContent = "ASLEEP · NOTES";
+    pill.textContent = "ASLEEP";
     notes.textContent = payload.notes_md || "(seat is asleep and has no notes.md yet)";
     term.innerHTML = `<span class="muted">${esc(seat)} is asleep (no live tmux window). Showing notes.md — watching in case it wakes…</span>`;
-    setPaneTab("notes");
+    if (state.paneTab === "live") setPaneTab("notes");
   });
 
   es.onerror = () => {
@@ -838,8 +843,95 @@ function setPaneTab(tab) {
   state.paneTab = tab;
   document.getElementById("pane-tab-live").classList.toggle("active", tab === "live");
   document.getElementById("pane-tab-notes").classList.toggle("active", tab === "notes");
+  document.getElementById("pane-tab-transcript").classList.toggle("active", tab === "transcript");
   document.getElementById("pane-live-wrap").hidden = tab !== "live";
   document.getElementById("pane-notes-wrap").hidden = tab !== "notes";
+  document.getElementById("pane-transcript-wrap").hidden = tab !== "transcript";
+  document.getElementById("pane-meta").hidden = tab !== "live";
+  if (tab === "transcript" && !state.txLoadedFor) loadTranscript();
+}
+
+// ---- Transcript tab (recent sessions of the seat, read from events.jsonl) ----
+
+function txTime(ts) {
+  if (!ts) return "";
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+function txSessionLabel(s) {
+  const tickets = s.tickets && s.tickets.length ? ` · ${s.tickets.join(", ")}` : "";
+  return `${txTime(s.ts)} · ${s.model || s.runner || "?"}${tickets}`;
+}
+
+function txClipNote(clipped) {
+  return clipped ? `<div class="tx-clip muted">… truncated</div>` : "";
+}
+
+function txEntryHtml(e) {
+  const time = `<span class="tx-time">${esc(txTime(e.ts))}</span>`;
+  if (e.kind === "tool") {
+    const status = e.output === null ? `<span class="tx-pending">no result</span>` : e.is_error ? `<span class="tx-err">error</span>` : "";
+    const input = e.input ? `<div class="tx-label">input</div><pre class="tx-pre">${esc(e.input)}</pre>${txClipNote(e.input_clipped)}` : "";
+    const output = e.output !== null
+      ? `<div class="tx-label">output</div><pre class="tx-pre${e.is_error ? " tx-pre-err" : ""}">${esc(e.output || "(empty)")}</pre>${txClipNote(e.output_clipped)}`
+      : "";
+    return `<details class="tx-tool${e.is_error ? " is-error" : ""}">
+      <summary><span class="tx-tool-name mono">${esc(e.name)}</span><span class="tx-tool-sum">${esc(e.summary)}</span>${status}</summary>
+      <div class="tx-tool-body">${input}${output}</div>
+    </details>`;
+  }
+  const labels = { user: "prompt", assistant: "", thinking: "thinking", system: "system", result: "result" };
+  const text = `<div class="tx-text">${esc(e.text)}</div>${txClipNote(e.clipped)}`;
+  if (e.kind === "assistant") {
+    return `<div class="tx-msg tx-assistant">${text}${time}</div>`;
+  }
+  const open = e.kind === "user" && (e.text || "").length < 400 ? " open" : "";
+  return `<details class="tx-msg tx-${esc(e.kind)}"${open}>
+    <summary><span class="tx-kind">${esc(labels[e.kind] || e.kind)}</span><span class="tx-peek">${esc((e.text || "").slice(0, 140))}</span>${time}</summary>
+    ${text}
+  </details>`;
+}
+
+async function loadTranscript(session) {
+  const seat = state.paneSeat;
+  if (!seat) return;
+  const list = document.getElementById("tx-list");
+  const select = document.getElementById("tx-session");
+  const req = ++state.txReq;
+  list.innerHTML = `<div class="muted tx-empty">Loading transcript…</div>`;
+  const qs = session ? `?session=${encodeURIComponent(session)}` : "";
+  let data;
+  try {
+    const res = await fetch(`./api/transcript/${encodeURIComponent(seat)}${qs}`, { cache: "no-store" });
+    data = await res.json();
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  } catch (err) {
+    if (req === state.txReq) list.innerHTML = `<div class="tx-empty tx-err">Couldn't load transcript: ${esc(err.message)}</div>`;
+    return;
+  }
+  if (req !== state.txReq || seat !== state.paneSeat) return;
+  state.txLoadedFor = `${seat}|${data.session || ""}`;
+
+  select.innerHTML = data.sessions
+    .map((s) => `<option value="${esc(s.session)}"${s.session === data.session ? " selected" : ""}>${esc(txSessionLabel(s))}</option>`)
+    .join("");
+  select.disabled = data.sessions.length === 0;
+
+  if (!data.sessions.length) {
+    list.innerHTML = `<div class="muted tx-empty">No recorded sessions for ${esc(seat)}.</div>`;
+    return;
+  }
+  if (data.error) {
+    list.innerHTML = `<div class="muted tx-empty">${esc(data.error)}</div>`;
+    return;
+  }
+  const head = data.omitted ? `<div class="muted tx-empty">${data.omitted} earlier entries not shown.</div>` : "";
+  const body = data.entries.length ? data.entries.map(txEntryHtml).join("") : `<div class="muted tx-empty">Transcript is empty.</div>`;
+  list.innerHTML = head + body;
+  const wrap = document.getElementById("pane-transcript-wrap");
+  wrap.scrollTop = wrap.scrollHeight;
 }
 
 function closePaneModal() {
@@ -1018,6 +1110,9 @@ function init() {
   document.getElementById("pane-close").addEventListener("click", closePaneModal);
   document.getElementById("pane-tab-live").addEventListener("click", () => setPaneTab("live"));
   document.getElementById("pane-tab-notes").addEventListener("click", () => setPaneTab("notes"));
+  document.getElementById("pane-tab-transcript").addEventListener("click", () => setPaneTab("transcript"));
+  document.getElementById("tx-session").addEventListener("change", (e) => loadTranscript(e.target.value));
+  document.getElementById("tx-reload").addEventListener("click", () => loadTranscript(document.getElementById("tx-session").value || undefined));
   document.getElementById("pane-live-wrap").addEventListener("scroll", onPaneLiveScroll, { passive: true });
 
   document.getElementById("shot-close").addEventListener("click", closeShotModal);
