@@ -561,6 +561,15 @@ button {
   align-items: center;
 }
 
+.blocked-spec {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
 .blocked-question {
   background: var(--surface-2);
   border-left: 3px solid var(--warn);

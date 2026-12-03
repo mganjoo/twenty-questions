@@ -396,6 +396,19 @@ esac
         # Verify no ticket was created by any rejected request
         self.assertFalse((self.root / "factory" / "state" / "tickets" / "inbox" / "0099-new-idea.md").exists())
 
+    def test_awake_worker_without_ticket_is_stale_when_silent(self) -> None:
+        # Remove doing/ ticket so opus-neon holds no ticket, but simulate an awake hung pane.
+        for p in (self.root / "factory" / "state" / "tickets" / "doing").glob("*.md"):
+            p.unlink()
+        self.monitor.live_tmux_windows = lambda: {"opus-neon"}  # type: ignore[method-assign]
+        with urlopen(self._url("/personal/apps/factory/api/overview")) as resp:
+            data = json.loads(resp.read())
+        neon = next(c for c in data["crew"] if c["name"] == "opus-neon")
+        self.assertTrue(neon["awake"])
+        self.assertIsNone(neon["active_ticket"])
+        self.assertTrue(neon["stale"])
+        self.assertIn("opus-neon", data["castellan"]["stale_workers"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -193,10 +193,11 @@ cmd_status() {
   local name class runner model
   while read -r name class runner model _; do
     [[ -z "$name" || "$name" == \#* ]] && continue
-    local age holding="" flag=""; age=$(transcript_age "$name")
+    local age holding="" flag="" awake=""; age=$(transcript_age "$name")
+    grep -qx "$name" <<<"$live" && awake=1
     holding=$(grep -l "^assignee: $name$" "$T"/doing/*.md 2>/dev/null | head -1 || true)
-    [[ -n "$holding" && -n "$age" && "$age" -ge "$STALE_MIN" ]] && flag=" STALE"
-    printf '  %-13s %-6s %-6s %-18s %-6s %s%s\n' "$name" "$class" "$runner" "$model" "$(grep -qx "$name" <<<"$live" && echo awake || echo asleep)" \
+    [[ ( -n "$holding" || -n "$awake" ) && -n "$age" && "$age" -ge "$STALE_MIN" ]] && flag=" STALE"
+    printf '  %-13s %-6s %-6s %-18s %-6s %s%s\n' "$name" "$class" "$runner" "$model" "$([[ -n "$awake" ]] && echo awake || echo asleep)" \
       "${age:+last active ${age}m ago}${holding:+, on $(tid "$holding")}" "$flag"
   done <"$F/pool.txt"
 }
@@ -303,15 +304,15 @@ cmd_ensure() { # start whatever in the roster (mayor + pool.txt) isn't running; 
 }
 _ensure() {
   local live name class runner model age; live=$(running)
-  # An awake session that has work but has been silent for STALE_MIN is hung (or idling at its
-  # prompt): close it, and the passes below wake it fresh. Tickets, branches and notebooks carry
-  # the state. A worker has work if it holds a ticket; the mayor if inbox/ or review/ has any.
+  # An awake session that has been silent for STALE_MIN is hung (at startup, mid-ticket, or idling
+  # at its prompt): close it, and the passes below wake it fresh if there's work. Tickets, branches
+  # and notebooks carry the state. For the mayor, only restart when inbox/ or review/ has work.
   while read -r name class runner model _; do
     [[ -z "$name" || "$name" == \#* ]] && continue
     grep -qx "$name" <<<"$live" || continue
     if [[ "$name" == mayor ]]; then
       compgen -G "$T/inbox/*.md" >/dev/null || compgen -G "$T/review/*.md" >/dev/null || continue
-    else grep -q "^assignee: $name$" "$T"/doing/*.md 2>/dev/null || continue; fi
+    fi
     age=$(transcript_age "$name")
     if [[ -n "$age" && "$age" -ge "$STALE_MIN" ]]; then
       tmux kill-window -t "$SESSION:$name"; ev restarted worker="$name" reason="silent ${age}m"

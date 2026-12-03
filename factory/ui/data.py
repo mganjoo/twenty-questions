@@ -1008,7 +1008,7 @@ class FactoryMonitor:
             age_min = self.transcript_age_minutes(name, last_spawn)
             holding = doing_by_assignee.get(name)
             if member["is_mayor"]:
-                has_work = mayor_has_work
+                stale_eligible = mayor_has_work
                 active_ticket = (
                     {
                         "id": "queue",
@@ -1018,12 +1018,14 @@ class FactoryMonitor:
                     else None
                 )
             else:
-                has_work = holding is not None
+                # Workers sleep as soon as there is nothing to claim, so any awake worker
+                # silent for STALE_MIN is hung (at startup, mid-ticket, or idling at prompt).
+                stale_eligible = True
                 active_ticket = (
                     {"id": holding["id"], "title": holding["title"]} if holding else None
                 )
 
-            stale = bool(awake and has_work and age_min is not None and age_min >= STALE_MIN)
+            stale = bool(awake and stale_eligible and age_min is not None and age_min >= STALE_MIN)
             if stale:
                 stale_names.append(name)
 

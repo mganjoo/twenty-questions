@@ -173,7 +173,15 @@ function renderCastellan(cast) {
 
 // ---- Render: Action-Needed Blocked Cards ----
 
-function renderBlocked(tickets) {
+function snapshotOpenDetails(root = document) {
+  const open = new Set();
+  root.querySelectorAll("details.ticket-details[data-details-key][open]").forEach((el) => {
+    open.add(el.dataset.detailsKey);
+  });
+  return open;
+}
+
+function renderBlocked(tickets, openDetails = snapshotOpenDetails()) {
   const sec = document.getElementById("blocked-section");
   const list = document.getElementById("blocked-list");
   const badge = document.getElementById("blocked-count");
@@ -196,6 +204,9 @@ function renderBlocked(tickets) {
   list.innerHTML = tickets
     .map((t) => {
       const q = t.question || "Blocked — see Thread below.";
+      const specHtml = t.spec
+        ? `<div class="blocked-spec"><div class="sub-label">Spec</div><pre class="prose-pre">${esc(t.spec)}</pre></div>`
+        : "";
       const rec = t.recommendation
         ? `<div class="blocked-rec"><strong>Mayor recommendation:</strong> ${esc(t.recommendation)}</div>`
         : "";
@@ -211,6 +222,7 @@ function renderBlocked(tickets) {
             <span class="pill pill-warn">blocked</span>
           </div>
         </div>
+        ${specHtml}
         <div class="blocked-question">${esc(q)}</div>
         ${rec}
         <form class="reply-form" data-reply-form="${esc(t.id)}">
@@ -226,7 +238,7 @@ function renderBlocked(tickets) {
           </div>
           <div class="form-error" data-reply-error="${esc(t.id)}" hidden></div>
         </form>
-        ${renderTicketDetails(t)}
+        ${renderTicketDetails(t, { open: openDetails.has(t.id), omitSpec: Boolean(t.spec) })}
       </article>`;
     })
     .join("");
@@ -329,9 +341,9 @@ function renderCrew(crew) {
 
 // ---- Render: Ticket Details Accordion ----
 
-function renderTicketDetails(t) {
+function renderTicketDetails(t, { open = false, omitSpec = false } = {}) {
   const parts = [];
-  if (t.spec) {
+  if (t.spec && !omitSpec) {
     parts.push(`<div><div class="sub-label">Spec</div><pre class="prose-pre">${esc(t.spec)}</pre></div>`);
   }
   if (t.acceptance) {
@@ -356,7 +368,7 @@ function renderTicketDetails(t) {
     parts.push(`<div><div class="sub-label">Thread (${t.thread.length})</div><div class="thread-list">${thHtml}</div></div>`);
   }
   if (!parts.length) return "";
-  return `<details class="ticket-details">
+  return `<details class="ticket-details" data-details-key="${esc(t.id)}"${open ? " open" : ""}>
     <summary>Details (${t.thread?.length || 0} thread · ${t.worklog?.length || 0} log)</summary>
     <div class="ticket-body-grid">${parts.join("")}</div>
   </details>`;
@@ -383,7 +395,7 @@ function renderTouches(touches) {
 
 // ---- Render: Queue View ----
 
-function renderQueue(tickets, counts) {
+function renderQueue(tickets, counts, openDetails = snapshotOpenDetails()) {
   // Compact queue count pills
   const qc = document.getElementById("queue-counts");
   const pillOrder = [
@@ -419,7 +431,7 @@ function renderQueue(tickets, counts) {
         ${t.diff_stat ? `<div><div class="sub-label">git diff --stat main...t/${esc(t.id)}</div><pre class="diff-block">${esc(t.diff_stat)}</pre></div>` : ""}
         ${t.merge_out ? `<div><div class="sub-label" style="color:#fca5a5">merge-${esc(t.id)}.out</div><pre class="merge-out-block">${esc(t.merge_out)}</pre></div>` : ""}
         ${renderInlineShots(t)}
-        ${renderTicketDetails(t)}
+        ${renderTicketDetails(t, { open: openDetails.has(t.id) })}
       </article>`
     )
     .join("");
@@ -445,7 +457,7 @@ function renderQueue(tickets, counts) {
         </div>
         ${renderTouches(t.touches)}
         ${renderInlineShots(t)}
-        ${renderTicketDetails(t)}
+        ${renderTicketDetails(t, { open: openDetails.has(t.id) })}
       </article>`
     )
     .join("");
@@ -475,7 +487,7 @@ function renderQueue(tickets, counts) {
           </div>
         </div>
         ${renderTouches(t.touches)}
-        ${renderTicketDetails(t)}
+        ${renderTicketDetails(t, { open: openDetails.has(t.id) })}
       </article>`;
     })
     .join("");
@@ -495,7 +507,7 @@ function renderQueue(tickets, counts) {
           </div>
           <span class="pill pill-violet">awaiting triage</span>
         </div>
-        ${renderTicketDetails(t)}
+        ${renderTicketDetails(t, { open: openDetails.has(t.id) })}
       </article>`
     )
     .join("");
@@ -518,7 +530,7 @@ function renderQueue(tickets, counts) {
             <span class="pill pill-muted">draft</span>
           </div>
         </div>
-        ${renderTicketDetails(t)}
+        ${renderTicketDetails(t, { open: openDetails.has(t.id) })}
       </article>`
     )
     .join("");
@@ -552,7 +564,7 @@ function renderQueue(tickets, counts) {
             ${shotBtn}
           </div>
         </div>
-        ${renderTicketDetails(t)}
+        ${renderTicketDetails(t, { open: openDetails.has(t.id) })}
       </article>`;
     })
     .join("");
@@ -929,10 +941,11 @@ async function refreshOverview({ manual = false } = {}) {
     const data = await res.json();
     state.data = data;
 
+    const openDetails = snapshotOpenDetails();
     renderCastellan(data.castellan);
-    renderBlocked(data.tickets.blocked || []);
+    renderBlocked(data.tickets.blocked || [], openDetails);
     renderCrew(data.crew || []);
-    renderQueue(data.tickets, data.counts || {});
+    renderQueue(data.tickets, data.counts || {}, openDetails);
     renderGallery(data.gallery || []);
     renderDigest(data.worklog_digest || []);
     renderScorecard(data.scorecard || {});
