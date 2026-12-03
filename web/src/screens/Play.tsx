@@ -2,17 +2,17 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useReducer, useRef, useState } from "react";
 import { fetchArticle, searchArticles, type SearchHit } from "../../../src/engine/wiki";
 import { signIn, signInTo, signOut, useAuth, useConnectError } from "../lib/auth";
-import { classify, classifyHits, fetchStats, freeStatus, statsLine, isFreePair, modelName, type Pair, type StatsPart } from "../lib/clients";
+import { FREE_PAIR, classify, classifyHits, fetchStats, freeStatus, statsLine, isFreePair, modelName, type Pair, type StatsPart } from "../lib/clients";
 import { keyNote, keyWorks, pickerState, type FreeStatus, type KeyNote } from "../lib/picker";
-import { emptyWatch, endLabel, fetchGame, finishedWatch, liveTurns, recapView, resumeGame, startGame, watchGame, watchReducer } from "../lib/watch";
+import { emptyWatch, endLabel, fetchGame, finishedWatch, giveUpGame, liveTurns, recapView, resumeGame, startGame, startHumanGame, submitHumanTurn, turnsShown, watchGame, watchReducer, type Asked } from "../lib/watch";
 import { Confetti, Link, Thinking, categoryColor } from "../ui";
-import { EndCard, ReportError, SecretPill, Turn, WatchHeader } from "../convo";
+import { EndCard, MysteryPill, ReportError, SecretPill, Turn, WatchHeader } from "../convo";
 import type { Category } from "../../../src/engine/types";
 import type { GameView, PauseReason } from "../../../src/server/events";
 import { Home } from "./Home";
 import { WHY_NO_MATCH, hitsView, searchPlaceholder } from "../lib/categories";
 import { ModelPicker } from "./ModelPicker";
-import { homeUrl, pairHome, parseHome, type HomeState } from "../lib/homeRoute";
+import { homeUrl, pairHome, parseHome, type HomeMode, type HomeState } from "../lib/homeRoute";
 import { navigate } from "../lib/nav";
 
 /** The "No … match" line, with a Why? that expands inline. Remounted (collapsed) on each new query. */
@@ -43,26 +43,32 @@ type Secret = { title: string; thumbnail?: string; category: Category };
 const SEARCH_LIMIT = 8;
 
 function Pick({
+  mode,
+  onMode,
   category,
   q,
   onCategory,
   onQ,
   onPick,
+  onStartHuman,
   pair,
   onPair,
   free,
 }: {
+  mode: HomeMode;
+  onMode: (m: HomeMode) => void;
   category: Category | null;
   q: string;
   onCategory: (c: Category | null) => void;
   onQ: (q: string) => void;
   onPick: (s: Secret) => void;
+  onStartHuman: (id: string) => void;
   pair: Pair;
   onPair: (p: Pair) => void;
   free: FreeStatus | null;
 }) {
   const auth = useAuth();
-  const { beside, locked } = pickerState(keyWorks(auth), pair, free);
+  const { beside, locked } = pickerState(keyWorks(auth), pair, free, mode);
   const note = keyNote(auth, useConnectError(), beside);
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [searchedFor, setSearchedFor] = useState("");
@@ -70,13 +76,20 @@ function Pick({
   const [cats, setCats] = useState<Record<string, Category | null>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [nope, setNope] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [startError, setStartError] = useState<string | null>(null);
   const box = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (category) box.current?.focus({ preventScroll: true });
-  }, [category]);
+    setStartError(null);
+  }, [mode, category, pair.answerer]);
 
   useEffect(() => {
+    if (mode === "ai" && category) box.current?.focus({ preventScroll: true });
+  }, [mode, category]);
+
+  useEffect(() => {
+    if (mode !== "ai") return;
     let live = true;
     if (!q.trim()) {
       setHits([]);
@@ -100,7 +113,7 @@ function Pick({
       live = false;
       clearTimeout(t);
     };
-  }, [q]);
+  }, [mode, q]);
 
   async function choose(h: SearchHit) {
     if (busy || !category) return;
@@ -123,7 +136,17 @@ function Pick({
     }
   }
 
-  const view = category && !locked ? hitsView({ category, q, searchedFor, hits, cats, failed }) : { kind: "none" as const };
+  async function beginHuman() {
+    if (!category || locked || starting) return;
+    setStarting(true);
+    setStartError(null);
+    const r = await startHumanGame(category, pair.answerer);
+    setStarting(false);
+    if ("id" in r) onStartHuman(r.id);
+    else setStartError(r.message);
+  }
+
+  const view = mode === "ai" && category && !locked ? hitsView({ category, q, searchedFor, hits, cats, failed }) : { kind: "none" as const };
   const results =
     view.kind === "rows" ? (
       <div className="hits">
@@ -163,8 +186,8 @@ function Pick({
     ) : null;
 
   return (
-    <Home picked={category} onPick={onCategory} searching={!!q.trim() && !locked}>
-      {category && (
+    <Home mode={mode} onMode={onMode} picked={category} onPick={onCategory} searching={mode === "ai" && !!q.trim() && !locked}>
+      {category && mode === "ai" && (
         <>
           <input
             ref={box}
@@ -177,6 +200,18 @@ function Pick({
           <ModelPicker pair={pair} onPair={onPair} free={free} beside={beside} onConnect={signIn} />
           {note && <p className={`key-note ${KEY_NOTES[note].bad ? "bad" : ""}`}>{KEY_NOTES[note].text}</p>}
           {results}
+        </>
+      )}
+      {category && mode === "human" && (
+        <>
+          <ModelPicker mode="human" pair={pair} onPair={onPair} free={free} beside={beside} onConnect={signIn} />
+          {note && <p className={`key-note ${KEY_NOTES[note].bad ? "bad" : ""}`}>{KEY_NOTES[note].text}</p>}
+          <div className="cta-row human-start">
+            <button type="button" className="btn primary" disabled={locked || starting} onClick={beginHuman}>
+              Start
+            </button>
+          </div>
+          {startError && <div className="start-error">{startError}</div>}
         </>
       )}
     </Home>
@@ -291,11 +326,167 @@ function Paused({ id, reason, resume }: { id: string; reason: PauseReason; resum
   );
 }
 
+const SendArrow = () => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M12 19V5" />
+    <path d="M5 12l7-7 7 7" />
+  </svg>
+);
+
+const KEY_TURN_ERRORS = new Set(["needs_key", "key_invalid", "key_out_of_credit"]);
+
+function Composer({
+  id,
+  sending,
+  error,
+  onSend,
+  onGiveUp,
+}: {
+  id: string;
+  sending: boolean;
+  error: { code: string; message: string } | null;
+  onSend: (kind: "question" | "guess", text: string) => Promise<{ ok: boolean; wrongGuess?: boolean }>;
+  onGiveUp: () => Promise<void>;
+}) {
+  const [kind, setKind] = useState<"question" | "guess">("question");
+  const [text, setText] = useState("");
+  const [confirming, setConfirming] = useState(false);
+  const [givingUp, setGivingUp] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const wasSending = useRef(false);
+
+  useEffect(() => {
+    inputRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  useEffect(() => {
+    if (wasSending.current && !sending) {
+      inputRef.current?.focus({ preventScroll: true });
+    }
+    wasSending.current = sending;
+  }, [sending]);
+
+  const busy = sending || givingUp;
+  const trimmed = text.trim();
+
+  async function submit(e?: React.FormEvent) {
+    e?.preventDefault();
+    if (busy || !trimmed) return;
+    setConfirming(false);
+    const r = await onSend(kind, trimmed);
+    if (r.ok) {
+      setText("");
+      if (r.wrongGuess) setKind("question");
+    }
+  }
+
+  async function doGiveUp() {
+    if (busy) return;
+    setGivingUp(true);
+    await onGiveUp();
+    setGivingUp(false);
+    setConfirming(false);
+  }
+
+  const switchKind = (next: "question" | "guess") => {
+    setKind(next);
+    inputRef.current?.focus({ preventScroll: true });
+  };
+
+  const isKeyErr = !!error && KEY_TURN_ERRORS.has(error.code);
+  const canRetry = !!error && (error.code === "unavailable" || error.code === "error") && !!trimmed;
+
+  return (
+    <div className="composer-wrap">
+      <form className={`composer ${kind === "guess" ? "guess" : ""} ${busy ? "busy" : ""}`} onSubmit={submit}>
+        <div className="composer-mode" role="group" aria-label="Turn type">
+          {(["question", "guess"] as const).map((m) => {
+            const active = kind === m;
+            return (
+              <button
+                key={m}
+                type="button"
+                aria-pressed={active}
+                disabled={busy}
+                className={`composer-mode-btn ${active ? "on" : ""} ${m === "guess" ? "is-guess" : ""}`}
+                onClick={() => switchKind(m)}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="composer-pill"
+                    className={`composer-pill ${m === "guess" ? "is-guess" : ""}`}
+                    transition={{ type: "spring", stiffness: 460, damping: 34 }}
+                  />
+                )}
+                <span className="composer-mode-label">{m === "question" ? "Ask" : "Guess"}</span>
+              </button>
+            );
+          })}
+        </div>
+        <input
+          ref={inputRef}
+          type="text"
+          className="composer-input"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder={kind === "question" ? "Ask a yes/no question…" : "Guess what it is…"}
+          maxLength={300}
+          disabled={busy}
+          autoComplete="off"
+          enterKeyHint="send"
+        />
+        <button
+          type="submit"
+          className={`composer-send ${kind === "guess" ? "is-guess" : ""}`}
+          disabled={busy || !trimmed}
+          aria-label={kind === "question" ? "Ask question" : "Submit guess"}
+        >
+          <SendArrow />
+        </button>
+      </form>
+      {error && (
+        <div className="composer-err rise">
+          <p className={isKeyErr ? "key-note" : "start-error"}>{error.message}</p>
+          {isKeyErr && (
+            <button type="button" className="connect" onClick={() => signInTo(`/game/${id}`)}>
+              Connect OpenRouter
+            </button>
+          )}
+          {canRetry && (
+            <button type="button" className="btn small" onClick={() => submit()} disabled={busy}>
+              Retry
+            </button>
+          )}
+        </div>
+      )}
+      <div className="give-up-bar">
+        {!confirming ? (
+          <button type="button" className="give-up-link" onClick={() => setConfirming(true)} disabled={busy}>
+            Give up
+          </button>
+        ) : (
+          <div className="give-up-confirm rise">
+            <span>Reveal the secret?</span>
+            <button type="button" className="btn small" onClick={() => setConfirming(false)} disabled={busy}>
+              Cancel
+            </button>
+            <button type="button" className="btn small danger" onClick={doGiveUp} disabled={busy}>
+              Give up
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function Watch({ id, view, back }: { id: string; view: GameView; back: boolean }) {
   // A finished game shows whole, as the end of a live one leaves it.
   const finished = view.status === "finished" ? view.result : null;
   const [s, dispatch] = useReducer(watchReducer, finished, (r) => (r ? finishedWatch(r) : emptyWatch()));
   const [lost, setLost] = useState(false);
+  const [pending, setPending] = useState<Asked | null>(null);
+  const [turnError, setTurnError] = useState<{ code: string; message: string } | null>(null);
   const works = keyWorks(useAuth());
   // Back from reconnecting with a fresh key: carry on once without another click.
   const autoResume = useRef(back);
@@ -309,30 +500,78 @@ function Watch({ id, view, back }: { id: string; view: GameView; back: boolean }
   useEffect(() => (finished ? undefined : watchGame(id, dispatch, () => setLost(true))), [id, finished]);
   useEffect(() => {
     if (!finished) bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [s.events.length, s.thinking, s.asked, s.result, s.paused, finished]);
+  }, [s.events.length, s.thinking, s.asked, pending, s.result, s.paused, finished]);
 
+  const isHuman = (view.status === "live" && view.mode === "human") || s.start?.mode === "human" || s.start?.guesser === "human";
   const end = s.result ? endLabel(s.result) : lost ? { text: "Game over", win: false } : null;
   const won = s.result?.outcome === "won";
-  const turns = liveTurns(s, !!end);
-  const recap = recapView(s);
-  const title = s.start?.title;
+  const turns = liveTurns(s, !!end, pending);
+  const recap = isHuman ? undefined : recapView(s);
+  const title = s.result?.target.title ?? s.start?.title;
+  const canPlay = view.status === "live" && !!view.canPlay && !end && !!s.start;
+
+  async function onSend(kind: "question" | "guess", text: string): Promise<{ ok: boolean; wrongGuess?: boolean }> {
+    const turn = turnsShown(s.events) + 1;
+    setTurnError(null);
+    setPending({ turn, kind, text });
+    const r = await submitHumanTurn(id, kind, text);
+    setPending(null);
+    if ("event" in r) {
+      dispatch(r.event);
+      if (r.result) dispatch({ type: "result", result: r.result });
+      return { ok: true, wrongGuess: r.event.type === "guess" && !r.event.correct };
+    }
+    dispatch({ type: "clear_pending" });
+    setTurnError({ code: r.error, message: r.message });
+    return { ok: false };
+  }
+
+  async function onGiveUp() {
+    setTurnError(null);
+    const r = await giveUpGame(id);
+    if ("result" in r) {
+      dispatch({ type: "result", result: r.result });
+    } else {
+      setTurnError({ code: r.error, message: r.message });
+    }
+  }
+
   return (
     <div className="watch">
-      <WatchHeader guesser={s.start ? modelName(s.start.guesser) : "\u00a0"} answerer={s.start ? modelName(s.start.answerer) : "\u00a0"} turns={turns} result={s.result} secret={title ? <SecretPill title={title} /> : null} />
+      <WatchHeader
+        guesser={s.start ? modelName(s.start.guesser) : "\u00a0"}
+        answerer={s.start ? modelName(s.start.answerer) : "\u00a0"}
+        turns={turns}
+        result={s.result}
+        secret={
+          title ? (
+            <SecretPill title={title} category={isHuman && s.start ? s.start.category : undefined} />
+          ) : isHuman && s.start ? (
+            <MysteryPill category={s.start.category} />
+          ) : null
+        }
+      />
       <div className="convo">
         {turns.map((t) => (
           <Turn key={t.turn} t={t} />
         ))}
       </div>
+      {canPlay && <Composer id={id} sending={!!pending} error={turnError} onSend={onSend} onGiveUp={onGiveUp} />}
       {!end && s.paused && view.status === "live" && <Paused id={id} reason={s.paused} resume={view.resume} />}
       {end && (
-        <EndCard win={end.win} text={end.text} title={title ?? ""} recap={recap === undefined ? undefined : { by: modelName(s.result!.guesser), text: recap }}>
+        <EndCard
+          win={end.win}
+          text={end.text}
+          title={title ?? ""}
+          showWinTitle={isHuman}
+          recap={recap === undefined ? undefined : { by: modelName(s.result!.guesser), text: recap }}
+        >
           <Link className="btn primary" href={s.start ? pairHome(s.start.guesser, s.start.answerer) : "/"}>
             Again
           </Link>
         </EndCard>
       )}
-      {s.start && <ReportError gameId={id} turns={turns} />}
+      {s.start && (!isHuman || !!end) && <ReportError gameId={id} turns={turns} />}
       {won && !finished && <Confetti />}
       <div ref={bottom} />
     </div>
@@ -371,15 +610,16 @@ export function Play({ route }: { route: string }) {
   const to = (next: Partial<HomeState>, push: boolean) => navigate(homeUrl({ ...home, ...next }), { replace: !push });
   // Pictures of articles picked from search, so Setup needn't look them up again.
   const thumbs = useRef(new Map<string, string>());
-  const secret: Secret | null = home.category && home.title ? { title: home.title, category: home.category, thumbnail: thumbs.current.get(home.title) } : null;
+  const secret: Secret | null = home.mode === "ai" && home.category && home.title ? { title: home.title, category: home.category, thumbnail: thumbs.current.get(home.title) } : null;
   const auth = useAuth();
   const connected = !!keyWorks(auth);
   const { pair } = home;
   const busy = !!secret;
-  // An out-of-credit key would pay for the free pair too and stall at once; drop it.
+  const isFree = home.mode === "human" ? pair.answerer === FREE_PAIR.answerer : isFreePair(pair);
+  // An out-of-credit key would pay for the free option too and stall at once; drop it.
   useEffect(() => {
-    if (auth?.error === "key_out_of_credit" && isFreePair(pair) && !busy) signOut();
-  }, [auth, pair, busy]);
+    if (auth?.error === "key_out_of_credit" && isFree && !busy) signOut();
+  }, [auth, isFree, busy]);
   const [free, setFree] = useState<FreeStatus | null>(null);
   // Refresh on the way back to Home so the count reflects the round just played.
   useEffect(() => {
@@ -390,6 +630,8 @@ export function Play({ route }: { route: string }) {
     <div>
       {!secret && (
         <Pick
+          mode={home.mode}
+          onMode={(mode) => to({ mode, q: "", title: null }, true)}
           category={home.category}
           q={home.q}
           onCategory={(category) => to({ category, q: "", title: null }, true)}
@@ -398,6 +640,7 @@ export function Play({ route }: { route: string }) {
             if (s.thumbnail) thumbs.current.set(s.title, s.thumbnail);
             to({ title: s.title }, true);
           }}
+          onStartHuman={(id) => navigate(`/game/${id}`)}
           pair={pair}
           onPair={(p) => to({ pair: p }, false)}
           free={free}

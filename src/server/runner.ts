@@ -6,12 +6,29 @@ import { JevJudge } from "../engine/judge";
 import { type ChatClient, type ChatRequest, InfraError, KeyError, type RetryInfo, UnavailableError } from "../engine/chat";
 import { writeNote } from "../engine/notes";
 import { wantsRecap, writeRecap } from "../engine/recap";
+import { MAX_TURNS } from "../engine/rules";
 import { firstParagraph } from "../engine/wiki";
-import { type Category, type GameEvent, type GameResult, type QuestionEvent, type Side, type Transcript, type Usage, addUsage, emptyUsage } from "../engine/types";
-import type { NoteEvent, PauseReason, StreamEvent } from "./events";
+import { type Category, type GameEvent, type GameResult, type GuessEvent, type QuestionEvent, type Side, type Transcript, type Usage, addUsage, emptyUsage } from "../engine/types";
+import type { GameMode, NoteEvent, PauseReason, StreamEvent } from "./events";
 import type { ReportSource } from "./feedback";
 
 type Awaitable<T> = T | Promise<T>;
+
+const b64url = (bytes: ArrayBuffer | Uint8Array) =>
+  btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+export const randomPlayToken = () => b64url(crypto.getRandomValues(new Uint8Array(32)));
+
+export async function hashPlayToken(token: string): Promise<string> {
+  return b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)));
+}
+
+function timingSafeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
 
 export interface GameConfig {
   id: string;
@@ -23,6 +40,10 @@ export interface GameConfig {
   revealCategory: boolean;
   guesser: string;
   answerer: string;
+  // "human" when a human player is guessing turn-by-turn; omitted or "ai" for AI vs AI.
+  mode?: GameMode;
+  // SHA-256 hash of the per-game `tq_human` cookie token, for human games.
+  playTokenHash?: string;
   // Who pays for the model calls: the site's key (capped) or the player's own
   // OpenRouter key. The player's key is never part of the config; the Durable
   // Object holds it in memory while the game plays.
@@ -65,7 +86,8 @@ export interface RunnerStore {
 // pending → running → done, or running → paused (the player's key stopped
 // working, or a model stayed unavailable) → resuming (the player asked to carry
 // on, with a new or topped-up key on their own games) → running.
-type Status = "pending" | "running" | "paused" | "resuming" | "done";
+// Human-guesser games stay in `human` until won, out of turns, or given up.
+type Status = "pending" | "running" | "paused" | "resuming" | "human" | "done";
 
 // Everything needed to carry on a paused game, minus the key.
 interface Paused {
@@ -78,10 +100,63 @@ interface Paused {
   notes?: Usage;
 }
 
+// Persisted across turns of an interactive human-guesser game.
+interface HumanState {
+  turn: number;
+  startedAt: number;
+  answerer?: AnswererSnapshot;
+  judge: Usage;
+  events: GameEvent[];
+}
+
+export interface HumanTurnInput {
+  kind: "question" | "guess";
+  text: string;
+  playToken?: string;
+}
+
+export type TurnErrorCode =
+  | "not_found"
+  | "not_human"
+  | "forbidden"
+  | "finished"
+  | "busy"
+  | "needs_key"
+  | "key_invalid"
+  | "key_out_of_credit"
+  | "budget"
+  | "unavailable"
+  | "error";
+
+export type TurnResult =
+  | { ok: true; event: QuestionEvent | GuessEvent; result?: GameResult }
+  | { ok: false; code: TurnErrorCode; message: string };
+
+export type GiveUpResult =
+  | { ok: true; result: GameResult }
+  | { ok: false; code: "not_found" | "not_human" | "forbidden" | "finished" | "busy"; message: string };
+
 export const PAUSE_MS = 60 * 60_000;
 const GAME_TIMEOUT_MS = 12 * 60_000;
+const TURN_TIMEOUT_MS = 90_000;
 const HEARTBEAT_MS = 15_000;
 const eventKey = (seq: number) => `e:${String(seq).padStart(5, "0")}`;
+
+// Strip answerer reasoning and bash tool output (which quote /article.md) from
+// live human-game events so the secret can never leak via SSE or turn responses.
+function sanitizeLiveQuestion(e: QuestionEvent): QuestionEvent {
+  return {
+    type: "question",
+    turn: e.turn,
+    question: e.question,
+    answer: e.answer,
+    reason: "",
+    rejectedReplies: [],
+    commands: [],
+    cited: [],
+    citedUnseen: [],
+  };
+}
 
 type CallSide = Side | "notes" | "recap";
 interface CallHooks {
@@ -157,17 +232,34 @@ export class GameRun {
   private events: StreamEvent[] = [];
   private loaded: Promise<void> | null = null;
   private writes: Promise<void>[] = [];
-  private subs = new Set<(seq: number, e: StreamEvent) => void>();
+  private subs = new Set<(seq: number | null, e: StreamEvent) => void>();
   private running = false;
+  private turnInFlight = false;
 
   constructor(
     private readonly store: RunnerStore,
     private readonly archive?: Archive,
   ) {}
 
-  async init(config: GameConfig): Promise<void> {
+  async init(config: GameConfig, now = Date.now): Promise<void> {
     if (await this.store.get("config")) throw new Error(`game ${config.id} already exists`);
     await this.store.put("config", config);
+    if (config.mode === "human") {
+      await this.store.put("status", "human" satisfies Status);
+      await this.store.put("human", { turn: 0, startedAt: now(), judge: emptyUsage(), events: [] } satisfies HumanState);
+      this.emit({
+        type: "start",
+        id: config.id,
+        category: config.category,
+        revealCategory: config.revealCategory,
+        guesser: config.guesser,
+        answerer: config.answerer,
+        mode: "human",
+      });
+      await Promise.all(this.writes);
+      this.writes = [];
+      return;
+    }
     await this.store.put("status", "pending" satisfies Status);
   }
 
@@ -185,20 +277,34 @@ export class GameRun {
     for (const s of this.subs) s(seq, e);
   }
 
+  // Live-only event (e.g. human-turn thinking/retrying): broadcast to active
+  // SSE subscribers without persisting or advancing Last-Event-ID.
+  private broadcast(e: StreamEvent) {
+    for (const s of this.subs) s(null, e);
+  }
+
+  private async verifyPlayToken(config: GameConfig, playToken?: string): Promise<boolean> {
+    if (!config.playTokenHash || !playToken) return false;
+    return timingSafeEqual(await hashPlayToken(playToken), config.playTokenHash);
+  }
+
   private async finish(config: GameConfig, result: GameResult, recap?: Recapper, transcript?: Transcript) {
     // The full reason goes to the Worker log; the public one may be cut short.
-    if (result.outcome === "error" || result.outcome === "forfeit")
+    const gaveUp = result.guesser === "human" && result.outcome === "forfeit" && result.reason === "gave up";
+    if ((result.outcome === "error" || result.outcome === "forfeit") && !gaveUp)
       console.error("game ended", { game: config.id, outcome: result.outcome, forfeitBy: result.forfeitBy, turn: result.turnsUsed, guesser: config.guesser, answerer: config.answerer, reason: result.reason });
     result = this.withNotes(this.redact(config, result));
     const recapping = !!recap && wantsRecap(result);
     this.emit({ type: "result", result, ...(recapping ? { recap: "pending" as const } : {}) });
     await Promise.all(this.writes);
+    this.writes = [];
     await this.store.put("status", "done" satisfies Status);
     if (recapping) {
       const { text, usage } = await recap(result);
       result = { ...result, ...(text ? { recap: text } : {}), ...(usage ? { usage: { ...result.usage, recap: usage } } : {}) };
       this.emit({ type: "recap", ...(text ? { text } : {}) });
       await Promise.all(this.writes);
+      this.writes = [];
       await this.store.put("result", result);
     }
     // After the result is out, so a failed save never changes what the viewer sees.
@@ -222,7 +328,7 @@ export class GameRun {
       const config = await this.store.get<GameConfig>("config");
       const status = await this.store.get<Status>("status");
       await this.load();
-      if (!config || status === "done") return;
+      if (!config || status === "done" || status === "human" || config.mode === "human") return;
       if (status === "running") return void (await this.finish(config, this.abandoned(config, "interrupted")));
       const paused = await this.store.get<Paused>("paused");
       if (status === "paused") {
@@ -418,18 +524,192 @@ export class GameRun {
     };
   }
 
+  // Plays a single turn of an interactive human-guesser game. Serialized per
+  // game; never leaks secret-bearing fields on live events or responses.
+  async playTurn(input: HumanTurnInput, depsFor: (config: GameConfig) => RunDeps | null, now = Date.now): Promise<TurnResult> {
+    const config = await this.store.get<GameConfig>("config");
+    if (!config) return { ok: false, code: "not_found", message: "Game not found." };
+    if (config.mode !== "human") return { ok: false, code: "not_human", message: "That game isn't interactive." };
+    if (!(await this.verifyPlayToken(config, input.playToken))) return { ok: false, code: "forbidden", message: "That game isn't yours." };
+    const status = await this.store.get<Status>("status");
+    if (status === "done") return { ok: false, code: "finished", message: "That game is already over." };
+    if (this.turnInFlight) return { ok: false, code: "busy", message: "Wait for the answer first." };
+
+    let deps: RunDeps | null;
+    try {
+      deps = depsFor(config);
+    } catch (e) {
+      return { ok: false, code: "error", message: (e as Error).message || "Couldn't answer right now." };
+    }
+    if (!deps) return { ok: false, code: "needs_key", message: "Connect OpenRouter to keep playing." };
+
+    this.turnInFlight = true;
+    try {
+      await this.load();
+      const state = (await this.store.get<HumanState>("human")) ?? { turn: 0, startedAt: now(), judge: emptyUsage(), events: [] };
+      if (state.turn >= MAX_TURNS) return { ok: false, code: "finished", message: "That game is already over." };
+      if (deps.budget && !(await deps.budget.budgetLeft())) {
+        return { ok: false, code: "budget", message: "Free games are out of budget for today." };
+      }
+
+      const turn = state.turn + 1;
+      const target = { id: config.title, title: config.title, category: config.category, revid: config.revid, redirects: config.redirects };
+      const signal = AbortSignal.timeout(deps.timeoutMs ?? TURN_TIMEOUT_MS);
+      const hooks: CallHooks = {
+        retrying: (side, r) => {
+          if (side === "answerer") this.broadcast({ type: "retrying", side: "answerer", turn, attempt: r.attempt, seconds: Math.ceil(r.waitMs / 1000) });
+        },
+        recovered: (side) => {
+          if (side === "answerer") this.broadcast({ type: "thinking", side: "answerer", turn, text: input.text });
+        },
+        gaveUp: (side, model, e) => console.error("model call gave up", { game: config.id, side, turn, model, attempts: e.attempts }),
+      };
+      const answererClient = new MeteredClient(deps.chat, "answerer", deps.callsPerSide, deps.budget, state.answerer?.usage.calls ?? 0, hooks);
+      const answerer = new LlmAnswerer(answererClient, config.answerer, target, config.article, true, signal);
+      if (state.answerer) answerer.restore(state.answerer);
+      const judge = new JevJudge(meteredJev(deps.jev, deps.budget), target, firstParagraph(config.article));
+      judge.usage = structuredClone(state.judge);
+
+      this.broadcast({ type: "thinking", side: input.kind === "question" ? "answerer" : "judge", turn, text: input.text });
+
+      let fullEvent: QuestionEvent | GuessEvent;
+      let liveEvent: QuestionEvent | GuessEvent;
+      let won = false;
+
+      if (input.kind === "question") {
+        const a = await answerer.answer(input.text);
+        fullEvent = { type: "question", turn, question: input.text, ...a };
+        liveEvent = sanitizeLiveQuestion(fullEvent);
+      } else {
+        const v = await judge.judge(input.text);
+        fullEvent = { type: "guess", turn, guess: input.text, ...v };
+        liveEvent = fullEvent;
+        if (v.correct) won = true;
+        else answerer.noteWrongGuess(input.text);
+      }
+
+      const nextState: HumanState = {
+        turn,
+        startedAt: state.startedAt,
+        answerer: answerer.snapshot(),
+        judge: structuredClone(judge.usage),
+        events: [...state.events, fullEvent],
+      };
+      await this.store.put("human", nextState);
+      this.emit(liveEvent);
+
+      if (won || turn >= MAX_TURNS) {
+        const result: GameResult = {
+          id: config.id,
+          target: { id: config.title, title: config.title, category: config.category, revid: config.revid },
+          guesser: config.guesser,
+          answerer: config.answerer,
+          revealCategory: config.revealCategory,
+          outcome: won ? "won" : "lost",
+          turnsUsed: turn,
+          events: nextState.events,
+          usage: { guesser: emptyUsage(), answerer: answerer.usage, judge: judge.usage },
+          durationMs: Math.max(0, now() - state.startedAt),
+          startedAt: new Date(state.startedAt).toISOString(),
+        };
+        const transcript: Transcript = structuredClone({
+          guesser: [],
+          answerer: { system: answerer.system, turns: answerer.turns },
+        });
+        await this.finish(config, result, undefined, transcript);
+        return { ok: true, event: liveEvent, result };
+      }
+
+      await Promise.all(this.writes);
+      this.writes = [];
+      return { ok: true, event: liveEvent };
+    } catch (e) {
+      if (e instanceof KeyError && config.payer.kind === "user") {
+        return {
+          ok: false,
+          code: e.problem,
+          message: e.problem === "key_out_of_credit" ? "Your key is out of credit. Connect again for a new one." : "Your key has expired. Connect OpenRouter to keep playing.",
+        };
+      }
+      if (e instanceof UnavailableError || (e instanceof Error && e.name === "TimeoutError")) {
+        return { ok: false, code: "unavailable", message: "The model isn't responding. Try again." };
+      }
+      if (e instanceof InfraError && /out of budget/.test(e.message)) {
+        return { ok: false, code: "budget", message: "Free games are out of budget for today." };
+      }
+      console.error("human turn failed", { game: config.id, kind: input.kind, error: (e as Error).message });
+      return { ok: false, code: "error", message: "Couldn't get an answer. Try again." };
+    } finally {
+      this.turnInFlight = false;
+    }
+  }
+
+  // Ends an in-progress human game and reveals the secret.
+  async giveUp(playToken?: string, now = Date.now): Promise<GiveUpResult> {
+    const config = await this.store.get<GameConfig>("config");
+    if (!config) return { ok: false, code: "not_found", message: "Game not found." };
+    if (config.mode !== "human") return { ok: false, code: "not_human", message: "That game isn't interactive." };
+    if (!(await this.verifyPlayToken(config, playToken))) return { ok: false, code: "forbidden", message: "That game isn't yours." };
+    const status = await this.store.get<Status>("status");
+    if (status === "done") return { ok: false, code: "finished", message: "That game is already over." };
+    if (this.turnInFlight) return { ok: false, code: "busy", message: "Wait for the answer first." };
+
+    this.turnInFlight = true;
+    try {
+      await this.load();
+      const state = (await this.store.get<HumanState>("human")) ?? { turn: 0, startedAt: now(), judge: emptyUsage(), events: [] };
+      const result: GameResult = {
+        id: config.id,
+        target: { id: config.title, title: config.title, category: config.category, revid: config.revid },
+        guesser: config.guesser,
+        answerer: config.answerer,
+        revealCategory: config.revealCategory,
+        outcome: "forfeit",
+        forfeitBy: "guesser",
+        reason: "gave up",
+        turnsUsed: state.turn,
+        events: state.events,
+        usage: {
+          guesser: emptyUsage(),
+          answerer: state.answerer?.usage ?? emptyUsage(),
+          judge: state.judge,
+        },
+        durationMs: Math.max(0, now() - state.startedAt),
+        startedAt: new Date(state.startedAt).toISOString(),
+      };
+      const transcript: Transcript = {
+        guesser: [],
+        answerer: { system: answererSystem(config, config.article.split("\n").length), turns: state.answerer?.turns ?? [] },
+      };
+      await this.finish(config, result, undefined, transcript);
+      return { ok: true, result };
+    } finally {
+      this.turnInFlight = false;
+    }
+  }
+
   // Whether `owner` (unset: no session) could carry the game on: anyone can a
   // free game. Null if there's no such game. Never says who the owner is.
-  async access(owner?: string): Promise<{ mine: boolean } | null> {
+  async access(owner?: string, playToken?: string): Promise<{ mine: boolean; mode?: GameMode; canPlay?: boolean } | null> {
     const config = await this.store.get<GameConfig>("config");
     if (!config) return null;
-    return { mine: config.payer.kind === "free" || (!!owner && config.payer.owner === owner) };
+    const mine = config.payer.kind === "free" || (!!owner && config.payer.owner === owner);
+    if (config.mode === "human") {
+      const status = await this.store.get<Status>("status");
+      const canPlay = status !== "done" && (await this.verifyPlayToken(config, playToken));
+      return { mine, mode: "human", canPlay };
+    }
+    return { mine };
   }
 
   // The game so far, live, paused or done, for a viewer's report. Null if there's no such game.
   async reportSource(): Promise<ReportSource | null> {
     const config = await this.store.get<GameConfig>("config");
     if (!config) return null;
+    if (config.mode === "human") {
+      const state = await this.store.get<HumanState>("human");
+      return { title: config.title, revid: config.revid, guesser: config.guesser, answerer: config.answerer, events: state?.events ?? [] };
+    }
     await this.load();
     return { title: config.title, revid: config.revid, guesser: config.guesser, answerer: config.answerer, events: this.events };
   }
@@ -450,7 +730,7 @@ export class GameRun {
     await this.load();
     const enc = new TextEncoder();
     let heartbeat: ReturnType<typeof setInterval> | undefined;
-    let send: ((seq: number, e: StreamEvent) => void) | undefined;
+    let send: ((seq: number | null, e: StreamEvent) => void) | undefined;
     let closed = false;
     const stop = () => {
       closed = true;
@@ -460,8 +740,10 @@ export class GameRun {
     const body = new ReadableStream<Uint8Array>({
       start: (c) => {
         send = (seq, e) => {
-          if (seq <= after || closed) return;
-          c.enqueue(enc.encode(`id: ${seq}\ndata: ${JSON.stringify(e)}\n\n`));
+          if (seq !== null && seq <= after) return;
+          if (closed) return;
+          const prefix = seq === null ? "" : `id: ${seq}\n`;
+          c.enqueue(enc.encode(`${prefix}data: ${JSON.stringify(e)}\n\n`));
           if (isEnd(e)) {
             stop();
             c.close();

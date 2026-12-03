@@ -1,29 +1,44 @@
 import { CATEGORIES, type Category } from "../../../src/engine/types";
 import { FREE_PAIR, isFreePair, isModel, type Pair } from "./clients";
 
+export type HomeMode = "ai" | "human";
+
 // Home's picks live in the query string, so a reload, the back button and the OpenRouter sign-in
 // (which leaves the page and comes back to the same URL) all keep them:
-//   /?c=place&q=eiff&g=<guesser>&a=<answerer>&t=<chosen article>
+//   AI vs AI:   /?c=place&q=eiff&g=<guesser>&a=<answerer>&t=<chosen article>
+//   You vs AI:  /?m=you&c=place&a=<answerer>
 export interface HomeState {
+  mode: HomeMode;
   category: Category | null;
   q: string;
   pair: Pair;
-  // The chosen article; only with a category.
+  // The chosen article; only in AI vs AI with a category.
   title: string | null;
 }
 
 const isCategory = (c: unknown): c is Category => (CATEGORIES as readonly unknown[]).includes(c);
 
-/** Reads Home from a route like "/?c=place&q=eiff". Anything invalid is dropped; `pair` fills in missing models. */
+/** Reads Home from a route like "/?c=place&q=eiff" or "/?m=you&c=place". Anything invalid is dropped; `pair` fills in missing models. */
 export function parseHome(route: string, pair: Pair = FREE_PAIR): HomeState {
   const i = route.indexOf("?");
   const p = new URLSearchParams(i < 0 ? "" : route.slice(i + 1));
+  const mode: HomeMode = p.get("m") === "you" ? "human" : "ai";
   const c = p.get("c");
   const category = isCategory(c) ? c : null;
   const g = p.get("g");
   const a = p.get("a");
+  if (mode === "human") {
+    return {
+      mode,
+      category,
+      q: "",
+      pair: isModel(a) ? { guesser: pair.guesser, answerer: a } : pair,
+      title: null,
+    };
+  }
   const t = p.get("t")?.trim();
   return {
+    mode,
     category,
     q: (category && p.get("q")) || "",
     pair: isModel(g) && isModel(a) ? { guesser: g, answerer: a } : pair,
@@ -31,9 +46,16 @@ export function parseHome(route: string, pair: Pair = FREE_PAIR): HomeState {
   };
 }
 
-/** The URL for a Home state, with only the keys that are set; the empty Home is "/". */
-export function homeUrl(s: HomeState): string {
+/** The URL for a Home state, with only the keys that are set; the empty AI vs AI Home is "/". */
+export function homeUrl(s: Omit<HomeState, "mode"> & { mode?: HomeMode }): string {
+  const mode: HomeMode = s.mode ?? "ai";
   const p = new URLSearchParams();
+  if (mode === "human") {
+    p.set("m", "you");
+    if (s.category) p.set("c", s.category);
+    if (s.pair.answerer !== FREE_PAIR.answerer) p.set("a", s.pair.answerer);
+    return `/?${p.toString()}`;
+  }
   if (s.category) {
     p.set("c", s.category);
     if (s.q) p.set("q", s.q);
@@ -47,6 +69,16 @@ export function homeUrl(s: HomeState): string {
   return qs ? `/?${qs}` : "/";
 }
 
-/** Home with a pair already picked: "/" for the free pair, and for models no longer on the list. */
-export const pairHome = (guesser: string, answerer: string): string =>
-  homeUrl({ category: null, q: "", title: null, pair: isModel(guesser) && isModel(answerer) ? { guesser, answerer } : FREE_PAIR });
+/** Home with a pair already picked: "/" for the free pair, "/?m=you" for human games. */
+export const pairHome = (guesser: string, answerer: string): string => {
+  if (guesser === "human") {
+    return homeUrl({
+      mode: "human",
+      category: null,
+      q: "",
+      title: null,
+      pair: { guesser: FREE_PAIR.guesser, answerer: isModel(answerer) ? answerer : FREE_PAIR.answerer },
+    });
+  }
+  return homeUrl({ mode: "ai", category: null, q: "", title: null, pair: isModel(guesser) && isModel(answerer) ? { guesser, answerer } : FREE_PAIR });
+};

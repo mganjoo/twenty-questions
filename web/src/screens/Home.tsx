@@ -2,6 +2,7 @@ import { AnimatePresence, LayoutGroup, MotionConfig, motion } from "motion/react
 import { useEffect, useRef, type ReactNode } from "react";
 import type { Category } from "../../../src/engine/types";
 import { ALPHABETICAL } from "../lib/categories";
+import type { HomeMode } from "../lib/homeRoute";
 import { CATEGORY_COLORS } from "../ui";
 
 // Resting angle of each tile, in alphabetical order.
@@ -56,17 +57,26 @@ function Tile({ category, from, onClick, picked }: { category: Category; from: n
   );
 }
 
+const MODES: ReadonlyArray<{ id: HomeMode; label: string }> = [
+  { id: "ai", label: "AI vs AI" },
+  { id: "human", label: "You vs AI" },
+];
+
 /**
  * Category-first Home. With nothing picked, every tile sits under "Pick a category".
  * Picking one floats it up under the tagline with `children` (search, models, results) below it,
  * and the rest drop to a smaller cloud at the bottom.
  */
 export function Home({
+  mode = "ai",
+  onMode,
   picked,
   onPick,
   searching,
   children,
 }: {
+  mode?: HomeMode;
+  onMode?: (m: HomeMode) => void;
   picked: Category | null;
   onPick: (c: Category | null) => void;
   searching: boolean;
@@ -109,7 +119,27 @@ export function Home({
                   ?
                 </motion.span>
               </motion.div>
-              <p className="premise">Can the bot be stumped in 20 Questions?</p>
+              <p className="premise">{mode === "human" ? "Can you guess it in 20 Questions?" : "Can the bot be stumped in 20 Questions?"}</p>
+              {onMode && (
+                <div className="mode-toggle" role="tablist" aria-label="Game mode">
+                  {MODES.map((m) => {
+                    const active = mode === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        className={`mode-btn ${active ? "on" : ""}`}
+                        onClick={() => !active && onMode(m.id)}
+                      >
+                        {active && <motion.span layoutId="mode-pill" className="mode-pill" transition={{ type: "spring", stiffness: 420, damping: 32 }} />}
+                        <span className="mode-label">{m.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </motion.div>
           )}
         </AnimatePresence>

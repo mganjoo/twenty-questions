@@ -1,6 +1,6 @@
 import type { Pair } from "../../../src/engine/models";
-import type { GameView, PausedEvent, RetryingEvent, StartEvent, StartGameResponse, StreamEvent, ThinkingEvent } from "../../../src/server/events";
-import type { GameEvent, GameResult } from "../../../src/engine/types";
+import type { GameView, GiveUpResponse, HumanTurnResponse, PausedEvent, RetryingEvent, StartEvent, StartGameResponse, StreamEvent, ThinkingEvent } from "../../../src/server/events";
+import type { Category, GameEvent, GameResult, GuessEvent, QuestionEvent } from "../../../src/engine/types";
 import { MAX_TURNS, type Answer } from "../../../src/engine/rules";
 
 // The question or guess the answerer or judge is working on, from its thinking event.
@@ -26,8 +26,12 @@ export interface WatchState {
 
 export const emptyWatch = (): WatchState => ({ start: null, events: [], thinking: null, asked: null, retrying: null, paused: null, result: null, recapPending: false });
 
-export function watchReducer(s: WatchState, e: StreamEvent): WatchState {
+export type WatchAction = StreamEvent | { type: "clear_pending" };
+
+export function watchReducer(s: WatchState, e: WatchAction): WatchState {
   switch (e.type) {
+    case "clear_pending":
+      return { ...s, thinking: null, asked: null, retrying: null };
     case "start":
       return { ...s, start: e };
     case "thinking":
@@ -51,8 +55,11 @@ export function watchReducer(s: WatchState, e: StreamEvent): WatchState {
       return { ...s, retrying: null };
     case "note":
       return { ...s, events: s.events.map((q) => (q.type === "question" && q.turn === e.turn ? { ...q, note: e.text } : q)) };
-    default:
-      return { ...s, events: [...s.events, e], thinking: null, asked: null, retrying: null };
+    default: {
+      // Idempotent by turn so optimistic/POST turn responses and SSE events never duplicate a move.
+      const dup = s.events.some((ev) => ev.type !== "nudge" && ev.turn === e.turn);
+      return { ...s, events: dup ? s.events : [...s.events, e], thinking: null, asked: null, retrying: null };
+    }
   }
 }
 
@@ -85,11 +92,14 @@ export function turnViews(events: GameEvent[]): TurnView[] {
 }
 
 // The finished turns plus the one in progress, if the game is still going.
-export function liveTurns(s: WatchState, over: boolean): TurnView[] {
+// In You vs AI mode, never show an AI guesser-thinking bubble while waiting for the human.
+export function liveTurns(s: WatchState, over: boolean, pending?: Asked | null): TurnView[] {
   const turns = turnViews(s.events);
   if (over) return turns;
-  if (s.asked) turns.push({ ...s.asked, answer: null, pending: s.paused ? undefined : "answer", ...(s.retrying === "answerer" && !s.paused ? { retrying: true } : {}) });
-  else if (!s.paused && turns.length < MAX_TURNS)
+  const isHuman = s.start?.mode === "human" || s.start?.guesser === "human";
+  const inFlight = s.asked ?? (pending && !turns.some((t) => t.turn === pending.turn) ? pending : null);
+  if (inFlight) turns.push({ ...inFlight, answer: null, pending: s.paused ? undefined : "answer", ...(s.retrying === "answerer" && !s.paused ? { retrying: true } : {}) });
+  else if (!isHuman && !s.paused && turns.length < MAX_TURNS)
     turns.push({ turn: turnsShown(s.events) + 1, kind: "question", text: null, answer: null, pending: "question", ...(s.retrying === "guesser" ? { retrying: true } : {}) });
   return turns;
 }
@@ -115,6 +125,9 @@ export function headStatus(turns: TurnView[], result: GameResult | null): HeadSt
   const done = turns.filter((t) => t.answer !== null);
   const wrong = done.filter((t) => t.answer === "wrong").length;
   if (result?.outcome === "won") return { kind: "won", turns: result.turnsUsed, wrong };
+  if (result?.guesser === "human" && result.outcome === "forfeit" && result.reason === "gave up") {
+    return { kind: "over", text: `${result.turnsUsed} asked` };
+  }
   if (result) return { kind: "over", text: endLabel(result).text };
   return { kind: "playing", left: MAX_TURNS - done.reduce((n, t) => Math.max(n, t.turn), 0), wrong };
 }
@@ -138,13 +151,27 @@ export const turnsShown = (events: GameEvent[]) => events.reduce((n, e) => (e.ty
 
 export function endLabel(r: GameResult): { text: string; win: boolean } {
   if (r.outcome === "won") return { text: `Got it in ${r.turnsUsed}`, win: true };
+  if (r.guesser === "human") {
+    if (r.outcome === "lost") return { text: "Out of turns", win: false };
+    if (r.outcome === "forfeit" && r.reason === "gave up") return { text: "Gave up", win: false };
+    return { text: "Game over", win: false };
+  }
   if (r.outcome === "lost") return { text: "Stumped", win: false };
   return { text: "Game over", win: false };
 }
 
 // A finished game, whole, as the end of a live one leaves it.
 export function finishedWatch(r: GameResult): WatchState {
-  const start: StartEvent = { type: "start", id: r.id, title: r.target.title, category: r.target.category, revealCategory: r.revealCategory, guesser: r.guesser, answerer: r.answerer };
+  const start: StartEvent = {
+    type: "start",
+    id: r.id,
+    title: r.target.title,
+    category: r.target.category,
+    revealCategory: r.revealCategory,
+    guesser: r.guesser,
+    answerer: r.answerer,
+    ...(r.guesser === "human" ? { mode: "human" as const } : {}),
+  };
   return { ...emptyWatch(), start, events: r.events, result: r };
 }
 
@@ -166,6 +193,49 @@ export async function startGame(title: string, reveal: boolean, pair: Pair): Pro
     return { message: body && "message" in body && body.message ? body.message : "Couldn't start. Try again." };
   } catch {
     return { message: "Couldn't start. Try again." };
+  }
+}
+
+export async function startHumanGame(category: Category, answerer: string): Promise<{ id: string } | { message: string }> {
+  try {
+    const r = await fetch("/api/games", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: "human", category, answerer }) });
+    const body = (await r.json().catch(() => null)) as StartGameResponse | null;
+    if (body && "id" in body) return body;
+    return { message: body && "message" in body && body.message ? body.message : "Couldn't start. Try again." };
+  } catch {
+    return { message: "Couldn't start. Try again." };
+  }
+}
+
+export async function submitHumanTurn(
+  id: string,
+  kind: "question" | "guess",
+  text: string,
+): Promise<{ event: QuestionEvent | GuessEvent; result?: GameResult } | { error: string; message: string }> {
+  try {
+    const r = await fetch(`/api/games/${encodeURIComponent(id)}/turn`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind, text }),
+    });
+    const body = (await r.json().catch(() => null)) as HumanTurnResponse | null;
+    if (r.ok && body && "event" in body) return body;
+    if (body && "error" in body) return { error: body.error, message: body.message || "Couldn't get an answer. Try again." };
+    return { error: "error", message: "Couldn't get an answer. Try again." };
+  } catch {
+    return { error: "error", message: "Couldn't get an answer. Try again." };
+  }
+}
+
+export async function giveUpGame(id: string): Promise<{ result: GameResult } | { error: string; message: string }> {
+  try {
+    const r = await fetch(`/api/games/${encodeURIComponent(id)}/give-up`, { method: "POST" });
+    const body = (await r.json().catch(() => null)) as GiveUpResponse | null;
+    if (r.ok && body && "result" in body) return body;
+    if (body && "error" in body) return { error: body.error, message: body.message || "Couldn't end the game. Try again." };
+    return { error: "error", message: "Couldn't end the game. Try again." };
+  } catch {
+    return { error: "error", message: "Couldn't end the game. Try again." };
   }
 }
 

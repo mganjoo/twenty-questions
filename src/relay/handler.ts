@@ -1,12 +1,13 @@
-import { type AuthDeps, type Session, handleAuth, readSession } from "../auth/session";
+import { type AuthDeps, type Session, handleAuth, readCookie, readSession } from "../auth/session";
 import type { JevClient } from "../engine/jev";
 import { classifyCategory, classifyMany } from "../engine/judge";
 import { fetchArticle, fetchRedirects, resolveTitle } from "../engine/wiki";
 import type { DebugGame, GameListing, GameStats, SiteStats, StumpedGame, ThingListing } from "../server/archive";
 import { MAX_REPORT_CHARS, type FeedbackKind, type FeedbackRow, type ReportSource, reportSnapshot } from "../server/feedback";
-import type { GameConfig } from "../server/runner";
-import type { GameView } from "../server/events";
-import type { GameResult } from "../engine/types";
+import { pickRandomTitles } from "../server/humanPool";
+import { hashPlayToken, randomPlayToken, type GameConfig, type GiveUpResult, type HumanTurnInput, type TurnErrorCode, type TurnResult } from "../server/runner";
+import type { GameMode, GameView } from "../server/events";
+import { CATEGORIES, type Category, type GameResult } from "../engine/types";
 import { FREE_PAIR, isFreePair, isModel } from "../engine/models";
 import { visitorBucket } from "./caps";
 
@@ -14,7 +15,7 @@ type Awaitable<T> = T | Promise<T>;
 
 export interface CapsApi {
   status(visitor: string): Awaitable<{ available: boolean; gamesLeft: number }>;
-  claimGame(visitor: string, gameId?: string): Awaitable<{ ok: true } | { error: string }>;
+  claimGame(visitor: string, gameId?: string, opts?: { holdSlot?: boolean }): Awaitable<{ ok: true } | { error: string }>;
   claimUserGame?(owner: string): Awaitable<boolean>;
   useJudge(visitor: string, opts?: { ignoreGlobal?: boolean }): Awaitable<boolean>;
   useReport(visitor: string): Awaitable<boolean>;
@@ -31,9 +32,12 @@ export interface GamesApi {
   resume(id: string, key?: string, owner?: string): Promise<ResumeResult>;
   events(id: string, req: Request): Promise<Response>;
   // A game still in its runner, and whether `owner` (unset: no session) could carry it on. Null if there's none.
-  access(id: string, owner?: string): Promise<{ mine: boolean } | null>;
+  access(id: string, owner?: string, playToken?: string): Promise<{ mine: boolean; mode?: GameMode; canPlay?: boolean } | null>;
   // A finished game from the archive.
   finished(id: string): Promise<GameResult | null>;
+  // Interactive human-guesser endpoints.
+  turn?(id: string, input: HumanTurnInput, key?: string): Promise<TurnResult>;
+  giveUp?(id: string, playToken?: string): Promise<GiveUpResult>;
 }
 
 // Read-only views of archived games for the debug page.
@@ -70,10 +74,12 @@ export interface RelayDeps {
   // Owner hashes (see Session) allowed into /api/debug/*. Empty locks it to everyone.
   debugOwners?: string[];
   fetch?: typeof fetch;
+  // Injectable random title picker for tests; defaults to the curated server pool.
+  pickTitles?: (category: Category, count: number) => string[];
 }
 
-const json = (status: number, data: unknown) =>
-  new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
+const json = (status: number, data: unknown, extraHeaders?: Record<string, string>) =>
+  new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json", ...extraHeaders } });
 
 const gameError = (status: number, error: string, message: string) => json(status, { error, message });
 
@@ -85,12 +91,81 @@ const CAPS_MESSAGES: Record<string, string> = {
 
 // Keep config + snapshots safely below Durable Object per-value storage limits.
 const MAX_ARTICLE_CHARS = 400_000;
+const MAX_HUMAN_TEXT = 300;
+const HUMAN_COOKIE = "tq_human";
+const HUMAN_POOL_TRIES = 3;
+
+const isCategory = (c: unknown): c is Category => (CATEGORIES as readonly unknown[]).includes(c);
+
+const humanCookie = (id: string, token: string, secure: boolean) =>
+  `${HUMAN_COOKIE}=${token}; Path=/api/games/${id}; Max-Age=86400; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const GAME = /^\/api\/games\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(events|resume)$/;
+const GAME = /^\/api\/games\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(events|resume|turn|give-up)$/;
 const GAME_PAGE = /^\/api\/games\/([^/]+)$/;
 
-async function startGame(body: any, visitor: string, session: Session | null, d: RelayDeps): Promise<Response> {
+async function startHumanGame(req: Request, body: any, visitor: string, session: Session | null, d: RelayDeps): Promise<Response> {
+  const category = body.category;
+  if (!isCategory(category)) return gameError(400, "bad_category", "Pick a category first.");
+  const answerer = body.answerer ?? FREE_PAIR.answerer;
+  if (!isModel(answerer)) return gameError(400, "bad_model", "Pick a model from the list.");
+  if (!session && answerer !== FREE_PAIR.answerer) return gameError(402, "needs_key", "Connect OpenRouter to play.");
+  if (!session) {
+    const status = await d.caps.status(visitor);
+    if (!status.available) return gameError(429, "daily_budget", CAPS_MESSAGES.daily_budget!);
+    if (status.gamesLeft <= 0) return gameError(429, "visitor_limit", CAPS_MESSAGES.visitor_limit!);
+  }
+
+  const candidates = (d.pickTitles ?? pickRandomTitles)(category, HUMAN_POOL_TRIES);
+  let picked: { title: string; revid: number; markdown: string; redirects: string[] } | null = null;
+  for (const candidate of candidates) {
+    try {
+      const article = await fetchArticle(candidate, d.fetch);
+      if (article.markdown.length > MAX_ARTICLE_CHARS) continue;
+      const redirects = await fetchRedirects(article.title, d.fetch).catch(() => []);
+      picked = { title: article.title, revid: article.revid, markdown: article.markdown, redirects };
+      break;
+    } catch {
+      continue;
+    }
+  }
+  if (!picked) return gameError(502, "wikipedia", "Couldn't pick a secret right now. Try again.");
+
+  const id = crypto.randomUUID();
+  if (session) {
+    const ownerKey = session.identified ? session.owner : `anon:${visitorBucket(visitor)}`;
+    if (d.caps.claimUserGame && !(await d.caps.claimUserGame(ownerKey))) {
+      return gameError(429, "visitor_limit", "Too many games today.");
+    }
+  } else {
+    // Human games enforce daily caps without holding an idle AI concurrency slot between turns.
+    const claim = await d.caps.claimGame(visitor, id, { holdSlot: false });
+    if ("error" in claim) return gameError(429, claim.error, CAPS_MESSAGES[claim.error] ?? "No free games right now.");
+  }
+
+  const playToken = randomPlayToken();
+  const playTokenHash = await hashPlayToken(playToken);
+  const config: GameConfig = {
+    id,
+    title: picked.title,
+    revid: picked.revid,
+    category,
+    redirects: picked.redirects,
+    article: picked.markdown,
+    revealCategory: true,
+    guesser: "human",
+    answerer,
+    mode: "human",
+    playTokenHash,
+    payer: session ? { kind: "user", owner: session.owner } : { kind: "free", visitor },
+  };
+  await d.games.start(config);
+  const secure = new URL(req.url).protocol === "https:";
+  return json(200, { id }, { "Cache-Control": "no-store", "Set-Cookie": humanCookie(id, playToken, secure) });
+}
+
+async function startGame(req: Request, body: any, visitor: string, session: Session | null, d: RelayDeps): Promise<Response> {
+  if (body.mode === "human") return startHumanGame(req, body, visitor, session, d);
   const title = String(body.title ?? "").trim().slice(0, 300);
   if (!title) return gameError(400, "bad_title", "Pick something first.");
   const guesser = body.guesser ?? FREE_PAIR.guesser;
@@ -148,14 +223,53 @@ async function startGame(body: any, visitor: string, session: Session | null, d:
 
 // What a game's page shows: the archive's copy once it's finished, else the
 // live game (which may also be done and not yet archived: its stream replays it).
-async function viewGame(id: string, session: Session | null, d: RelayDeps): Promise<Response> {
+async function viewGame(id: string, req: Request, session: Session | null, d: RelayDeps): Promise<Response> {
   const notFound = () => gameError(404, "not_found", "Game not found.");
   if (!UUID.test(id)) return notFound();
   const result = await d.games.finished(id);
   if (result) return json(200, { status: "finished", result } satisfies GameView);
-  const a = await d.games.access(id, session?.owner);
+  const playToken = readCookie(req, HUMAN_COOKIE) ?? undefined;
+  const a = await d.games.access(id, session?.owner, playToken);
   if (!a) return notFound();
-  return json(200, { status: "live", resume: a.mine ? "yes" : session ? "no" : "connect" } satisfies GameView);
+  const resume = a.mine ? "yes" : session ? "no" : "connect";
+  if (a.mode === "human") {
+    return json(200, { status: "live", resume, mode: "human", canPlay: !!a.canPlay } satisfies GameView, { "Cache-Control": "no-store" });
+  }
+  return json(200, { status: "live", resume } satisfies GameView);
+}
+
+const TURN_ERROR_STATUS: Record<TurnErrorCode, number> = {
+  not_found: 404,
+  not_human: 400,
+  forbidden: 403,
+  finished: 409,
+  busy: 409,
+  needs_key: 401,
+  key_invalid: 401,
+  key_out_of_credit: 402,
+  budget: 429,
+  unavailable: 503,
+  error: 502,
+};
+
+async function humanTurn(id: string, req: Request, body: any, session: Session | null, d: RelayDeps): Promise<Response> {
+  if (!d.games.turn) return gameError(404, "not_found", "Not supported.");
+  const kind = body.kind;
+  if (kind !== "question" && kind !== "guess") return gameError(400, "bad_kind", "Choose question or guess.");
+  const text = typeof body.text === "string" ? body.text.trim() : "";
+  if (!text || text.length > MAX_HUMAN_TEXT) return gameError(400, "bad_text", "Keep it between 1 and 300 characters.");
+  const playToken = readCookie(req, HUMAN_COOKIE) ?? undefined;
+  const r = await d.games.turn(id, { kind, text, playToken }, session?.key);
+  if (!r.ok) return json(TURN_ERROR_STATUS[r.code], { error: r.code, message: r.message }, { "Cache-Control": "no-store" });
+  return json(200, { event: r.event, ...(r.result ? { result: r.result } : {}) }, { "Cache-Control": "no-store" });
+}
+
+async function humanGiveUp(id: string, req: Request, d: RelayDeps): Promise<Response> {
+  if (!d.games.giveUp) return gameError(404, "not_found", "Not supported.");
+  const playToken = readCookie(req, HUMAN_COOKIE) ?? undefined;
+  const r = await d.games.giveUp(id, playToken);
+  if (!r.ok) return json(TURN_ERROR_STATUS[r.code], { error: r.code, message: r.message }, { "Cache-Control": "no-store" });
+  return json(200, { result: r.result }, { "Cache-Control": "no-store" });
 }
 
 async function resumeGame(id: string, session: Session | null, d: RelayDeps): Promise<Response> {
@@ -297,8 +411,9 @@ export async function handleApi(req: Request, visitor: string, d: RelayDeps): Pr
   const game = path.match(GAME);
   if (game && req.method === "GET" && game[2] === "events") return d.games.events(game[1]!, req);
   const page = path.match(GAME_PAGE);
-  if (page && req.method === "GET") return viewGame(page[1]!, d.auth ? await readSession(req, d.auth) : null, d);
+  if (page && req.method === "GET") return viewGame(page[1]!, req, d.auth ? await readSession(req, d.auth) : null, d);
   if (game && req.method === "POST" && game[2] === "resume") return resumeGame(game[1]!, d.auth ? await readSession(req, d.auth) : null, d);
+  if (game && req.method === "POST" && game[2] === "give-up") return humanGiveUp(game[1]!, req, d);
   if (req.method !== "POST") return json(405, { error: "method" });
 
   const raw = await readBoundedText(req);
@@ -311,8 +426,9 @@ export async function handleApi(req: Request, visitor: string, d: RelayDeps): Pr
   }
   if (typeof body !== "object" || body === null || Array.isArray(body)) return json(400, { error: "bad_json" });
 
+  if (game && game[2] === "turn") return humanTurn(game[1]!, req, body, d.auth ? await readSession(req, d.auth) : null, d);
   if (path === "/api/feedback") return report(body, visitor, d);
-  if (path === "/api/games") return startGame(body, visitor, d.auth ? await readSession(req, d.auth) : null, d);
+  if (path === "/api/games") return startGame(req, body, visitor, d.auth ? await readSession(req, d.auth) : null, d);
 
   if (JEV_ROUTES.has(path)) {
     if (!(await d.caps.useJudge(visitor))) return json(429, { error: "limit" });

@@ -1,4 +1,6 @@
-import type { Category, GameEvent, GameResult, Side } from "../engine/types";
+import type { Category, GameEvent, GameResult, GuessEvent, QuestionEvent, Side } from "../engine/types";
+
+export type GameMode = "ai" | "human";
 
 // What `GET /api/games/<id>/events` sends, one per SSE message. Each message's
 // `id:` is its index in the game, so a reconnecting EventSource resumes with
@@ -7,11 +9,13 @@ import type { Category, GameEvent, GameResult, Side } from "../engine/types";
 export interface StartEvent {
   type: "start";
   id: string;
-  title: string;
+  // Omitted in live human-guesser games so the secret is never leaked before game end.
+  title?: string;
   category: Category;
   revealCategory: boolean;
   guesser: string;
   answerer: string;
+  mode?: GameMode;
 }
 
 // Sent when a side starts working on its move; the next question, guess or
@@ -77,18 +81,42 @@ export interface ResumedEvent {
 export type StreamEvent = StartEvent | ThinkingEvent | RetryingEvent | GameEvent | PausedEvent | ResumedEvent | NoteEvent | ResultEvent | RecapEvent;
 
 // POST /api/games
-export interface StartGameRequest {
-  title: string;
-  reveal: boolean;
-  guesser?: string;
-  answerer?: string;
-}
+export type StartGameRequest =
+  | {
+      mode?: "ai";
+      title: string;
+      reveal: boolean;
+      guesser?: string;
+      answerer?: string;
+    }
+  | {
+      mode: "human";
+      category: Category;
+      answerer?: string;
+    };
 
 export type StartGameResponse = { id: string } | { error: string; message: string };
+
+// POST /api/games/<id>/turn
+export interface HumanTurnRequest {
+  kind: "question" | "guess";
+  text: string;
+}
+
+export type HumanTurnResponse =
+  | { event: QuestionEvent | GuessEvent; result?: GameResult }
+  | { error: string; message: string };
+
+// POST /api/games/<id>/give-up
+export type GiveUpResponse = { result: GameResult } | { error: string; message: string };
 
 // GET /api/games/<id>: what a game's page shows. A finished game comes whole
 // from the archive. Otherwise the page follows `/events`; `resume` says what
 // this viewer may do if it pauses: carry it on ("yes": a free game, or the
 // owner's), nothing ("no": someone else's session), or only connect, since a
 // viewer with no session may be the owner whose key ran out ("connect").
-export type GameView = { status: "finished"; result: GameResult } | { status: "live"; resume: "yes" | "no" | "connect" };
+// For live human games, `mode: "human"` and `canPlay` say whether this browser
+// holds the game's play cookie.
+export type GameView =
+  | { status: "finished"; result: GameResult }
+  | { status: "live"; resume: "yes" | "no" | "connect"; mode?: GameMode; canPlay?: boolean };

@@ -250,15 +250,16 @@ export class D1Archive implements Archive {
 
   // Only games that were played out count: forfeits and errors say nothing
   // about how hard the thing is. Stumped = the guesser used every turn.
+  // Human-guesser games are excluded so they don't skew AI stats.
   async stats(title: string): Promise<GameStats> {
     await this.schema();
     const latest = (outcomes: string) =>
-      `(SELECT id FROM games WHERE target_title = ?1 AND outcome IN (${outcomes}) ORDER BY finished_at DESC, rowid DESC LIMIT 1)`;
+      `(SELECT id FROM games WHERE target_title = ?1 AND guesser != 'human' AND outcome IN (${outcomes}) ORDER BY finished_at DESC, rowid DESC LIMIT 1)`;
     const row = await this.db
       .prepare(
         `SELECT COUNT(*) AS played, COALESCE(SUM(outcome = 'lost'), 0) AS stumped,
          ${latest("'won', 'lost'")} AS lastId, ${latest("'lost'")} AS lastStumpedId
-         FROM games WHERE target_title = ?1 AND outcome IN ('won', 'lost')`,
+         FROM games WHERE target_title = ?1 AND guesser != 'human' AND outcome IN ('won', 'lost')`,
       )
       .bind(title)
       .first<{ played: number; stumped: number; lastId: string | null; lastStumpedId: string | null }>();
@@ -272,7 +273,7 @@ export class D1Archive implements Archive {
 
   async siteStats(): Promise<SiteStats> {
     await this.schema();
-    const played = "outcome IN ('won', 'lost')";
+    const played = "outcome IN ('won', 'lost') AND guesser != 'human'";
     const agg = "COUNT(*) AS games, COALESCE(SUM(outcome = 'won'), 0) AS won, COALESCE(SUM(outcome = 'lost'), 0) AS stumped, AVG(CASE WHEN outcome = 'won' THEN turns_used END) AS avgTurnsOnWins";
     const by = (col: "guesser" | "answerer") =>
       this.db
@@ -294,7 +295,7 @@ export class D1Archive implements Archive {
     const { results } = await this.db
       .prepare(
         `SELECT id, target_title AS title, category, guesser, finished_at FROM games
-         WHERE outcome = 'lost' ${before ? "AND finished_at < ?" : ""} ORDER BY finished_at DESC LIMIT ${STUMPED_PAGE + 1}`,
+         WHERE outcome = 'lost' AND guesser != 'human' ${before ? "AND finished_at < ?" : ""} ORDER BY finished_at DESC LIMIT ${STUMPED_PAGE + 1}`,
       )
       .bind(...(before ? [before] : []))
       .all<StumpedGame>();

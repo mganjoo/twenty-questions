@@ -2,8 +2,9 @@ import { motion } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ANSWER_TEXT } from "../../src/engine/rules";
 import { headStatus, sendReport, stripCells, wikiUrl, type TurnView } from "./lib/watch";
-import type { GameResult } from "../../src/engine/types";
+import type { Category, GameResult } from "../../src/engine/types";
 import { parseReasoning } from "./reasoning";
+import { categoryColor } from "./ui";
 
 export const Dots = () => (
   <span className="dots" aria-label="thinking">
@@ -13,11 +14,34 @@ export const Dots = () => (
   </span>
 );
 
-export const SecretPill = ({ title }: { title: string }) => (
-  <a className="secret-pill" href={wikiUrl(title)} target="_blank" rel="noopener" title="Open on Wikipedia">
-    🤫 {title} <span className="out">↗</span>
-  </a>
-);
+export const SecretPill = ({ title, category }: { title: string; category?: Category }) => {
+  const c = category ? categoryColor(category) : null;
+  return (
+    <a
+      className="secret-pill"
+      style={c ? { color: c, borderColor: `${c}66`, background: `${c}1a` } : undefined}
+      href={wikiUrl(title)}
+      target="_blank"
+      rel="noopener"
+      title="Open on Wikipedia"
+    >
+      {!category && "🤫 "}
+      {title}{" "}
+      <span className="out" style={c ? { color: c } : undefined}>
+        ↗
+      </span>
+    </a>
+  );
+};
+
+export const MysteryPill = ({ category }: { category: Category }) => {
+  const c = categoryColor(category);
+  return (
+    <span className="mystery-pill" style={{ color: c, borderColor: `${c}66`, background: `${c}1a` }}>
+      🤫 {category}
+    </span>
+  );
+};
 
 const MOBILE = "(max-width: 640px)";
 
@@ -191,13 +215,34 @@ export function Turn({ t }: { t: TurnView }) {
 }
 
 // `recap.text` null means it's still coming.
-export function EndCard({ win, text, title, recap, children }: { win: boolean; text: string; title: string; recap?: { by: string; text: string | null }; children?: ReactNode }) {
+export function EndCard({
+  win,
+  text,
+  title,
+  showWinTitle,
+  recap,
+  children,
+}: {
+  win: boolean;
+  text: string;
+  title: string;
+  showWinTitle?: boolean;
+  recap?: { by: string; text: string | null };
+  children?: ReactNode;
+}) {
   return (
     <motion.div className="end-card" initial={{ opacity: 0, scale: 0.85 }} animate={{ opacity: 1, scale: 1 }} transition={{ type: "spring", stiffness: 200, damping: 16 }}>
       <div className={`big ${win ? "win" : "lose"}`}>{text}</div>
-      {!win && (
+      {!win && title && (
         <div className="it-was">
           It was{" "}
+          <a href={wikiUrl(title)} target="_blank" rel="noopener">
+            {title} ↗
+          </a>
+        </div>
+      )}
+      {win && showWinTitle && title && (
+        <div className="it-was">
           <a href={wikiUrl(title)} target="_blank" rel="noopener">
             {title} ↗
           </a>

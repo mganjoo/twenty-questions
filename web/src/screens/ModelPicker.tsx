@@ -100,12 +100,14 @@ function ModelSelect({ side, model, onModel }: { side: Side; model: string; onMo
 }
 
 export function ModelPicker({
+  mode = "ai",
   pair,
   onPair,
   free,
   beside,
   onConnect,
 }: {
+  mode?: "ai" | "human";
   pair: Pair;
   onPair: (p: Pair) => void;
   free: FreeStatus | null;
@@ -113,8 +115,8 @@ export function ModelPicker({
   onConnect: () => void;
 }) {
   return (
-    <div className="model-row">
-      <ModelSelect side="guesser" model={pair.guesser} onModel={(guesser) => onPair({ ...pair, guesser })} />
+    <div className={`model-row ${mode === "human" ? "model-row-human" : ""}`}>
+      {mode !== "human" && <ModelSelect side="guesser" model={pair.guesser} onModel={(guesser) => onPair({ ...pair, guesser })} />}
       <ModelSelect side="answerer" model={pair.answerer} onModel={(answerer) => onPair({ ...pair, answerer })} />
       <span className="model-gap" />
       {beside === "rounds" && <span className="badge badge-free">{roundsLabel(roundsLeft(free))}</span>}

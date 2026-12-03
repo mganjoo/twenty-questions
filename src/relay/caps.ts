@@ -168,15 +168,16 @@ export class Caps {
     return { available: budgetLeft, gamesLeft: budgetLeft ? Math.max(0, this.limits.gamesPerVisitor - (this.games.get(key) ?? 0)) : 0 };
   }
 
-  claimGame(visitor: string, gameId?: string): { ok: true } | { error: string } {
+  claimGame(visitor: string, gameId?: string, opts?: { holdSlot?: boolean }): { ok: true } | { error: string } {
     this.roll();
+    const holdSlot = opts?.holdSlot !== false;
     if (this.effectiveSpent() >= this.limits.dailyBudget) return { error: "daily_budget" };
-    if (this.active.size >= this.limits.maxConcurrentFreeGames) return { error: "busy" };
+    if (holdSlot && this.active.size >= this.limits.maxConcurrentFreeGames) return { error: "busy" };
     const key = visitorBucket(visitor);
     const played = this.games.get(key) ?? 0;
     if (played >= this.limits.gamesPerVisitor) return { error: "visitor_limit" };
     this.games.set(key, played + 1);
-    this.active.set(gameId ?? `g:${++this.seq}`, this.now());
+    if (holdSlot) this.active.set(gameId ?? `g:${++this.seq}`, this.now());
     return { ok: true };
   }
 
@@ -379,16 +380,21 @@ export class SplitCaps {
     return { available: true, gamesLeft: Math.max(0, this.limits.gamesPerVisitor - row.games) };
   }
 
-  async claimGame(visitor: string, gameId?: string): Promise<{ ok: true } | { error: string }> {
+  async claimGame(visitor: string, gameId?: string, opts?: { holdSlot?: boolean }): Promise<{ ok: true } | { error: string }> {
     await this.roll();
+    const holdSlot = opts?.holdSlot !== false;
     if (this.effectiveSpent() >= this.limits.dailyBudget) return { error: "daily_budget" };
-    if (this.active.size >= this.limits.maxConcurrentFreeGames) return { error: "busy" };
+    if (holdSlot && this.active.size >= this.limits.maxConcurrentFreeGames) return { error: "busy" };
     const bucket = visitorBucket(visitor);
     const row = await this.getVisitor(bucket);
     if (row.games >= this.limits.gamesPerVisitor) return { error: "visitor_limit" };
     row.games += 1;
-    this.active.set(gameId ?? `g:${++this.seq}`, this.now());
-    await Promise.all([this.safePut(`v:${bucket}`, row), this.saveMeta()]);
+    if (holdSlot) {
+      this.active.set(gameId ?? `g:${++this.seq}`, this.now());
+      await Promise.all([this.safePut(`v:${bucket}`, row), this.saveMeta()]);
+    } else {
+      await this.safePut(`v:${bucket}`, row);
+    }
     return { ok: true };
   }
 

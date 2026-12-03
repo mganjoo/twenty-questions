@@ -6,8 +6,10 @@ export type { ModelStats, SiteStats, StumpedGame } from "../../../src/server/arc
 export { FREE_PAIR, MODELS, isFreePair, isModel, type Pair } from "../../../src/engine/models";
 
 export const modelName = (id: string) =>
-  MODELS.find((m) => m.id === id)?.name ??
-  (Object.hasOwn(BENCH_MODEL_NAMES, id) ? BENCH_MODEL_NAMES[id]! : id.split("/").pop()!);
+  id === "human"
+    ? "You"
+    : (MODELS.find((m) => m.id === id)?.name ??
+      (Object.hasOwn(BENCH_MODEL_NAMES, id) ? BENCH_MODEL_NAMES[id]! : id.split("/").pop()!));
 
 export async function freeStatus(): Promise<{ available: boolean; gamesLeft: number }> {
   try {

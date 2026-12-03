@@ -53,6 +53,7 @@ export function depsFor(
   opts: { routes?: RouteTable; fetch?: typeof fetch } = {},
 ): RunDeps | null {
   const dev = devUpstream(env);
+  const isHuman = config.mode === "human";
   if (config.payer.kind === "user") {
     if (!userKey) return null;
     const chat = new OpenRouterClient({
@@ -63,7 +64,7 @@ export function depsFor(
       patienceMs: 120_000,
       fetch: opts.fetch,
     });
-    return { chat, jev: jevFor(env, opts.fetch), budget: undefined, callsPerSide: DEFAULT_LIMITS.callsPerGame, notes: true, recap: true };
+    return { chat, jev: jevFor(env, opts.fetch), budget: undefined, callsPerSide: DEFAULT_LIMITS.callsPerGame, notes: !isHuman, recap: !isHuman };
   }
 
   const clients: Partial<Record<Provider, ChatClient>> = {};
@@ -102,7 +103,7 @@ export function depsFor(
     });
   }
   const chat = new RoutingChatClient(opts.routes ?? FREE_ROUTES, clients);
-  chat.assertReady([config.guesser, config.answerer, NOTE_MODEL]);
+  chat.assertReady(isHuman ? [config.answerer] : [config.guesser, config.answerer, NOTE_MODEL]);
   const budget = env.CAPS.getByName("global");
-  return { chat, jev: jevFor(env, opts.fetch), budget, callsPerSide: DEFAULT_LIMITS.callsPerGame, notes: true, recap: true };
+  return { chat, jev: jevFor(env, opts.fetch), budget, callsPerSide: DEFAULT_LIMITS.callsPerGame, notes: !isHuman, recap: !isHuman };
 }

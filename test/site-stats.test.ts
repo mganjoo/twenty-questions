@@ -67,6 +67,24 @@ describe("site stats", () => {
     const s = await (await seeded([["g", "a", "error", 1]])).siteStats();
     expect(s).toEqual({ played: 0, stumped: 0, avgTurnsOnWins: null, guessers: [], answerers: [] });
   });
+
+  it("excludes human-guesser games from siteStats, stumped, and per-title stats", async () => {
+    const archive = await seeded([
+      ...mixed,
+      ["human", "a/x", "won", 4, "Eiffel Tower"],
+      ["human", "a/x", "lost", 20, "Eiffel Tower"],
+      ["g/one", "a/x", "won", 9, "Eiffel Tower"],
+    ]);
+    const s = await archive.siteStats();
+    expect(s.played).toBe(7);
+    expect(s.stumped).toBe(3);
+    expect(s.guessers.map((r) => r.model)).not.toContain("human");
+    const stumped = await archive.stumped();
+    expect(stumped.games.map((g) => g.guesser)).not.toContain("human");
+    const item = await archive.stats("Eiffel Tower");
+    expect(item.played).toBe(1);
+    expect(item.stumped).toBe(0);
+  });
 });
 
 describe("stumped games", () => {

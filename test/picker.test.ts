@@ -31,6 +31,12 @@ describe("pickerState", () => {
     expect(pickerState(null, paid, some)).toEqual({ beside: "none", locked: true });
     expect(pickerState(null, FREE_PAIR, some)).toEqual({ beside: "rounds", locked: false });
   });
+  it("in human mode, depends only on whether the answerer is free", () => {
+    expect(pickerState(false, paid, some, "human")).toEqual({ beside: "rounds", locked: false });
+    expect(pickerState(false, flashAnswers, some, "human")).toEqual({ beside: "connect", locked: true });
+    expect(pickerState(true, flashAnswers, null, "human")).toEqual({ beside: "connected", locked: false });
+    expect(pickerState(false, FREE_PAIR, { available: true, gamesLeft: 0 }, "human")).toEqual({ beside: "connect", locked: true });
+  });
 });
 
 describe("roundsLeft", () => {

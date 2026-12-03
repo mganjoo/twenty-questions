@@ -33,6 +33,11 @@ describe("endLabel", () => {
     expect(endLabel(result("forfeit")).text).toBe("Game over");
     expect(endLabel(result("error")).text).toBe("Game over");
   });
+  it("uses human-specific copy for You vs AI", () => {
+    expect(endLabel({ outcome: "won", turnsUsed: 5, guesser: "human" } as GameResult)).toEqual({ text: "Got it in 5", win: true });
+    expect(endLabel({ outcome: "lost", turnsUsed: 20, guesser: "human" } as GameResult)).toEqual({ text: "Out of turns", win: false });
+    expect(endLabel({ outcome: "forfeit", reason: "gave up", turnsUsed: 3, guesser: "human" } as GameResult)).toEqual({ text: "Gave up", win: false });
+  });
 });
 
 const q = (turn: number, answer: QuestionEvent["answer"] = "yes"): QuestionEvent => ({ type: "question", turn, question: `Q${turn}?`, answer, reason: "r", rejectedReplies: [], commands: [], cited: [], citedUnseen: [] });
@@ -80,6 +85,19 @@ describe("liveTurns", () => {
     expect(turnViews([{ ...q(1), note: "Born in Cardiff." } as QuestionEvent])[0]!.note).toBe("Born in Cardiff.");
     expect(turnViews([q(1)])[0]!.note).toBeUndefined();
   });
+
+  it("omits the AI guesser-thinking bubble in human mode and merges optimistic pending turns", () => {
+    let s = watchReducer(emptyWatch(), { type: "start", id: "h", category: "place", revealCategory: true, guesser: "human", answerer: "a/b", mode: "human" });
+    expect(liveTurns(s, false)).toEqual([]);
+    expect(liveTurns(s, false, { turn: 1, kind: "question", text: "Is it in Europe?" })).toEqual([
+      { turn: 1, kind: "question", text: "Is it in Europe?", answer: null, pending: "answer" },
+    ]);
+    s = watchReducer(s, q(1));
+    // Duplicate move event for the same turn is ignored (POST + SSE idempotency).
+    s = watchReducer(s, q(1));
+    expect(s.events).toHaveLength(1);
+    expect(liveTurns(s, false)).toEqual([{ turn: 1, kind: "question", text: "Q1?", answer: "yes", thinking: undefined, note: undefined }]);
+  });
 });
 
 describe("stripCells", () => {
@@ -107,6 +125,7 @@ describe("statusText", () => {
   it("says how it ended", () => {
     expect(statusText(headStatus(turnViews([q(1)]), result("won", 20)))).toBe("✓ Got it in 20");
     expect(statusText(headStatus(turns, result("lost", 20)))).toBe("Stumped");
+    expect(statusText(headStatus(turns, { outcome: "forfeit", reason: "gave up", turnsUsed: 3, guesser: "human" } as GameResult))).toBe("3 asked");
   });
 });
 

@@ -5,7 +5,7 @@ import { SplitCaps } from "../relay/caps";
 import { handleApi } from "../relay/handler";
 import { D1Archive } from "../server/archive";
 import { depsFor, devUpstream, isLocal, jevFor, openrouterBase } from "../server/deps";
-import { GameRun, type GameConfig, type RunnerStore } from "../server/runner";
+import { GameRun, type GameConfig, type HumanTurnInput, type RunnerStore } from "../server/runner";
 
 interface Env {
   ASSETS: Fetcher;
@@ -66,8 +66,8 @@ export class CapsStore extends DurableObject<Env> {
   status(visitor: string) {
     return this.caps.status(visitor);
   }
-  claimGame(visitor: string, gameId?: string) {
-    return this.caps.claimGame(visitor, gameId);
+  claimGame(visitor: string, gameId?: string, opts?: { holdSlot?: boolean }) {
+    return this.caps.claimGame(visitor, gameId, opts);
   }
   releaseGame(gameId: string) {
     return this.caps.releaseGame(gameId);
@@ -113,6 +113,7 @@ export class GameRunner extends DurableObject<Env> {
 
   async start(config: GameConfig, key?: string) {
     await this.game.init(config);
+    if (config.mode === "human") return;
     this.key = key;
     this.handoff++;
     await this.ctx.storage.setAlarm(Date.now());
@@ -139,8 +140,16 @@ export class GameRunner extends DurableObject<Env> {
     }
   }
 
-  access(owner?: string) {
-    return this.game.access(owner);
+  access(owner?: string, playToken?: string) {
+    return this.game.access(owner, playToken);
+  }
+
+  turn(input: HumanTurnInput, key?: string) {
+    return this.game.playTurn(input, (config) => depsFor(this.env, config, key));
+  }
+
+  giveUp(playToken?: string) {
+    return this.game.giveUp(playToken);
   }
 
   reportSource() {
@@ -178,8 +187,10 @@ async function api(req: Request, env: Env): Promise<Response> {
         start: (config, key) => env.GAMES.getByName(config.id).start(config, key),
         resume: (id, key, owner) => env.GAMES.getByName(id).resume(key, owner),
         events: (id, r) => env.GAMES.getByName(id).fetch(r),
-        access: (id, owner) => env.GAMES.getByName(id).access(owner),
+        access: (id, owner, playToken) => env.GAMES.getByName(id).access(owner, playToken),
         finished: (id) => archiveFor(env).result(id),
+        turn: (id, input, key) => env.GAMES.getByName(id).turn(input, key),
+        giveUp: (id, playToken) => env.GAMES.getByName(id).giveUp(playToken),
       },
     });
   } catch (e) {
