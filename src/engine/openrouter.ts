@@ -54,9 +54,19 @@ export function toUsage(u: any, model?: string): Usage {
   const completionTokens = u?.completion_tokens ?? 0;
   const cachedTokens = u?.prompt_tokens_details?.cached_tokens ?? 0;
   const hasTokens = promptTokens > 0 || completionTokens > 0;
+  const reported = typeof u?.cost === "number" && Number.isFinite(u.cost) ? (u.cost as number) : undefined;
+  // BYOK calls report cost 0 (or only OpenRouter's fee) and put the provider's charge in upstream_inference_cost.
+  const rawUpstream = u?.cost_details?.upstream_inference_cost;
+  const upstream = typeof rawUpstream === "number" && Number.isFinite(rawUpstream) && rawUpstream > 0 ? rawUpstream : undefined;
   let cost: number;
-  if (typeof u?.cost === "number" && Number.isFinite(u.cost) && (u.cost > 0 || (u.cost === 0 && !hasTokens))) {
-    cost = u.cost;
+  if (u?.is_byok === true && upstream !== undefined && reported !== undefined && reported > 0) {
+    cost = reported + upstream;
+  } else if (reported !== undefined && reported > 0) {
+    cost = reported;
+  } else if (upstream !== undefined) {
+    cost = upstream;
+  } else if (reported === 0 && !hasTokens) {
+    cost = 0;
   } else if (hasTokens) {
     const spec = model ? directSpecFor(model) : undefined;
     cost = spec

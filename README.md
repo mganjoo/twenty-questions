@@ -36,11 +36,11 @@ pnpm bench adversarial --run s3-place --category place --budget 1
 
 `adversarial` finds hard target candidates for a category without fixing a secret up front: it builds and caches a Wikipedia title pool (`pool`), plays a 20-turn search game where a cheap sorter model (`anthropic/claude-haiku-5.5` by default) keeps the larger half of the pool after each question (`search`), replays the search questions with the real article-reading answerer to verify survivors (`verify`), and screens verified candidates as normal games against other guessers (`screen`). Run all phases together or one phase at a time (`pnpm bench adversarial search ...`); every phase resumes from `private/adversarial/<run>/` (where `candidates.json` and screen transcripts are written) and enforces `--budget`. It never edits `private/targets.json`.
 
-By default (`BENCH_ROUTES` in `src/bench/config.ts`), `run` sends `openai/*` models directly to OpenAI (`OPENAI_API_KEY`), `anthropic/*` directly to Anthropic (`ANTHROPIC_API_KEY`), and `google/*` directly to Google Gemini (`GEMINI_API_KEY`). Override per vendor/model or globally with `--route`:
+By default (`BENCH_ROUTES` in `src/bench/config.ts`), `run` sends every model through OpenRouter (`OPENROUTER_API_KEY`). With OpenRouter BYOK, OpenRouter bills your own OpenAI/Anthropic/Google accounts; the benchmark counts the upstream charge (`cost_details.upstream_inference_cost`) plus OpenRouter's fee toward `--budget`. To call a provider directly instead, use `--route`:
 
 ```sh
-pnpm bench run --budget 3 --route openrouter             # route every model through OpenRouter
-pnpm bench run --budget 3 --route google=openrouter      # override one vendor
+pnpm bench run --budget 3 --route openai=openai,anthropic=anthropic,google=google   # all direct (OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY)
+pnpm bench run --budget 3 --route anthropic=anthropic                               # one vendor direct
 ```
 
 Only keys required by the active models and routes are needed; a missing key fails immediately before any game starts.

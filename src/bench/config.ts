@@ -16,11 +16,8 @@ export const GUESSERS = [
   "google/gemini-3.8-flash",
 ] as const;
 
-export const BENCH_ROUTES: RouteTable = {
-  openai: "openai",
-  anthropic: "anthropic",
-  google: "google",
-};
+// Everything goes through OpenRouter (BYOK covers OpenAI/Anthropic/Google); use --route for direct clients.
+export const BENCH_ROUTES: RouteTable = { "*": "openrouter" };
 
 export const paths = {
   publicTargets: join(ROOT, "benchmark/targets.json"),

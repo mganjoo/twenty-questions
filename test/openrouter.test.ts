@@ -45,6 +45,27 @@ describe("OpenRouterClient", () => {
     expect(rUnknown.usage.cost).toBeGreaterThanOrEqual(0.001);
   });
 
+  it("reads BYOK upstream cost", async () => {
+    const byok = (usage: Record<string, unknown>) => ({
+      choices: [{ finish_reason: "stop", message: { content: "Yes" } }],
+      usage: { prompt_tokens: 1000, completion_tokens: 100, prompt_tokens_details: { cached_tokens: 0 }, ...usage },
+    });
+    const zeroCost = await client(fakeFetch([ok(byok({ cost: 0, cost_details: { upstream_inference_cost: 0.0123 } }))]).fn).chat(req);
+    expect(zeroCost.usage.cost).toBe(0.0123);
+    const withFee = await client(
+      fakeFetch([ok(byok({ cost: 0.0005, is_byok: true, cost_details: { upstream_inference_cost: 0.01 } }))]).fn,
+    ).chat(req);
+    expect(withFee.usage.cost).toBeCloseTo(0.0105, 10);
+    const notByok = await client(
+      fakeFetch([ok(byok({ cost: 0.0004, cost_details: { upstream_inference_cost: 0.0003 } }))]).fn,
+    ).chat(req);
+    expect(notByok.usage.cost).toBe(0.0004);
+    const noDetails = await client(fakeFetch([ok(byok({ cost: 0 }))]).fn).chat(req);
+    expect(noDetails.usage.cost).toBeGreaterThan(0);
+    const unknownModel = await client(fakeFetch([ok(byok({ cost: 0, cost_details: { upstream_inference_cost: null } }))]).fn).chat(googleReq);
+    expect(unknownModel.usage.cost).toBeGreaterThanOrEqual(0.001);
+  });
+
   it("retries rate limits and network errors", async () => {
     const { fn } = fakeFetch([new Response("slow down", { status: 429 }), new TypeError("socket hang up"), ok(completion)]);
     expect((await client(fn).chat(req)).message.content).toBe("Yes");

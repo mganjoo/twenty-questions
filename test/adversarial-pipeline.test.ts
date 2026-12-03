@@ -507,9 +507,9 @@ describe("adversarial screen, full pipeline, and CLI wiring", () => {
     // Fail-fast missing API key check via createBenchChat (never falls back to OpenRouter)
     const rootDir = makeTempDir();
     await expect(
-      runAdversarial(parseAdversarialArgs(["search", "--run", "k", "--category", "food", "--budget", "1", "--guesser", "openai/gpt-5.6-sol"]), {
+      runAdversarial(parseAdversarialArgs(["search", "--run", "k", "--category", "food", "--budget", "1", "--guesser", "openai/gpt-5.6-sol", "--route", "openai=openai,anthropic=anthropic"]), {
         createBenchChat,
-        env: { ANTHROPIC_API_KEY: "an-k" },
+        env: { ANTHROPIC_API_KEY: "an-k", OPENROUTER_API_KEY: "or-k" },
         rootDir,
         log: () => {},
       }),

@@ -12,6 +12,8 @@ import { OpenRouterClient } from "../src/engine/openrouter";
 import { emptyUsage } from "../src/engine/types";
 import { FakeUpstream } from "./fake-upstream";
 
+const DIRECT = "openai=openai,anthropic=anthropic,google=google";
+
 const stubResponse = (content: string): ChatResponse => ({
   message: { role: "assistant", content },
   finishReason: "stop",
@@ -45,12 +47,25 @@ function makeFactories() {
 }
 
 describe("BENCH_ROUTES and CLI routing", () => {
-  it("defaults to direct OpenAI, direct Anthropic, and direct Google", () => {
-    expect(BENCH_ROUTES).toEqual({
-      openai: "openai",
-      anthropic: "anthropic",
-      google: "google",
+  it("defaults every model to OpenRouter", () => {
+    expect(BENCH_ROUTES).toEqual({ "*": "openrouter" });
+  });
+
+  it("sends every guesser and the answerer through one OpenRouter client by default", async () => {
+    const { created, calls, factories } = makeFactories();
+    const { chat, summary } = createBenchChat({
+      models: [...GUESSERS, ANSWERER],
+      env: { OPENROUTER_API_KEY: "or-key" },
+      factories,
     });
+    expect(summary).toBe("anthropic=openrouter, openai=openrouter, google=openrouter");
+    expect(created).toEqual([{ provider: "openrouter", apiKey: "or-key" }]);
+    await chat.chat({ model: "anthropic/claude-opus-5.5", messages: [{ role: "user", content: "hi" }] });
+    await chat.chat({ model: ANSWERER, messages: [{ role: "user", content: "hi" }] });
+    expect(calls).toEqual([
+      { provider: "openrouter", model: "anthropic/claude-opus-5.5" },
+      { provider: "openrouter", model: ANSWERER },
+    ]);
   });
 
   it("parses --route alongside other run flags", () => {
@@ -61,10 +76,11 @@ describe("BENCH_ROUTES and CLI routing", () => {
     expect(parsed.values.guessers).toBe("openai/gpt-5.6-sol");
   });
 
-  it("wires default routes across all guessers and answerer and dispatches each model to its provider", async () => {
+  it("wires direct routes across all guessers and answerer and dispatches each model to its provider", async () => {
     const { created, calls, factories } = makeFactories();
     const { chat, summary } = createBenchChat({
       models: [...GUESSERS, ANSWERER],
+      route: DIRECT,
       env: { OPENAI_API_KEY: "oa-key", ANTHROPIC_API_KEY: "an-key", GEMINI_API_KEY: "gg-key" },
       factories,
     });
@@ -90,6 +106,7 @@ describe("BENCH_ROUTES and CLI routing", () => {
     const { created, factories } = makeFactories();
     const { providers, summary } = createBenchChat({
       models: ["openai/gpt-5.6-sol", ANSWERER],
+      route: DIRECT,
       env: { OPENAI_API_KEY: "oa-key", GEMINI_API_KEY: "gg-key" },
       factories,
     });
@@ -124,7 +141,7 @@ describe("BENCH_ROUTES and CLI routing", () => {
     const vendorOverride = makeFactories();
     const r2 = createBenchChat({
       models: ["openai/gpt-5.6-sol", "anthropic/claude-opus-5.5", ANSWERER],
-      route: "openai=openrouter,google=openrouter",
+      route: "anthropic=anthropic",
       env: { OPENROUTER_API_KEY: "or-key", ANTHROPIC_API_KEY: "an-key" },
       factories: vendorOverride.factories,
     });
@@ -136,15 +153,16 @@ describe("BENCH_ROUTES and CLI routing", () => {
 
     const modelOverride = formatRouteSummary(
       ["openai/gpt-5.6-sol", "openai/gpt-5.6-luna", ANSWERER],
-      { ...BENCH_ROUTES, "openai/gpt-5.6-sol": "openrouter" },
+      { ...BENCH_ROUTES, "openai/gpt-5.6-sol": "openai" },
     );
-    expect(modelOverride).toBe("openai/gpt-5.6-sol=openrouter, openai/gpt-5.6-luna=openai, google=google");
+    expect(modelOverride).toBe("openai/gpt-5.6-sol=openai, openai/gpt-5.6-luna=openrouter, google=openrouter");
   });
 
   it("fails fast with env var and model name when a required key is missing (never falls back to OpenRouter)", () => {
     expect(() =>
       createBenchChat({
         models: ["openai/gpt-5.6-sol", ANSWERER],
+        route: DIRECT,
         env: { OPENROUTER_API_KEY: "or-key", GEMINI_API_KEY: "gg-key" },
       }),
     ).toThrow(/OPENAI_API_KEY.*"openai".*openai\/gpt-5\.6-sol/);
@@ -152,6 +170,7 @@ describe("BENCH_ROUTES and CLI routing", () => {
     expect(() =>
       createBenchChat({
         models: ["anthropic/claude-opus-5.5", ANSWERER],
+        route: DIRECT,
         env: { OPENROUTER_API_KEY: "or-key", GEMINI_API_KEY: "gg-key" },
       }),
     ).toThrow(/ANTHROPIC_API_KEY.*"anthropic".*anthropic\/claude-opus-5\.5/);
@@ -159,6 +178,7 @@ describe("BENCH_ROUTES and CLI routing", () => {
     expect(() =>
       createBenchChat({
         models: [ANSWERER],
+        route: DIRECT,
         env: { OPENROUTER_API_KEY: "or-key" },
       }),
     ).toThrow(/GEMINI_API_KEY.*"google".*google\/gemini-3\.8-flash/);
@@ -167,6 +187,13 @@ describe("BENCH_ROUTES and CLI routing", () => {
       createBenchChat({
         models: ["openai/gpt-5.6-sol", ANSWERER],
         route: "openrouter",
+        env: { OPENAI_API_KEY: "oa-key", GEMINI_API_KEY: "gg-key" },
+      }),
+    ).toThrow(/OPENROUTER_API_KEY.*"openrouter"/);
+
+    expect(() =>
+      createBenchChat({
+        models: ["openai/gpt-5.6-sol", ANSWERER],
         env: { OPENAI_API_KEY: "oa-key", GEMINI_API_KEY: "gg-key" },
       }),
     ).toThrow(/OPENROUTER_API_KEY.*"openrouter"/);
@@ -197,7 +224,7 @@ describe("BENCH_ROUTES and CLI routing", () => {
       { run: "pilot", guessers: "openai/gpt-5.6-sol,anthropic/claude-haiku-5.5", targets: "paris", trials: 1, budget: 5, concurrency: 2 },
       {
         loadTargets: () => [target],
-        env: { OPENAI_API_KEY: "oa-key", ANTHROPIC_API_KEY: "an-key", GEMINI_API_KEY: "gg-key", JEV_API_KEY: "jev-key" },
+        env: { OPENROUTER_API_KEY: "or-key", JEV_API_KEY: "jev-key" },
         factories,
         jev: new TypeSafeJev("jev-key"),
         log: (m) => logs.push(m),
@@ -209,12 +236,12 @@ describe("BENCH_ROUTES and CLI routing", () => {
     );
     expect(ranJobs).toBe(2);
     expect(logs[0]).toBe("2 games, budget $5, concurrency 2");
-    expect(logs[1]).toBe("routes: openai=openai, anthropic=anthropic, google=google");
+    expect(logs[1]).toBe("routes: openai=openrouter, anthropic=openrouter, google=openrouter");
 
     let calledOnMissingKey = false;
     await expect(
       runBench(
-        { run: "pilot", guessers: "openai/gpt-5.6-sol", targets: "paris", trials: 1, budget: 5, concurrency: 2 },
+        { run: "pilot", guessers: "openai/gpt-5.6-sol", targets: "paris", trials: 1, budget: 5, concurrency: 2, route: DIRECT },
         {
           loadTargets: () => [target],
           env: { OPENROUTER_API_KEY: "or-key", GEMINI_API_KEY: "gg-key", JEV_API_KEY: "jev-key" },
@@ -234,6 +261,7 @@ describe("BENCH_ROUTES and CLI routing", () => {
     const fake = new FakeUpstream();
     const { chat } = createBenchChat({
       models: ["openai/gpt-5.6-sol", "anthropic/claude-opus-5.5", ANSWERER],
+      route: DIRECT,
       env: { OPENAI_API_KEY: "oa-k", ANTHROPIC_API_KEY: "an-k", GEMINI_API_KEY: "gg-k" },
       factories: {
         openrouter: (apiKey) => new OpenRouterClient({ apiKey, baseUrl: "http://fake/openrouter", fetch: fake.fetch, retries: 0 }),
