@@ -106,4 +106,22 @@ describe("play", () => {
     expect(judgeDown.outcome).toBe("error");
     expect(judgeDown.forfeitBy).toBeUndefined();
   });
+
+  it("persists guesserEffort on GameResult only when provided", async () => {
+    const bare = await run(new FakeGuesser([g("Ibn Battuta")]));
+    expect("guesserEffort" in bare).toBe(false);
+
+    const withEffort = await play({
+      id: "g2",
+      target,
+      guesser: new FakeGuesser([g("Ibn Battuta")]),
+      answerer: new FakeAnswerer(),
+      judge: judge((x) => x === "Ibn Battuta"),
+      guesserModel: "a/guesser",
+      guesserEffort: "high",
+      answererModel: "a/answerer",
+      revealCategory: true,
+    });
+    expect(withEffort.guesserEffort).toBe("high");
+  });
 });

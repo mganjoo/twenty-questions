@@ -51,6 +51,10 @@ export function combinedScore(won: boolean, turns: number): number {
   return won ? 1 - 0.02 * Math.max(turns - 5, 0) : 0;
 }
 
+export function penalizedTurns(outcome: "won" | "lost" | "forfeit" | "error", turnsUsed: number): number {
+  return outcome === "won" ? turnsUsed : MAX_TURNS + 1;
+}
+
 export function parseCitations(reason: string): number[] {
   const lines = new Set<number>();
   for (const m of reason.matchAll(/L(\d+)(?:\s*[-–]\s*L?(\d+))?/g)) {

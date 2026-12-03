@@ -12,7 +12,8 @@ import type { Provider } from "../engine/models";
 import { OpenAIClient } from "../engine/openai";
 import { OpenRouterClient } from "../engine/openrouter";
 import { type RouteTable, RoutingChatClient, parseRouteOverrides, resolveProvider } from "../engine/router";
-import { leaderboard } from "../engine/scoring";
+import { type LeaderboardRow, formatGuesserKey, leaderboard, parseGuesserSpec } from "../engine/scoring";
+import type { GameResult } from "../engine/types";
 import { annualViews, fetchArticle, fetchRedirects } from "../engine/wiki";
 import { ANSWERER, BENCH_ROUTES, GUESSERS, SEASON, paths } from "./config";
 import { parseAdversarialArgs, runAdversarial } from "./adversarial";
@@ -134,13 +135,19 @@ export async function runBench(
   const envMap = deps.env ?? process.env;
   const all = (deps.loadTargets ?? loadTargets)();
   const targets = args.targets ? args.targets.split(",").map((id) => all.find((t) => t.id === id) ?? fail(`unknown target ${id}`)) : all;
-  const guessers = args.guessers ? args.guessers.split(",") : [...GUESSERS];
-  const { chat, summary } = createBenchChat({ models: [...guessers, ANSWERER], route: args.route, env: envMap, factories: deps.factories });
+  const guesserSpecs = (args.guessers ? args.guessers.split(",") : [...GUESSERS]).map(parseGuesserSpec);
+  const { chat, summary } = createBenchChat({
+    models: [...guesserSpecs.map((g) => g.model), ANSWERER],
+    route: args.route,
+    env: envMap,
+    factories: deps.factories,
+  });
   const jevKey = envMap.JEV_API_KEY;
   const jev = deps.jev ?? new TypeSafeJev(jevKey || fail("JEV_API_KEY is not set"));
   const jobs: Job[] = [];
   for (let trial = 1; trial <= args.trials; trial++)
-    for (const target of targets) for (const guesser of guessers) jobs.push({ target, guesser, trial });
+    for (const target of targets)
+      for (const g of guesserSpecs) jobs.push({ target, guesser: g.model, ...(g.effort !== undefined ? { effort: g.effort } : {}), trial });
   log(`${jobs.length} games, budget $${args.budget}, concurrency ${args.concurrency}`);
   log(`routes: ${summary}`);
   const r = await (deps.runJobs ?? runJobs)({ run: args.run, jobs, budget: args.budget, concurrency: args.concurrency, chat, jev, log });
@@ -150,6 +157,23 @@ export async function runBench(
 
 function fail(msg: string): never {
   throw new Error(msg);
+}
+
+export function buildReplaySummaries(publicGames: GameResult[]) {
+  return publicGames.map(({ id, guesser, guesserEffort, target, outcome, turnsUsed }) => ({
+    id,
+    guesser,
+    ...(guesserEffort !== undefined ? { guesserEffort } : {}),
+    target,
+    outcome,
+    turnsUsed,
+  }));
+}
+
+export function formatLeaderboardLine(r: LeaderboardRow): string {
+  const label = formatGuesserKey(r.guesser, r.effort);
+  const ci = r.avgTurnsCi95 !== null ? ` ±${r.avgTurnsCi95.toFixed(1).padEnd(4)}` : "      ";
+  return `${label.padEnd(34)} turns ${r.avgTurns.toFixed(1).padStart(4)}${ci}  win ${(r.winRate * 100).toFixed(0).padStart(3)}%  $${r.guesserCostPerGame.toFixed(3)}/game  forfeits ${r.forfeits} errors ${r.errors}`;
 }
 
 function aggregate(runName: string) {
@@ -165,15 +189,13 @@ function aggregate(runName: string) {
     answerer: results[0]?.answerer,
     games: results.length,
     rows,
-    replays: publicGames.map(({ id, guesser, target, outcome, turnsUsed }) => ({ id, guesser, target, outcome, turnsUsed })),
+    replays: buildReplaySummaries(publicGames),
     privateTargets: targets.filter((t) => t.private).length,
   });
   for (const g of publicGames) writeJson(join(out, "games", `${g.id}.json`), { ...g, private: undefined });
   writeJson(join(paths.webData, "index.json"), { latest: { season: SEASON, run: runName } });
   for (const r of rows) {
-    console.log(
-      `${r.guesser.padEnd(28)} win ${(r.winRate * 100).toFixed(0).padStart(3)}%  turns ${r.avgTurnsOnWins?.toFixed(1) ?? " - "}  score ${r.score.toFixed(2)}  $${r.costPerGame.toFixed(3)}/game  forfeits ${r.forfeits} errors ${r.errors}`,
-    );
+    console.log(formatLeaderboardLine(r));
   }
 }
 

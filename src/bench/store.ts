@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import type { ReasoningEffort } from "../engine/chat";
 import type { GameResult, Target } from "../engine/types";
 import { paths } from "./config";
 
@@ -36,8 +37,10 @@ export function loadArticle(t: StoredTarget): string {
   return readFileSync(articlePath(t), "utf8");
 }
 
-export const gameId = (guesser: string, targetId: string, trial: number) =>
-  `${guesser.replace(/[^a-z0-9.]+/gi, "-")}__${targetId}__t${trial}`;
+export const gameId = (guesser: string, targetId: string, trial: number, effort?: ReasoningEffort) => {
+  const slug = guesser.replace(/[^a-z0-9.]+/gi, "-");
+  return `${effort ? `${slug}--${effort}` : slug}__${targetId}__t${trial}`;
+};
 
 export const resultPath = (t: StoredTarget, run: string, id: string) => join(paths.results(t.private, run), `${id}.json`);
 

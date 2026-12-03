@@ -1,4 +1,4 @@
-import type { Message } from "./chat";
+import type { Message, ReasoningEffort } from "./chat";
 import type { Answer } from "./rules";
 
 export const CATEGORIES = ["animal", "creative work", "fictional character", "food", "person", "place"] as const;
@@ -76,6 +76,7 @@ export interface GameResult {
   id: string;
   target: Pick<Target, "id" | "title" | "category" | "revid">;
   guesser: string;
+  guesserEffort?: ReasoningEffort;
   answerer: string;
   revealCategory: boolean;
   outcome: "won" | "lost" | "forfeit" | "error";

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { combinedScore, normalizeName, parseCitations, parseReply } from "../src/engine/rules";
+import { MAX_TURNS, combinedScore, normalizeName, parseCitations, parseReply, penalizedTurns } from "../src/engine/rules";
 
 describe("parseReply", () => {
   it.each([
@@ -52,5 +52,15 @@ describe("combinedScore", () => {
     expect(combinedScore(true, 3)).toBe(1);
     expect(combinedScore(true, 15)).toBeCloseTo(0.8);
     expect(combinedScore(false, 20)).toBe(0);
+  });
+});
+
+describe("penalizedTurns", () => {
+  it("returns turnsUsed for wins and MAX_TURNS + 1 for losses and forfeits", () => {
+    expect(penalizedTurns("won", 1)).toBe(1);
+    expect(penalizedTurns("won", 14)).toBe(14);
+    expect(penalizedTurns("won", MAX_TURNS)).toBe(20);
+    expect(penalizedTurns("lost", 20)).toBe(21);
+    expect(penalizedTurns("forfeit", 3)).toBe(21);
   });
 });

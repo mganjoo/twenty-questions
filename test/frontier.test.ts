@@ -22,6 +22,8 @@ function row(guesser: string, winRate: number, guesserCostPerGame: number, costP
     games: 36,
     wins: Math.round(winRate * 36),
     winRate,
+    avgTurns: winRate * 15 + (1 - winRate) * 21,
+    avgTurnsCi95: null,
     avgTurnsOnWins: 15,
     score: winRate * 0.8,
     forfeits: 0,

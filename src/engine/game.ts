@@ -1,4 +1,5 @@
 import { MAX_TURNS, ANSWER_TEXT } from "./rules";
+import type { ReasoningEffort } from "./chat";
 import { InfraError, ModelError } from "./openrouter";
 import { openingMessage, remainingNote, type Guesser, type GuesserAction } from "./guesser";
 import type { Answerer } from "./answerer";
@@ -12,6 +13,7 @@ export interface PlayOptions {
   answerer: Answerer;
   judge: Judge;
   guesserModel: string;
+  guesserEffort?: ReasoningEffort;
   answererModel: string;
   revealCategory: boolean;
   onEvent?: (e: GameEvent) => void;
@@ -98,6 +100,7 @@ export async function play(o: PlayOptions): Promise<GameResult> {
     id: o.id,
     target: { id: o.target.id, title: o.target.title, category: o.target.category, revid: o.target.revid },
     guesser: o.guesserModel,
+    ...(o.guesserEffort !== undefined ? { guesserEffort: o.guesserEffort } : {}),
     answerer: o.answererModel,
     revealCategory: o.revealCategory,
     outcome,

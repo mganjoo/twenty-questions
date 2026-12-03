@@ -1,7 +1,12 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { pendingJobs, runJobs, type Job } from "../src/bench/runner";
+import { gameId, type StoredTarget } from "../src/bench/store";
 import type { JevClient } from "../src/engine/jev";
 import type { ChatClient, ChatRequest, ChatResponse } from "../src/engine/chat";
-import { emptyUsage } from "../src/engine/types";
+import { emptyUsage, type GameResult } from "../src/engine/types";
 import { Caps } from "../src/relay/caps";
 import type { StreamEvent } from "../src/server/events";
 import { type GameConfig, GameRun } from "../src/server/runner";
@@ -179,5 +184,104 @@ describe("GameRun", () => {
 
   it("has no stream for an unknown game", async () => {
     expect(await new GameRun(new MemoryStore()).stream(-1)).toBeNull();
+  });
+});
+
+describe("bench runner & gameId", () => {
+  it("keeps bare gameId unchanged and produces distinct non-colliding IDs with effort", () => {
+    expect(gameId("openai/gpt-5.6-sol", "paris", 1)).toBe("openai-gpt-5.6-sol__paris__t1");
+    expect(gameId("openai/gpt-5.6-sol", "paris", 1, undefined)).toBe("openai-gpt-5.6-sol__paris__t1");
+    expect(gameId("openai/gpt-5.6-sol", "paris", 1, "low")).toBe("openai-gpt-5.6-sol--low__paris__t1");
+    expect(gameId("openai/gpt-5.6-sol", "paris", 1, "high")).toBe("openai-gpt-5.6-sol--high__paris__t1");
+    expect(gameId("openai/gpt-5.6-sol", "paris", 1, "low")).not.toBe(gameId("openai/gpt-5.6-sol", "paris", 1, "high"));
+  });
+
+  it("passes effort to LlmGuesser, persists guesserEffort on GameResult, and isolates disk files per effort", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tq-bench-runner-"));
+    try {
+      const target: StoredTarget = {
+        id: "eiffel-tower",
+        title: "Eiffel Tower",
+        category: "place",
+        revid: 1,
+        redirects: ["Tour Eiffel"],
+        private: false,
+      };
+      const pathOf = (_t: StoredTarget, run: string, id: string) => join(dir, run, `${id}.json`);
+      const article = "# Eiffel Tower\n\nA wrought-iron tower in Paris.\n";
+
+      const seenRequests: Array<{ model: string; reasoningEffort: ChatRequest["reasoningEffort"] }> = [];
+      const script = [
+        ask("Is it in Europe?"),
+        yes(),
+        guess("Eiffel Tower"),
+        ask("Is it in France?"),
+        yes(),
+        guess("Eiffel Tower"),
+        guess("Eiffel Tower"),
+      ];
+      const chat: ChatClient = {
+        async chat(req: ChatRequest): Promise<ChatResponse> {
+          seenRequests.push({ model: req.model, reasoningEffort: req.reasoningEffort });
+          return script.shift()!;
+        },
+      };
+
+      const jobs: Job[] = [
+        { target, guesser: "openai/gpt-5.6-sol", effort: "low", trial: 1 },
+        { target, guesser: "openai/gpt-5.6-sol", effort: "high", trial: 1 },
+        { target, guesser: "openai/gpt-5.6-sol", trial: 1 },
+      ];
+
+      const { results } = await runJobs({
+        run: "test-run",
+        jobs,
+        budget: 10,
+        concurrency: 1,
+        chat,
+        jev,
+        log: () => {},
+        loadArticle: () => article,
+        resultPath: pathOf,
+      });
+
+      expect(results).toHaveLength(3);
+      // Guesser calls carry reasoningEffort; answerer calls never carry guesser's effort; bare job omits it.
+      expect(seenRequests).toEqual([
+        { model: "openai/gpt-5.6-sol", reasoningEffort: "low" },
+        { model: "google/gemini-3.8-flash", reasoningEffort: undefined },
+        { model: "openai/gpt-5.6-sol", reasoningEffort: "low" },
+        { model: "openai/gpt-5.6-sol", reasoningEffort: "high" },
+        { model: "google/gemini-3.8-flash", reasoningEffort: undefined },
+        { model: "openai/gpt-5.6-sol", reasoningEffort: "high" },
+        { model: "openai/gpt-5.6-sol", reasoningEffort: undefined },
+      ]);
+
+      // Saved files are distinct and persist guesserEffort only when set.
+      const lowFile = pathOf(target, "test-run", gameId("openai/gpt-5.6-sol", target.id, 1, "low"));
+      const highFile = pathOf(target, "test-run", gameId("openai/gpt-5.6-sol", target.id, 1, "high"));
+      const bareFile = pathOf(target, "test-run", gameId("openai/gpt-5.6-sol", target.id, 1));
+      expect(existsSync(lowFile)).toBe(true);
+      expect(existsSync(highFile)).toBe(true);
+      expect(existsSync(bareFile)).toBe(true);
+
+      const lowSaved = JSON.parse(readFileSync(lowFile, "utf8")) as GameResult;
+      const highSaved = JSON.parse(readFileSync(highFile, "utf8")) as GameResult;
+      const bareSaved = JSON.parse(readFileSync(bareFile, "utf8")) as GameResult;
+      expect(lowSaved).toMatchObject({ guesser: "openai/gpt-5.6-sol", guesserEffort: "low", outcome: "won", turnsUsed: 2 });
+      expect(highSaved).toMatchObject({ guesser: "openai/gpt-5.6-sol", guesserEffort: "high", outcome: "won", turnsUsed: 2 });
+      expect(bareSaved).toMatchObject({ guesser: "openai/gpt-5.6-sol", outcome: "won", turnsUsed: 1 });
+      expect("guesserEffort" in bareSaved).toBe(false);
+
+      // pendingJobs skips completed efforts but schedules a new effort for the same model/target/trial.
+      const remaining = pendingJobs(
+        "test-run",
+        [...jobs, { target, guesser: "openai/gpt-5.6-sol", effort: "xhigh", trial: 1 }],
+        pathOf,
+      );
+      expect(remaining).toEqual([{ target, guesser: "openai/gpt-5.6-sol", effort: "xhigh", trial: 1 }]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { createBenchChat, formatRouteSummary, parseBenchArgs, runBench } from "../src/bench/cli";
+import { buildReplaySummaries, createBenchChat, formatLeaderboardLine, formatRouteSummary, parseBenchArgs, runBench } from "../src/bench/cli";
 import { ANSWERER, BENCH_ROUTES, GUESSERS } from "../src/bench/config";
+import type { Job } from "../src/bench/runner";
 import type { StoredTarget } from "../src/bench/store";
 import { AnthropicClient } from "../src/engine/anthropic";
 import type { ChatClient, ChatRequest, ChatResponse } from "../src/engine/chat";
@@ -9,7 +10,8 @@ import { TypeSafeJev } from "../src/engine/jev";
 import type { Provider } from "../src/engine/models";
 import { OpenAIClient } from "../src/engine/openai";
 import { OpenRouterClient } from "../src/engine/openrouter";
-import { emptyUsage } from "../src/engine/types";
+import { leaderboard } from "../src/engine/scoring";
+import { emptyUsage, type GameResult } from "../src/engine/types";
 import { FakeUpstream } from "./fake-upstream";
 
 const DIRECT = "openai=openai,anthropic=anthropic,google=google";
@@ -282,5 +284,109 @@ describe("BENCH_ROUTES and CLI routing", () => {
     expect(oa.usage.cost).toBeGreaterThan(0);
     expect(an.usage.cost).toBeGreaterThan(0);
     expect(gg.usage.cost).toBeGreaterThan(0);
+  });
+
+  it("parses model@effort in runBench, strips effort for routing, and rejects invalid efforts before running", async () => {
+    const target: StoredTarget = {
+      id: "paris",
+      title: "Paris",
+      category: "place",
+      revid: 1,
+      redirects: [],
+      private: false,
+    };
+
+    const capturedJobs: Job[] = [];
+    const logs: string[] = [];
+    const { created, factories } = makeFactories();
+
+    await runBench(
+      {
+        run: "effort-pilot",
+        guessers: "openai/gpt-5.6-sol@low,openai/gpt-5.6-sol@high,anthropic/claude-haiku-5.5",
+        targets: "paris",
+        trials: 1,
+        budget: 5,
+        concurrency: 2,
+        route: DIRECT,
+      },
+      {
+        loadTargets: () => [target],
+        env: { OPENAI_API_KEY: "oa-key", ANTHROPIC_API_KEY: "an-key", GEMINI_API_KEY: "gg-key", JEV_API_KEY: "jev-key" },
+        factories,
+        jev: new TypeSafeJev("jev-key"),
+        log: (m) => logs.push(m),
+        runJobs: async (o) => {
+          capturedJobs.push(...o.jobs);
+          return { spent: 0, results: [], stoppedForBudget: false };
+        },
+      },
+    );
+
+    expect(created.map((c) => c.provider)).toEqual(["openai", "anthropic", "google"]);
+    expect(logs[1]).toBe("routes: openai=openai, anthropic=anthropic, google=google");
+    expect(capturedJobs.map((j) => ({ guesser: j.guesser, effort: j.effort, hasEffortKey: "effort" in j }))).toEqual([
+      { guesser: "openai/gpt-5.6-sol", effort: "low", hasEffortKey: true },
+      { guesser: "openai/gpt-5.6-sol", effort: "high", hasEffortKey: true },
+      { guesser: "anthropic/claude-haiku-5.5", effort: undefined, hasEffortKey: false },
+    ]);
+
+    let ranOnInvalid = false;
+    await expect(
+      runBench(
+        {
+          run: "bad",
+          guessers: "openai/gpt-5.6-sol@turbo",
+          targets: "paris",
+          trials: 1,
+          budget: 5,
+          concurrency: 1,
+        },
+        {
+          loadTargets: () => [target],
+          env: { OPENROUTER_API_KEY: "or-key", JEV_API_KEY: "jev-key" },
+          jev: new TypeSafeJev("jev-key"),
+          runJobs: async () => {
+            ranOnInvalid = true;
+            return { spent: 0, results: [], stoppedForBudget: false };
+          },
+        },
+      ),
+    ).rejects.toThrow(/invalid reasoning effort "turbo"/);
+    expect(ranOnInvalid).toBe(false);
+  });
+
+  it("includes guesserEffort on replay summaries when present and formats aggregate CLI lines with avgTurns ±CI", () => {
+    const mk = (id: string, targetId: string, turnsUsed: number, guesserEffort?: "low" | "high"): GameResult => ({
+      id,
+      target: { id: targetId, title: targetId, category: "place" },
+      guesser: "openai/gpt-5.6-sol",
+      ...(guesserEffort ? { guesserEffort } : {}),
+      answerer: ANSWERER,
+      revealCategory: true,
+      outcome: "won",
+      turnsUsed,
+      events: [],
+      usage: { guesser: { ...emptyUsage(), cost: 0.042 }, answerer: { ...emptyUsage(), cost: 0.015 }, judge: emptyUsage() },
+      durationMs: 1000,
+      startedAt: "",
+    });
+
+    const games = [mk("g1", "t1", 10, "high"), mk("g2", "t2", 14, "high"), mk("g3", "t1", 16)];
+    const replays = buildReplaySummaries(games);
+    expect(replays[0]).toMatchObject({ id: "g1", guesser: "openai/gpt-5.6-sol", guesserEffort: "high", turnsUsed: 10 });
+    expect("guesserEffort" in replays[2]!).toBe(false);
+
+    const rows = leaderboard(games);
+    const highLine = formatLeaderboardLine(rows[0]!);
+    const bareLine = formatLeaderboardLine(rows[1]!);
+    expect(highLine).toContain("openai/gpt-5.6-sol@high");
+    expect(highLine).toContain("turns 12.0 ±");
+    expect(highLine).toContain("win 100%");
+    expect(highLine).toContain("$0.042/game");
+    expect(bareLine).toContain("openai/gpt-5.6-sol");
+    expect(bareLine).not.toContain("@");
+    expect(bareLine).toContain("turns 16.0");
+    expect(bareLine).not.toContain("±");
   });
 });
