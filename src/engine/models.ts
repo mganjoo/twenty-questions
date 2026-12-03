@@ -95,6 +95,22 @@ export const MODELS = [
   },
 ] as const satisfies readonly ModelEntry[];
 
+// Display names for benchmark-only models (kept out of MODELS so the Play dropdown stays curated).
+export const BENCH_MODEL_NAMES: Record<string, string> = {
+  "anthropic/claude-fable-5.2": "Claude Fable 5.2",
+  "anthropic/claude-sonnet-5.5": "Claude Sonnet 5.5",
+  "openai/gpt-6.2-astra": "GPT-6.2 Astra",
+  "openai/gpt-6.2-sol": "GPT-6.2 Sol",
+  "openai/gpt-6.1-terra": "GPT-6.1 Terra",
+  "openai/gpt-6-luna": "GPT-6 Luna",
+  "x-ai/grok-4.7": "Grok 4.7",
+  "meta/muse-wonder": "Muse Wonder",
+  "meta/muse-ember": "Muse Ember",
+  "qwen/qwen4-max": "Qwen4 Max",
+  "z-ai/glm-5.4": "GLM-5.4",
+  "deepseek/deepseek-v4.1-flash-1017": "DeepSeek V4.1 Flash",
+};
+
 export interface Pair {
   guesser: string;
   answerer: string;

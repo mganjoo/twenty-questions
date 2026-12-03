@@ -233,9 +233,13 @@ export function logTicks(minLog: number, maxLog: number): number[] {
   return fine;
 }
 
-/** Shortens display names on compact/mobile charts (e.g. "Gemini 4 Neon" -> "Neon", "Claude Haiku 5.5" -> "Haiku 5.5"). */
+/** Shortens display names on compact/mobile charts (e.g. "Gemini 4 Neon" -> "Neon", "Claude Fable 5.2" -> "Fable 5.2", "DeepSeek V4.1 Flash" -> "DeepSeek V4.1"). */
 export function shortModelName(name: string): string {
-  return name.replace(/^(?:Gemini\s+\d+(?:\.\d+)?|GPT-\d+(?:\.\d+)?|Claude)\s+/i, "").trim() || name;
+  const stripped = name
+    .replace(/^(?:Gemini\s+\d+(?:\.\d+)?|GPT-\d+(?:\.\d+)?|Claude)\s+/i, "")
+    .replace(/^(DeepSeek\s+\S+)\s+Flash$/i, "$1")
+    .trim();
+  return stripped || name;
 }
 
 interface Candidate {

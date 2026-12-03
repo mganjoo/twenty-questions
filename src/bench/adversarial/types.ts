@@ -2,6 +2,7 @@ import { join } from "node:path";
 import type { PlayState } from "../../engine/game";
 import type { GuesserSnapshot } from "../../engine/guesser";
 import type { Answer } from "../../engine/rules";
+import { parseGuesserSpec } from "../../engine/scoring";
 import { CATEGORIES, type Category, type GameResult } from "../../engine/types";
 import { ANSWERER, GUESSERS, ROOT } from "../config";
 
@@ -9,7 +10,7 @@ export type Phase = "pool" | "search" | "verify" | "screen";
 export type AdversarialCommand = Phase | "all";
 
 export const DEFAULT_SORTER = "anthropic/claude-haiku-5.5";
-export const DEFAULT_SEARCH_GUESSER: string = GUESSERS[0];
+export const DEFAULT_SEARCH_GUESSER = "anthropic/claude-opus-5.5";
 export const DEFAULT_ANSWERER: string = ANSWERER;
 export const DEFAULT_CHUNK_SIZE = 120;
 export const DEFAULT_SORT_CONCURRENCY = 12;
@@ -55,11 +56,21 @@ export function adversarialPaths(rootDir = ADVERSARIAL_ROOT) {
 
 /**
  * Pick default screen guessers from GUESSERS that did NOT do the search.
- * Prefers one model per vendor first so the screening panel spans model families,
- * then fills any remaining slots in GUESSERS order.
+ * Strips any `@effort` suffix and deduplicates bare model IDs so adversarial
+ * screening never passes `@effort` as a raw model ID. Prefers one model per
+ * vendor first so the screening panel spans model families, then fills any
+ * remaining slots in GUESSERS order.
  */
 export function defaultScreenGuessers(searchGuesser: string, count = DEFAULT_SCREEN_COUNT): string[] {
-  const eligible = GUESSERS.filter((g) => g !== searchGuesser);
+  const excluded = parseGuesserSpec(searchGuesser).model;
+  const eligible: string[] = [];
+  const seenModel = new Set<string>();
+  for (const spec of GUESSERS) {
+    const model = parseGuesserSpec(spec).model;
+    if (model === excluded || seenModel.has(model)) continue;
+    seenModel.add(model);
+    eligible.push(model);
+  }
   const picked: string[] = [];
   const seenVendor = new Set<string>();
   for (const g of eligible) {

@@ -6,6 +6,7 @@ import {
   BudgetTracker,
   type CandidatesReport,
   DEFAULT_ANSWERER,
+  DEFAULT_SEARCH_GUESSER,
   DEFAULT_SORTER,
   type SearchState,
   adversarialPaths,
@@ -22,6 +23,7 @@ import { createBenchChat } from "../src/bench/cli";
 import { GUESSERS } from "../src/bench/config";
 import type { ChatClient, ChatRequest, ChatResponse } from "../src/engine/chat";
 import type { JevClient, JevQuestion, JevResult } from "../src/engine/jev";
+import { parseGuesserSpec } from "../src/engine/scoring";
 import { emptyUsage } from "../src/engine/types";
 import type { Article } from "../src/engine/wiki";
 import { ScriptedClient, reply, toolCall } from "./helpers";
@@ -346,15 +348,31 @@ describe("adversarial verify: first-mismatch stop, budget stop, and resume", () 
 });
 
 describe("adversarial screen, full pipeline, and CLI wiring", () => {
-  it("picks 3 default screen guessers from GUESSERS excluding search guesser across vendors", () => {
-    for (const searchGuesser of GUESSERS) {
+  it("picks 3 bare, deduplicated default screen guessers from GUESSERS excluding search guesser across vendors", () => {
+    expect(DEFAULT_SEARCH_GUESSER).toBe("anthropic/claude-opus-5.5");
+    expect(DEFAULT_SEARCH_GUESSER).not.toContain("@");
+
+    const bareGuessers = [...new Set(GUESSERS.map((g) => parseGuesserSpec(g).model))];
+    for (const searchGuesser of [...GUESSERS, DEFAULT_SEARCH_GUESSER]) {
+      const bareSearch = parseGuesserSpec(searchGuesser).model;
       const panel = defaultScreenGuessers(searchGuesser);
       expect(panel).toHaveLength(3);
-      expect(panel).not.toContain(searchGuesser);
-      for (const m of panel) expect(GUESSERS).toContain(m);
+      expect(panel).not.toContain(bareSearch);
+      expect(new Set(panel).size).toBe(3);
+      for (const m of panel) {
+        expect(m).not.toContain("@");
+        expect(bareGuessers).toContain(m);
+      }
       const vendors = new Set(panel.map((m) => m.split("/")[0]));
       expect(vendors.size).toBe(3);
     }
+
+    // Even when requesting more models than distinct vendors, repeated @effort entries are deduplicated.
+    const wide = defaultScreenGuessers("anthropic/claude-opus-5.5@high", 25);
+    expect(wide).not.toContain("anthropic/claude-opus-5.5");
+    expect(new Set(wide).size).toBe(wide.length);
+    expect(wide.length).toBe(bareGuessers.length - 1);
+    for (const m of wide) expect(m).not.toContain("@");
   });
 
   it("screens verified candidates, writes transcripts and candidates.json, pauses on budget, and resumes", async () => {

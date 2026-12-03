@@ -1,11 +1,13 @@
-import { MODELS } from "../../../src/engine/models";
+import { BENCH_MODEL_NAMES, MODELS } from "../../../src/engine/models";
 import type { Category } from "../../../src/engine/types";
 import type { SiteStats, StumpedGame } from "../../../src/server/archive";
 
 export type { ModelStats, SiteStats, StumpedGame } from "../../../src/server/archive";
 export { FREE_PAIR, MODELS, isFreePair, isModel, type Pair } from "../../../src/engine/models";
 
-export const modelName = (id: string) => MODELS.find((m) => m.id === id)?.name ?? id.split("/").pop()!;
+export const modelName = (id: string) =>
+  MODELS.find((m) => m.id === id)?.name ??
+  (Object.hasOwn(BENCH_MODEL_NAMES, id) ? BENCH_MODEL_NAMES[id]! : id.split("/").pop()!);
 
 export async function freeStatus(): Promise<{ available: boolean; gamesLeft: number }> {
   try {

@@ -7,10 +7,10 @@ import { AnthropicClient } from "../src/engine/anthropic";
 import type { ChatClient, ChatRequest, ChatResponse } from "../src/engine/chat";
 import { GoogleClient } from "../src/engine/google";
 import { TypeSafeJev } from "../src/engine/jev";
-import type { Provider } from "../src/engine/models";
+import { MODELS, type Provider } from "../src/engine/models";
 import { OpenAIClient } from "../src/engine/openai";
 import { OpenRouterClient } from "../src/engine/openrouter";
-import { leaderboard } from "../src/engine/scoring";
+import { leaderboard, parseGuesserSpec } from "../src/engine/scoring";
 import { emptyUsage, type GameResult } from "../src/engine/types";
 import { FakeUpstream } from "./fake-upstream";
 
@@ -56,11 +56,13 @@ describe("BENCH_ROUTES and CLI routing", () => {
   it("sends every guesser and the answerer through one OpenRouter client by default", async () => {
     const { created, calls, factories } = makeFactories();
     const { chat, summary } = createBenchChat({
-      models: [...GUESSERS, ANSWERER],
+      models: [...GUESSERS.map((g) => parseGuesserSpec(g).model), ANSWERER],
       env: { OPENROUTER_API_KEY: "or-key" },
       factories,
     });
-    expect(summary).toBe("anthropic=openrouter, openai=openrouter, google=openrouter");
+    expect(summary).toBe(
+      "anthropic=openrouter, openai=openrouter, google=openrouter, x-ai=openrouter, meta=openrouter, qwen=openrouter, z-ai=openrouter, deepseek=openrouter",
+    );
     expect(created).toEqual([{ provider: "openrouter", apiKey: "or-key" }]);
     await chat.chat({ model: "anthropic/claude-opus-5.5", messages: [{ role: "user", content: "hi" }] });
     await chat.chat({ model: ANSWERER, messages: [{ role: "user", content: "hi" }] });
@@ -78,20 +80,20 @@ describe("BENCH_ROUTES and CLI routing", () => {
     expect(parsed.values.guessers).toBe("openai/gpt-5.6-sol");
   });
 
-  it("wires direct routes across all guessers and answerer and dispatches each model to its provider", async () => {
+  it("wires direct routes across direct-supported models and answerer and dispatches each model to its provider", async () => {
     const { created, calls, factories } = makeFactories();
     const { chat, summary } = createBenchChat({
-      models: [...GUESSERS, ANSWERER],
+      models: [...MODELS.map((m) => m.id), ANSWERER],
       route: DIRECT,
       env: { OPENAI_API_KEY: "oa-key", ANTHROPIC_API_KEY: "an-key", GEMINI_API_KEY: "gg-key" },
       factories,
     });
 
-    expect(summary).toBe("anthropic=anthropic, openai=openai, google=google");
+    expect(summary).toBe("google=google, anthropic=anthropic, openai=openai");
     expect(created).toEqual([
+      { provider: "google", apiKey: "gg-key" },
       { provider: "anthropic", apiKey: "an-key" },
       { provider: "openai", apiKey: "oa-key" },
-      { provider: "google", apiKey: "gg-key" },
     ]);
 
     for (const model of ["anthropic/claude-opus-5.5", "openai/gpt-5.6-sol", "google/gemini-3.8-flash"]) {

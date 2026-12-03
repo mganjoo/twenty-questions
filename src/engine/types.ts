@@ -10,7 +10,7 @@ export interface Target {
   category: Category;
   revid?: number;
   redirects: string[];
-  tier?: "medium" | "hard";
+  tier?: "easy" | "medium" | "hard";
   annualViews?: number;
 }
 
