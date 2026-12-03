@@ -31,7 +31,7 @@ describe("extractToMarkdown", () => {
 });
 
 describe("leaderboard", () => {
-  const game = (guesser: string, outcome: GameResult["outcome"], turnsUsed: number, cost = 0.05): GameResult => ({
+  const game = (guesser: string, outcome: GameResult["outcome"], turnsUsed: number, cost = 0.05, answererCost = 0.02): GameResult => ({
     id: Math.random().toString(),
     target: { id: "t", title: "T", category: "place" },
     guesser,
@@ -40,7 +40,7 @@ describe("leaderboard", () => {
     outcome,
     turnsUsed,
     events: [],
-    usage: { guesser: { ...emptyUsage(), cost }, answerer: emptyUsage(), judge: emptyUsage() },
+    usage: { guesser: { ...emptyUsage(), cost }, answerer: { ...emptyUsage(), cost: answererCost }, judge: emptyUsage() },
     durationMs: 1000,
     startedAt: "",
   });
@@ -54,7 +54,8 @@ describe("leaderboard", () => {
       game("fast", "error", 1, 9),
     ]);
     expect(rows.map((r) => r.guesser)).toEqual(["fast", "slow"]);
-    expect(rows[0]).toMatchObject({ games: 2, wins: 1, winRate: 0.5, avgTurnsOnWins: 5, forfeits: 1, errors: 1, costPerGame: 0.05 });
+    expect(rows[0]).toMatchObject({ games: 2, wins: 1, winRate: 0.5, avgTurnsOnWins: 5, forfeits: 1, errors: 1, guesserCostPerGame: 0.05 });
+    expect(rows[0]!.costPerGame).toBeCloseTo(0.07);
     expect(rows[1]!.score).toBeCloseTo(0.4);
   });
 });

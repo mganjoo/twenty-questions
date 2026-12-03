@@ -11,6 +11,7 @@ export interface LeaderboardRow {
   forfeits: number;
   errors: number;
   costPerGame: number;
+  guesserCostPerGame: number;
   tokensPerGame: number;
   secondsPerGame: number;
   invalidPerGame: number;
@@ -43,6 +44,7 @@ export function leaderboard(results: GameResult[]): LeaderboardRow[] {
       forfeits: scored.filter((g) => g.outcome === "forfeit").length,
       errors: all.length - scored.length,
       costPerGame: mean(scored.map(gameCost)),
+      guesserCostPerGame: mean(scored.map((g) => g.usage.guesser.cost)),
       tokensPerGame: mean(scored.map((g) => g.usage.guesser.promptTokens + g.usage.guesser.completionTokens)),
       secondsPerGame: mean(scored.map((g) => g.durationMs / 1000)),
       invalidPerGame: mean(scored.map((g) => g.events.filter((e) => e.type === "question" && e.answer === "invalid_question").length)),
