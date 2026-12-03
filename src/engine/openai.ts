@@ -66,18 +66,24 @@ export function toOpenAIUsage(u: any, spec: DirectSpec, serviceTier: unknown): U
   const promptTokens = u?.input_tokens ?? 0;
   const cachedTokens = u?.input_tokens_details?.cached_tokens ?? 0;
   const completionTokens = u?.output_tokens ?? 0;
+  const cost =
+    u && (promptTokens > 0 || completionTokens > 0)
+      ? calculateCost(spec.pricing, {
+          input: promptTokens - cachedTokens,
+          cachedInput: cachedTokens,
+          output: completionTokens,
+          flex: serviceTier === "flex",
+        })
+      : u
+        ? 0
+        : 0.005;
   return {
     calls: 1,
     promptTokens,
     completionTokens,
     cachedTokens,
-    // OpenAI's input_tokens includes the cached ones.
-    cost: calculateCost(spec.pricing, {
-      input: promptTokens - cachedTokens,
-      cachedInput: cachedTokens,
-      output: completionTokens,
-      flex: serviceTier === "flex",
-    }),
+    // OpenAI's input_tokens includes the cached ones; missing usage fails closed.
+    cost,
   };
 }
 

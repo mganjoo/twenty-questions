@@ -17,8 +17,8 @@ const OLD_SECRET = "b".repeat(40);
 
 const wikipedia = (async (url: string) => {
   const u = new URL(url);
-  if (u.searchParams.get("prop") === "redirects") return Response.json({ query: { pages: [{ title: "Paris" }] } });
-  return Response.json({ query: { pages: [{ title: "Paris", revisions: [{ revid: 7 }], extract: "Paris is the capital of France." }] } });
+  if (u.searchParams.get("prop") === "redirects") return Response.json({ query: { pages: [{ title: "Paris", ns: 0 }] } });
+  return Response.json({ query: { pages: [{ title: "Paris", ns: 0, revisions: [{ revid: 7 }], extract: "Paris is the capital of France." }] } });
 }) as unknown as typeof fetch;
 
 const jev: JevClient = {

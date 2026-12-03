@@ -4,10 +4,6 @@ import * as entrypoint from "./src/worker/index.ts" with { type: "cf-worker" };
 // Local dev only: TQ_DEV_UPSTREAM=http://localhost:<port> points the game runner at a fake OpenRouter and Jev.
 const devUpstream = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.TQ_DEV_UPSTREAM;
 
-// Owner hashes (comma-separated) allowed into /api/debug/*. A signed-in visitor
-// not on the list sees their own hash in the 403 from any /api/debug/ route.
-const DEBUG_OWNERS = "REDACTED_OWNER_HASH";
-
 export default defineConfig({
   worker: {
     name: "twenty-questions",
@@ -31,7 +27,6 @@ export default defineConfig({
       OPENROUTER_API_KEY: bindings.secret(),
       JEV_API_KEY: bindings.secret(),
       DEV_UPSTREAM: devUpstream ? bindings.text(devUpstream) : null,
-      DEBUG_OWNERS: DEBUG_OWNERS ? bindings.text(DEBUG_OWNERS) : null,
     },
     exports: {
       CapsStore: exports.durableObject({ storage: "sqlite" }),

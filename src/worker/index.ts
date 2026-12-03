@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { Sealer } from "../auth/seal";
 import type { AuthDeps } from "../auth/session";
-import { Caps, type CapsSnapshot } from "../relay/caps";
+import { SplitCaps } from "../relay/caps";
 import { handleApi } from "../relay/handler";
 import { D1Archive } from "../server/archive";
 import { depsFor, devUpstream, isLocal, jevFor, openrouterBase } from "../server/deps";
@@ -26,7 +26,7 @@ interface Env {
   SESSION_SECRET_PREVIOUS?: string;
   // Local dev only: base URL of a fake upstream (<base>/openrouter, <base>/openai, <base>/anthropic, <base>/auth, <base>/jev).
   DEV_UPSTREAM?: string;
-  // Comma-separated owner hashes allowed into /api/debug/* (cloudflare.config.ts).
+  // Optional Worker secret: comma-separated owner hashes allowed into /api/debug/*.
   DEBUG_OWNERS?: string;
 }
 
@@ -50,38 +50,44 @@ async function authFor(env: Env, req: Request): Promise<AuthDeps | undefined> {
 }
 
 export class CapsStore extends DurableObject<Env> {
-  private caps = new Caps();
+  private readonly caps: SplitCaps;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    ctx.blockConcurrencyWhile(async () => {
-      this.caps.restore(await ctx.storage.get<CapsSnapshot>("caps"));
+    const s = ctx.storage;
+    this.caps = new SplitCaps({
+      get: (k) => s.get(k),
+      put: (k, v) => s.put(k, v),
+      deleteAll: () => s.deleteAll(),
     });
-  }
-
-  private async save<T>(result: T): Promise<T> {
-    await this.ctx.storage.put("caps", this.caps.snapshot());
-    return result;
   }
 
   status(visitor: string) {
     return this.caps.status(visitor);
   }
-  claimGame(visitor: string) {
-    return this.save(this.caps.claimGame(visitor));
+  claimGame(visitor: string, gameId?: string) {
+    return this.caps.claimGame(visitor, gameId);
   }
-  useJudge(visitor: string) {
-    return this.save(this.caps.useJudge(visitor));
+  releaseGame(gameId: string) {
+    return this.caps.releaseGame(gameId);
+  }
+  claimUserGame(owner: string) {
+    return this.caps.claimUserGame(owner);
+  }
+  useJudge(visitor: string, opts?: { ignoreGlobal?: boolean }) {
+    return this.caps.useJudge(visitor, opts);
   }
   useReport(visitor: string) {
-    return this.save(this.caps.useReport(visitor));
+    return this.caps.useReport(visitor);
+  }
+  useStats(visitor: string) {
+    return this.caps.useStats(visitor);
   }
   budgetLeft() {
     return this.caps.budgetLeft();
   }
-  async addCost(dollars: number) {
-    this.caps.addCost(dollars);
-    await this.save(undefined);
+  addCost(dollars: number) {
+    return this.caps.addCost(dollars);
   }
 }
 
@@ -182,18 +188,49 @@ async function api(req: Request, env: Env): Promise<Response> {
   }
 }
 
+function withSecurityHeaders(res: Response, url: URL): Response {
+  const headers = new Headers(res.headers);
+  if (!headers.has("Referrer-Policy")) headers.set("Referrer-Policy", "same-origin");
+  if (!headers.has("X-Content-Type-Options")) headers.set("X-Content-Type-Options", "nosniff");
+  if (!headers.has("X-Frame-Options")) headers.set("X-Frame-Options", "DENY");
+  if (!headers.has("Content-Security-Policy")) headers.set("Content-Security-Policy", "frame-ancestors 'none'");
+  if (url.protocol === "https:" && !headers.has("Strict-Transport-Security")) {
+    headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  }
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+}
+
+// Normalize cache key for stats routes so arbitrary query params can't bust the edge cache.
+function statsCacheKey(url: URL): Request | null {
+  const clean = new URL(url.origin + url.pathname);
+  if (url.pathname === "/api/stats") {
+    const title = url.searchParams.get("title")?.trim();
+    if (title) clean.searchParams.set("title", title.slice(0, 300));
+    return new Request(clean.toString(), { method: "GET" });
+  }
+  if (url.pathname === "/api/stats/site") {
+    return new Request(clean.toString(), { method: "GET" });
+  }
+  if (url.pathname === "/api/stats/stumped") {
+    const before = url.searchParams.get("before");
+    if (before) clean.searchParams.set("before", before.slice(0, 40));
+    return new Request(clean.toString(), { method: "GET" });
+  }
+  return null;
+}
+
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    const path = new URL(req.url).pathname;
-    if (!path.startsWith("/api/")) return env.ASSETS.fetch(req);
+    const url = new URL(req.url);
+    if (!url.pathname.startsWith("/api/")) return withSecurityHeaders(await env.ASSETS.fetch(req), url);
     // Stats are the same for everyone: serve them from the edge cache for a minute.
-    const cacheable = req.method === "GET" && (path === "/api/stats" || path === "/api/stats/site" || path === "/api/stats/stumped");
-    if (cacheable) {
-      const hit = await caches.default.match(req);
+    const cacheKey = req.method === "GET" ? statsCacheKey(url) : null;
+    if (cacheKey) {
+      const hit = await caches.default.match(cacheKey);
       if (hit) return hit;
     }
-    const res = await api(req, env);
-    if (cacheable && res.ok) ctx.waitUntil(caches.default.put(req, res.clone()));
+    const res = withSecurityHeaders(await api(req, env), url);
+    if (cacheKey && res.ok) ctx.waitUntil(caches.default.put(cacheKey, res.clone()));
     return res;
   },
 } satisfies ExportedHandler<Env>;

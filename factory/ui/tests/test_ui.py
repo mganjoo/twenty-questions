@@ -272,11 +272,28 @@ esac
             self.assertIn("event: asleep", joined)
             self.assertIn("Mayor notes", joined)
 
+    def _origin(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    def _fetch_token(self) -> str:
+        with urlopen(self._url("/personal/apps/factory/")) as resp:
+            html = resp.read().decode("utf-8")
+        marker = '<meta name="wheelhouse-token" content="'
+        start = html.index(marker) + len(marker)
+        end = html.index('"', start)
+        return html[start:end]
+
     def test_reply_blocked_and_create_idea(self) -> None:
+        token = self._fetch_token()
+        headers = {
+            "Content-Type": "application/json",
+            "Origin": self._origin(),
+            "X-Wheelhouse-Token": token,
+        }
         req = Request(
             self._url("/personal/apps/factory/api/tickets/0013/reply"),
             data=json.dumps({"reply": "Go with A"}).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
+            headers=headers,
             method="POST",
         )
         with urlopen(req) as resp:
@@ -292,7 +309,7 @@ esac
         req_new = Request(
             self._url("/personal/apps/factory/api/tickets/new"),
             data=json.dumps({"title": "Add dark mode toggle", "body": "Put it in the top bar."}).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
+            headers=headers,
             method="POST",
         )
         with urlopen(req_new) as resp:
@@ -304,6 +321,80 @@ esac
         created = self.root / "factory" / "state" / "tickets" / "inbox" / "0099-new-idea.md"
         self.assertTrue(created.is_file())
         self.assertIn("Put it in the top bar.", created.read_text(encoding="utf-8"))
+
+    def test_rejects_dns_rebinding_and_cross_site_posts(self) -> None:
+        token = self._fetch_token()
+
+        # Unknown Host header (DNS rebinding) rejected on GET
+        req_host = Request(
+            self._url("/personal/apps/factory/api/overview"),
+            headers={"Host": "evil.example:8820"},
+        )
+        with self.assertRaises(HTTPError) as ctx:
+            urlopen(req_host)
+        self.assertEqual(ctx.exception.code, 403)
+
+        # POST with non-JSON Content-Type rejected (blocks simple no-CORS forms)
+        req_ct = Request(
+            self._url("/personal/apps/factory/api/tickets/new"),
+            data=b'{"title":"x"}',
+            headers={
+                "Content-Type": "text/plain",
+                "Origin": self._origin(),
+                "X-Wheelhouse-Token": token,
+            },
+            method="POST",
+        )
+        with self.assertRaises(HTTPError) as ctx:
+            urlopen(req_ct)
+        self.assertEqual(ctx.exception.code, 415)
+
+        # POST with cross-site Origin rejected
+        req_origin = Request(
+            self._url("/personal/apps/factory/api/tickets/new"),
+            data=b'{"title":"x"}',
+            headers={
+                "Content-Type": "application/json",
+                "Origin": "https://evil.example",
+                "X-Wheelhouse-Token": token,
+            },
+            method="POST",
+        )
+        with self.assertRaises(HTTPError) as ctx:
+            urlopen(req_origin)
+        self.assertEqual(ctx.exception.code, 403)
+
+        # POST missing Origin rejected
+        req_no_origin = Request(
+            self._url("/personal/apps/factory/api/tickets/new"),
+            data=b'{"title":"x"}',
+            headers={
+                "Content-Type": "application/json",
+                "X-Wheelhouse-Token": token,
+            },
+            method="POST",
+        )
+        with self.assertRaises(HTTPError) as ctx:
+            urlopen(req_no_origin)
+        self.assertEqual(ctx.exception.code, 403)
+
+        # POST with missing or wrong CSRF token rejected
+        req_bad_tok = Request(
+            self._url("/personal/apps/factory/api/tickets/new"),
+            data=b'{"title":"x"}',
+            headers={
+                "Content-Type": "application/json",
+                "Origin": self._origin(),
+                "X-Wheelhouse-Token": "wrong-token",
+            },
+            method="POST",
+        )
+        with self.assertRaises(HTTPError) as ctx:
+            urlopen(req_bad_tok)
+        self.assertEqual(ctx.exception.code, 403)
+
+        # Verify no ticket was created by any rejected request
+        self.assertFalse((self.root / "factory" / "state" / "tickets" / "inbox" / "0099-new-idea.md").exists())
 
 
 if __name__ == "__main__":

@@ -85,6 +85,7 @@ export const categoryCriteria = (): Record<string, string> => ({
 export async function classifyMany(
   jev: JevClient,
   items: Array<{ title: string; description: string }>,
+  onUsage?: (usage: Usage) => void | Promise<void>,
 ): Promise<Array<Category | null>> {
   if (!items.length) return [];
   const questions = Object.fromEntries(
@@ -98,6 +99,9 @@ export async function classifyMany(
     ]),
   );
   const res = await jev.decide({ items }, questions);
+  const usage = emptyUsage();
+  addUsage(usage, res.usage);
+  if (onUsage) await onUsage(usage);
   return items.map((_, i) => {
     const a = res.answers[`item${i}`];
     const c = a?.type === "choice" ? a.choice : "unsupported";

@@ -34,6 +34,17 @@ describe("OpenRouterClient", () => {
     expect(JSON.parse(sent[0]!.body as string).provider).toEqual({ order: ["openai/flex", "openai"], allow_fallbacks: false });
   });
 
+  it("fails closed with a non-zero cost estimate if OpenRouter omits usage.cost", async () => {
+    const noCost = {
+      choices: [{ finish_reason: "stop", message: { content: "Yes" } }],
+      usage: { prompt_tokens: 1000, completion_tokens: 100, prompt_tokens_details: { cached_tokens: 0 } },
+    };
+    const rKnown = await client(fakeFetch([ok(noCost)]).fn).chat(req);
+    expect(rKnown.usage.cost).toBeGreaterThan(0);
+    const rUnknown = await client(fakeFetch([ok(noCost)]).fn).chat(googleReq);
+    expect(rUnknown.usage.cost).toBeGreaterThanOrEqual(0.001);
+  });
+
   it("retries rate limits and network errors", async () => {
     const { fn } = fakeFetch([new Response("slow down", { status: 429 }), new TypeError("socket hang up"), ok(completion)]);
     expect((await client(fn).chat(req)).message.content).toBe("Yes");

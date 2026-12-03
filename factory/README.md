@@ -35,10 +35,10 @@ Each ticket has a **Work log**. Whoever works it (worker or mayor) adds a line f
 - `scripts/shot.mjs`: headless screenshots through the system Chrome. Saved to `state/shots/<id>/`.
 - `scripts/statusline.sh`: status line for Claude factory sessions (set with `--settings`, so your own status line is untouched). Saves plan usage (`rate_limits`) to `state/workers/usage.json` for `status` and `report`.
 - `scripts/report.py` (`factory.sh report [--since YYYY-MM-DD]`): what each worker and model delivered—claims, hand-ins, merges (first-try or not), bounces, failed merges, escalations, blocks, reclaims, median claim-to-review minutes, Work log entries, tokens from Claude and Antigravity transcripts, and Claude plan usage.
-- `state/` (gitignored in this repo; backed by its own nested private git repo `your-org/twenty-questions-factory-state`):
+- `state/` (gitignored in this repo; optionally backed by a separate private git repo cloned at `factory/state`):
   - Tracked in the state repo: `state/tickets/` (queue folders `draft/` .. `done/`), `state/workers/*/notes.md`, and `state/history/events.jsonl` (append-only lifecycle log; commits carry `Factory-Ticket` and `Factory-Worker` trailers). `factory.sh` snapshots changes locally on `claim`/`move`/`merge` and pushes on `merge` and every watchdog pass.
   - Ignored inside `state/.gitignore`: `state/shots/` (verification PNGs), `state/workers/usage.json`, rendered `prompt.md`, `agy` session logs (`sessions/*.log`), `merge-<id>.out`, and locks.
-  - On a fresh clone: `git clone https://github.com/your-org/twenty-questions-factory-state.git factory/state`.
+  - Optional dev keys hook: place an executable script at `~/.config/twenty-questions/dev-vars.sh` (or set `FACTORY_DEV_VARS_CMD`) that prints `KEY=VALUE` lines to stdout; `factory.sh` writes it atomically to each worker worktree's `.dev.vars` (`0600`) on wake. Keep it outside `factory/` so workers cannot edit it.
 - `../.worktrees/` (gitignored): one git worktree per worker plus `merge`.
 
 Workers escalate tickets that are too hard for their class (haiku → sonnet → opus) by editing `class:`. Liveness comes from each session's transcript (`claude` JSONL or `agy` `brain/<id>/.system_generated/logs/transcript.jsonl`), which updates with every message. The watchdog restarts sessions holding work after 30+ minutes of silence.

@@ -33,6 +33,7 @@ export interface GameConfig {
 export interface Budget {
   budgetLeft(): Awaitable<boolean>;
   addCost(dollars: number): Awaitable<void>;
+  releaseGame?(gameId: string): Awaitable<void>;
 }
 
 export interface RunDeps {
@@ -216,6 +217,7 @@ export class GameRun {
   async run(depsFor: (config: GameConfig) => RunDeps | null, now = Date.now): Promise<number | undefined> {
     if (this.running) return;
     this.running = true;
+    let release: (() => Awaitable<void>) | undefined;
     try {
       const config = await this.store.get<GameConfig>("config");
       const status = await this.store.get<Status>("status");
@@ -239,6 +241,7 @@ export class GameRun {
         await this.store.put("status", "paused" satisfies Status);
         return paused!.at + PAUSE_MS;
       }
+      release = deps.budget?.releaseGame ? () => deps.budget!.releaseGame!(config.id) : undefined;
       await this.store.put("status", "running" satisfies Status);
       if (status === "resuming") this.emit({ type: "resumed" });
       const session = this.session(config, deps, status === "resuming" ? paused : undefined);
@@ -265,6 +268,11 @@ export class GameRun {
         return p.at + PAUSE_MS;
       }
     } finally {
+      try {
+        await release?.();
+      } catch (e) {
+        console.error("couldn't release free game slot", (e as Error).name);
+      }
       this.running = false;
     }
   }
@@ -276,10 +284,10 @@ export class GameRun {
     return { ...r, events: r.events.map((e) => (e.type === "question" && notes.has(e.turn) ? { ...e, note: notes.get(e.turn) } : e)) };
   }
 
-  // On the player's key, upstream error text (account details, stack traces)
-  // stays out of the public result: only the error's first clause is kept.
-  private redact(config: GameConfig, r: GameResult): GameResult {
-    if (config.payer.kind !== "user" || !r.reason) return r;
+  // Upstream error text (account details, provider bodies, stack traces) stays out
+  // of the public result and D1 for every payer: only the first clause is kept.
+  private redact(_config: GameConfig, r: GameResult): GameResult {
+    if (!r.reason) return r;
     return { ...r, reason: r.reason.split(/[:(\n]/)[0]!.trim().slice(0, 80) };
   }
 

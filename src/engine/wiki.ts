@@ -57,7 +57,8 @@ export async function fetchArticle(title: string, fetchFn: Fetch = fetch): Promi
     fetchFn,
   );
   const page = data.query.pages[0];
-  if (page.missing) throw new Error(`no Wikipedia article titled ${JSON.stringify(title)}`);
+  // Only mainspace encyclopedia articles (ns === 0): rejects User:, Draft:, Talk:, etc.
+  if (!page || page.missing || page.ns !== 0) throw new Error(`no Wikipedia article titled ${JSON.stringify(title)}`);
   const markdown = extractToMarkdown(page.title, page.revisions[0].revid, page.extract);
   return { title: page.title, revid: page.revisions[0].revid, markdown, summary: firstParagraph(markdown) };
 }
@@ -65,7 +66,8 @@ export async function fetchArticle(title: string, fetchFn: Fetch = fetch): Promi
 // The article a title lands on after Wikipedia's redirects and normalisation.
 export async function resolveTitle(title: string, fetchFn: Fetch = fetch): Promise<string> {
   const data = await getJson(apiUrl({ action: "query", redirects: "1", titles: title }), fetchFn, 1);
-  return data.query.pages[0]?.title ?? title;
+  const page = data.query.pages[0];
+  return page && !page.missing && (page.ns === undefined || page.ns === 0) ? (page.title ?? title) : title;
 }
 
 export async function fetchRedirects(title: string, fetchFn: Fetch = fetch): Promise<string[]> {
@@ -100,7 +102,7 @@ export async function searchArticles(query: string, fetchFn: Fetch = fetch, limi
   if (!query.trim()) return [];
   const data = await getJson(
     apiUrl({
-      action: "query", generator: "prefixsearch", gpssearch: query, gpslimit: String(limit), redirects: "1",
+      action: "query", generator: "prefixsearch", gpssearch: query, gpslimit: String(limit), gpsnamespace: "0", redirects: "1",
       prop: "description|pageimages", piprop: "thumbnail", pithumbsize: "120",
     }),
     fetchFn,

@@ -38,6 +38,10 @@ function saveSeenKeys() {
   }
 }
 
+function csrfToken() {
+  return document.querySelector('meta[name="wheelhouse-token"]')?.getAttribute("content") || "";
+}
+
 function esc(str) {
   return String(str ?? "")
     .replace(/&/g, "&amp;")
@@ -249,7 +253,7 @@ async function handleBlockedReply(ev) {
   try {
     const res = await fetch(`./api/tickets/${encodeURIComponent(id)}/reply`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "X-Wheelhouse-Token": csrfToken() },
       body: JSON.stringify({ reply }),
     });
     const body = await res.json().catch(() => ({}));
@@ -893,7 +897,7 @@ async function handleIdeaSubmit(ev) {
   try {
     const res = await fetch("./api/tickets/new", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "X-Wheelhouse-Token": csrfToken() },
       body: JSON.stringify({ title, body }),
     });
     const out = await res.json().catch(() => ({}));

@@ -8,14 +8,18 @@ import type { GameConfig } from "../server/runner";
 import type { GameView } from "../server/events";
 import type { GameResult } from "../engine/types";
 import { FREE_PAIR, isFreePair, isModel } from "../engine/models";
+import { visitorBucket } from "./caps";
 
 type Awaitable<T> = T | Promise<T>;
 
 export interface CapsApi {
   status(visitor: string): Awaitable<{ available: boolean; gamesLeft: number }>;
-  claimGame(visitor: string): Awaitable<{ ok: true } | { error: string }>;
-  useJudge(visitor: string): Awaitable<boolean>;
+  claimGame(visitor: string, gameId?: string): Awaitable<{ ok: true } | { error: string }>;
+  claimUserGame?(owner: string): Awaitable<boolean>;
+  useJudge(visitor: string, opts?: { ignoreGlobal?: boolean }): Awaitable<boolean>;
   useReport(visitor: string): Awaitable<boolean>;
+  useStats?(visitor: string): Awaitable<boolean>;
+  addCost?(dollars: number): Awaitable<void>;
 }
 
 export type ResumeResult = "ok" | "not_paused" | "expired" | "forbidden";
@@ -76,7 +80,11 @@ const gameError = (status: number, error: string, message: string) => json(statu
 const CAPS_MESSAGES: Record<string, string> = {
   visitor_limit: "No free games left today.",
   daily_budget: "Free games are done for today.",
+  busy: "Too many free games running right now. Try again in a minute.",
 };
+
+// Keep config + snapshots safely below Durable Object per-value storage limits.
+const MAX_ARTICLE_CHARS = 400_000;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const GAME = /^\/api\/games\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(events|resume)$/;
@@ -95,7 +103,7 @@ async function startGame(body: any, visitor: string, session: Session | null, d:
     if (!status.available) return gameError(429, "daily_budget", CAPS_MESSAGES.daily_budget!);
     if (status.gamesLeft <= 0) return gameError(429, "visitor_limit", CAPS_MESSAGES.visitor_limit!);
   }
-  if (!(await d.caps.useJudge(visitor))) return gameError(429, "limit", "Too many tries today.");
+  if (!(await d.caps.useJudge(visitor, { ignoreGlobal: !!session }))) return gameError(429, "limit", "Too many tries today.");
 
   let article;
   try {
@@ -104,17 +112,24 @@ async function startGame(body: any, visitor: string, session: Session | null, d:
     if (/^no Wikipedia article/.test((e as Error).message)) return gameError(404, "no_article", "Wikipedia has no article by that name.");
     return gameError(502, "wikipedia", "Couldn't reach Wikipedia. Try again.");
   }
-  const [{ category }, redirects] = await Promise.all([
+  if (article.markdown.length > MAX_ARTICLE_CHARS) return gameError(422, "unsupported", "That article is too long to play.");
+  const [{ category, usage: classifyUsage }, redirects] = await Promise.all([
     classifyCategory(d.jev, article.title, article.summary),
     fetchRedirects(article.title, d.fetch).catch(() => []),
   ]);
+  if (classifyUsage.cost > 0) await d.caps.addCost?.(classifyUsage.cost);
   if (!category) return gameError(422, "unsupported", "That one can't be played.");
 
-  if (!session) {
-    const claim = await d.caps.claimGame(visitor);
+  const id = crypto.randomUUID();
+  if (session) {
+    const ownerKey = session.identified ? session.owner : `anon:${visitorBucket(visitor)}`;
+    if (d.caps.claimUserGame && !(await d.caps.claimUserGame(ownerKey))) {
+      return gameError(429, "visitor_limit", "Too many games today.");
+    }
+  } else {
+    const claim = await d.caps.claimGame(visitor, id);
     if ("error" in claim) return gameError(429, claim.error, CAPS_MESSAGES[claim.error] ?? "No free games right now.");
   }
-  const id = crypto.randomUUID();
   const config: GameConfig = {
     id,
     title: article.title,
@@ -173,9 +188,10 @@ async function report(body: any, visitor: string, d: RelayDeps): Promise<Respons
 const sameOrigin = (req: Request) => req.headers.get("Origin") === new URL(req.url).origin;
 
 // How a thing has gone before, counted under the article the title redirects to.
-async function gameStats(title: string, d: RelayDeps): Promise<Response> {
+async function gameStats(title: string, visitor: string, d: RelayDeps): Promise<Response> {
   title = title.trim().slice(0, 300);
   if (!title || !d.stats) return json(200, { played: 0, stumped: 0, lastId: null, lastStumpedId: null });
+  if (d.caps.useStats && !(await d.caps.useStats(visitor))) return json(429, { error: "limit" });
   const target = await resolveTitle(title, d.fetch).catch(() => title);
   return new Response(JSON.stringify(await d.stats(target)), {
     headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=60" },
@@ -185,15 +201,54 @@ async function gameStats(title: string, d: RelayDeps): Promise<Response> {
 const cached = (data: unknown) =>
   new Response(JSON.stringify(data), { headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=60" } });
 
-async function siteStats(url: URL, d: RelayDeps): Promise<Response | null> {
+async function siteStats(url: URL, visitor: string, d: RelayDeps): Promise<Response | null> {
   if (url.pathname === "/api/stats/site") {
+    if (d.caps.useStats && !(await d.caps.useStats(visitor))) return json(429, { error: "limit" });
     return cached(d.site ? await d.site.stats() : { played: 0, stumped: 0, avgTurnsOnWins: null, guessers: [], answerers: [] });
   }
   if (url.pathname === "/api/stats/stumped") {
+    if (d.caps.useStats && !(await d.caps.useStats(visitor))) return json(429, { error: "limit" });
     const before = url.searchParams.get("before")?.slice(0, 40) || undefined;
     return cached(d.site ? await d.site.stumped(before) : { games: [], more: false });
   }
   return null;
+}
+
+const MAX_BODY_BYTES = 300_000;
+
+// Read a request body with a hard streaming byte cap so chunked bodies without
+// Content-Length cannot exhaust memory before failing with 413.
+async function readBoundedText(req: Request, maxBytes = MAX_BODY_BYTES): Promise<string | null> {
+  const contentLength = Number(req.headers.get("Content-Length") ?? 0);
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) return null;
+  if (!req.body) {
+    const raw = await req.text();
+    return raw.length > maxBytes ? null : raw;
+  }
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    merged.set(c, offset);
+    offset += c.byteLength;
+  }
+  return new TextDecoder().decode(merged);
 }
 
 const DEBUG_GAME = /^\/api\/debug\/games\/([\w-]{1,64})$/;
@@ -232,8 +287,8 @@ export async function handleApi(req: Request, visitor: string, d: RelayDeps): Pr
     return (await handleAuth(req, path, d.auth)) ?? json(404, { error: "not_found" });
   }
   if (req.method === "GET" && path === "/api/free/status") return json(200, await d.caps.status(visitor));
-  if (req.method === "GET" && path === "/api/stats") return gameStats(new URL(req.url).searchParams.get("title") ?? "", d);
-  if (req.method === "GET" && path.startsWith("/api/stats/")) return (await siteStats(new URL(req.url), d)) ?? json(404, { error: "not_found" });
+  if (req.method === "GET" && path === "/api/stats") return gameStats(new URL(req.url).searchParams.get("title") ?? "", visitor, d);
+  if (req.method === "GET" && path.startsWith("/api/stats/")) return (await siteStats(new URL(req.url), visitor, d)) ?? json(404, { error: "not_found" });
   if (path.startsWith("/api/debug/")) {
     const res = (await debugGate(req, d)) ?? (req.method !== "GET" ? json(405, { error: "method" }) : d.debug && (await debugApi(new URL(req.url), d.debug))) ?? json(404, { error: "not_found" });
     res.headers.set("Cache-Control", "no-store");
@@ -246,8 +301,8 @@ export async function handleApi(req: Request, visitor: string, d: RelayDeps): Pr
   if (game && req.method === "POST" && game[2] === "resume") return resumeGame(game[1]!, d.auth ? await readSession(req, d.auth) : null, d);
   if (req.method !== "POST") return json(405, { error: "method" });
 
-  const raw = await req.text();
-  if (raw.length > 300_000) return json(413, { error: "too_large" });
+  const raw = await readBoundedText(req);
+  if (raw === null) return json(413, { error: "too_large" });
   let body: any = {};
   try {
     body = raw ? JSON.parse(raw) : {};
@@ -266,11 +321,15 @@ export async function handleApi(req: Request, visitor: string, d: RelayDeps): Pr
         title: String(h?.title ?? "").slice(0, 200),
         description: String(h?.description ?? "").slice(0, 300),
       }));
-      return json(200, { categories: await classifyMany(d.jev, hits) });
+      const categories = await classifyMany(d.jev, hits, async (u) => {
+        if (u.cost > 0) await d.caps.addCost?.(u.cost);
+      });
+      return json(200, { categories });
     }
     const title = String(body.title ?? "").slice(0, 300);
     const summary = String(body.summary ?? "").slice(0, 4000);
-    const { category, confidence } = await classifyCategory(d.jev, title, summary);
+    const { category, confidence, usage } = await classifyCategory(d.jev, title, summary);
+    if (usage.cost > 0) await d.caps.addCost?.(usage.cost);
     return json(200, { category, confidence });
   }
 

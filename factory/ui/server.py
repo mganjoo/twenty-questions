@@ -8,9 +8,11 @@ mutations via `factory/factory.sh` (as `FACTORY_ACTOR=milind`).
 from __future__ import annotations
 
 import argparse
+import hmac
 import json
 import mimetypes
 import os
+import secrets
 import signal
 import sys
 import threading
@@ -30,6 +32,41 @@ from data import FactoryMonitor  # noqa: E402
 
 STATIC_DIR = UI_DIR / "static"
 MAX_JSON_BODY = 64 * 1024  # 64 KiB
+DEFAULT_ALLOWED_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _parse_host_header(raw_host: str | None) -> str | None:
+    """Return lowercase hostname without port (IPv6 brackets stripped), or None if malformed."""
+    if not raw_host:
+        return None
+    h = raw_host.strip()
+    if not h or any(c.isspace() for c in h):
+        return None
+    if h.startswith("["):
+        end = h.find("]")
+        if end < 0:
+            return None
+        host = h[1:end]
+        rest = h[end + 1 :]
+        if rest and (not rest.startswith(":") or not rest[1:].isdigit()):
+            return None
+        return host.lower()
+    if ":" in h:
+        host, port = h.rsplit(":", 1)
+        if not port.isdigit():
+            return None
+        return host.lower()
+    return h.lower()
+
+
+def _parse_allowed_hosts(extra: str | None) -> frozenset[str]:
+    hosts = set(DEFAULT_ALLOWED_HOSTS)
+    if extra:
+        for item in extra.split(","):
+            parsed = _parse_host_header(item)
+            if parsed:
+                hosts.add(parsed)
+    return frozenset(hosts)
 
 
 class WheelhouseServer(ThreadingHTTPServer):
@@ -41,9 +78,13 @@ class WheelhouseServer(ThreadingHTTPServer):
         server_address: tuple[str, int],
         monitor: FactoryMonitor,
         base_path: str,
+        *,
+        allowed_hosts: frozenset[str] = DEFAULT_ALLOWED_HOSTS,
     ) -> None:
         self.monitor = monitor
         self.base_path = base_path.rstrip("/")
+        self.allowed_hosts = allowed_hosts
+        self.csrf_token = secrets.token_urlsafe(32)
         self.stop_event = threading.Event()
         super().__init__(server_address, WheelhouseHandler)
 
@@ -57,6 +98,40 @@ class WheelhouseHandler(BaseHTTPRequestHandler):
         if args and isinstance(args[0], str) and "/healthz" in args[0]:
             return
         sys.stderr.write(f"[wheelhouse] {self.address_string()} - {format % args}\n")
+
+    def _send_security_headers(self, *, html: bool = False) -> None:
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+        if html:
+            self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+
+    def _check_host(self) -> bool:
+        host = _parse_host_header(self.headers.get("Host"))
+        if host is None or host not in self.server.allowed_hosts:
+            self._send_json(HTTPStatus.FORBIDDEN, {"error": "Forbidden host"})
+            return False
+        return True
+
+    def _check_post_security(self) -> bool:
+        ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if ctype != "application/json":
+            self._send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "Content-Type must be application/json"})
+            return False
+        origin = (self.headers.get("Origin") or "").strip()
+        raw_host = (self.headers.get("Host") or "").strip()
+        if not origin or not raw_host:
+            self._send_json(HTTPStatus.FORBIDDEN, {"error": "Missing Origin header"})
+            return False
+        parsed_origin = urlsplit(origin)
+        if parsed_origin.scheme not in ("http", "https") or parsed_origin.netloc.lower() != raw_host.lower():
+            self._send_json(HTTPStatus.FORBIDDEN, {"error": "Origin mismatch"})
+            return False
+        token = (self.headers.get("X-Wheelhouse-Token") or "").strip()
+        if not token or not hmac.compare_digest(token, self.server.csrf_token):
+            self._send_json(HTTPStatus.FORBIDDEN, {"error": "Invalid CSRF token"})
+            return False
+        return True
 
     def _strip_base(self, raw_path: str) -> str | None:
         base = self.server.base_path
@@ -74,6 +149,7 @@ class WheelhouseHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self._send_security_headers()
         self.end_headers()
         self.wfile.write(body)
 
@@ -84,11 +160,13 @@ class WheelhouseHandler(BaseHTTPRequestHandler):
         content_type: str,
         *,
         cache_control: str = "no-store",
+        html: bool = False,
     ) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", cache_control)
+        self._send_security_headers(html=html)
         self.end_headers()
         self.wfile.write(body)
 
@@ -97,8 +175,10 @@ class WheelhouseHandler(BaseHTTPRequestHandler):
         try:
             length = int(length_str)
         except ValueError as exc:
+            self.close_connection = True
             raise ValueError("Invalid Content-Length") from exc
         if length < 0 or length > MAX_JSON_BODY:
+            self.close_connection = True
             raise ValueError("Request body too large")
         raw = self.rfile.read(length) if length else b"{}"
         try:
@@ -120,11 +200,14 @@ class WheelhouseHandler(BaseHTTPRequestHandler):
             if p.is_file():
                 ver = int(p.stat().st_mtime)
                 html = html.replace(f"./static/{asset}", f"./static/{asset}?v={ver}")
+        meta = f'  <meta name="wheelhouse-token" content="{self.server.csrf_token}">\n</head>'
+        html = html.replace("</head>", meta, 1)
         self._send_bytes(
             HTTPStatus.OK,
             html.encode("utf-8"),
             "text/html; charset=utf-8",
             cache_control="no-store",
+            html=True,
         )
 
     def _serve_static(self, rel_name: str, *, cache_control: str = "no-store", head_only: bool = False) -> None:
@@ -196,6 +279,8 @@ class WheelhouseHandler(BaseHTTPRequestHandler):
             return
 
     def do_HEAD(self) -> None:
+        if not self._check_host():
+            return
         parsed = urlsplit(self.path)
         sub = self._strip_base(parsed.path)
         if sub == "/healthz":
@@ -204,12 +289,14 @@ class WheelhouseHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            self._send_security_headers()
             self.end_headers()
             return
         if sub == "__REDIRECT_SLASH__":
             self.send_response(HTTPStatus.PERMANENT_REDIRECT)
             self.send_header("Location", f"{self.server.base_path}/")
             self.send_header("Content-Length", "0")
+            self._send_security_headers()
             self.end_headers()
             return
         if sub and sub.startswith("/static/"):
@@ -218,9 +305,12 @@ class WheelhouseHandler(BaseHTTPRequestHandler):
             return
         self.send_response(HTTPStatus.OK if sub == "/" else HTTPStatus.NOT_FOUND)
         self.send_header("Content-Length", "0")
+        self._send_security_headers()
         self.end_headers()
 
     def do_GET(self) -> None:
+        if not self._check_host():
+            return
         parsed = urlsplit(self.path)
         sub = self._strip_base(parsed.path)
         if sub is None:
@@ -230,6 +320,7 @@ class WheelhouseHandler(BaseHTTPRequestHandler):
             self.send_response(HTTPStatus.PERMANENT_REDIRECT)
             self.send_header("Location", f"{self.server.base_path}/")
             self.send_header("Content-Length", "0")
+            self._send_security_headers()
             self.end_headers()
             return
 
@@ -253,11 +344,6 @@ class WheelhouseHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, payload)
             except Exception as exc:
                 self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
-            return
-
-        if sub == "/api/deploy/refresh":
-            payload = self.server.monitor.get_deploy_status(force=True)
-            self._send_json(HTTPStatus.OK, payload)
             return
 
         if sub.startswith("/api/tmux/"):
@@ -290,13 +376,21 @@ class WheelhouseHandler(BaseHTTPRequestHandler):
         self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
     def do_POST(self) -> None:
+        if not self._check_host():
+            self.close_connection = True
+            return
+        if not self._check_post_security():
+            self.close_connection = True
+            return
         parsed = urlsplit(self.path)
         sub = self._strip_base(parsed.path)
         if sub is None:
+            self.close_connection = True
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
             return
 
         if sub == "/api/deploy/refresh":
+            self.close_connection = True
             payload = self.server.monitor.get_deploy_status(force=True)
             self._send_json(HTTPStatus.OK, payload)
             return
@@ -333,6 +427,7 @@ class WheelhouseHandler(BaseHTTPRequestHandler):
                     self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
                 return
 
+        self.close_connection = True
         self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
 
@@ -358,6 +453,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Path to the twenty-questions repo root",
     )
     parser.add_argument(
+        "--allowed-hosts",
+        default=os.environ.get("WHEELHOUSE_ALLOWED_HOSTS", os.environ.get("APPHUB_ALLOWED_HOSTS", "")),
+        help="Extra comma-separated Host header hostnames allowed (in addition to loopback)",
+    )
+    parser.add_argument(
         "--pid-file",
         type=Path,
         default=None,
@@ -374,7 +474,12 @@ def main(argv: list[str] | None = None) -> int:
 
     monitor = FactoryMonitor(args.repo_root)
     monitor.prime_caches()
-    server = WheelhouseServer((args.host, args.port), monitor, args.base_path)
+    server = WheelhouseServer(
+        (args.host, args.port),
+        monitor,
+        args.base_path,
+        allowed_hosts=_parse_allowed_hosts(args.allowed_hosts),
+    )
 
     pid_file: Path | None = args.pid_file
     if pid_file is not None:

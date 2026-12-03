@@ -4,9 +4,28 @@ export interface Limits {
   callsPerGame: number;
   judgeCallsPerVisitor: number;
   reportsPerVisitor: number;
+  maxConcurrentFreeGames?: number;
+  reservePerGame?: number;
+  gamesPerOwner?: number;
+  statsCallsPerVisitor?: number;
+  maxDailyJudgeCalls?: number;
 }
 
-export const DEFAULT_LIMITS: Limits = { dailyBudget: 2, gamesPerVisitor: 5, callsPerGame: 45, judgeCallsPerVisitor: 400, reportsPerVisitor: 10 };
+export const DEFAULT_LIMITS: Required<Limits> = {
+  dailyBudget: 2,
+  gamesPerVisitor: 5,
+  callsPerGame: 45,
+  judgeCallsPerVisitor: 80,
+  reportsPerVisitor: 10,
+  maxConcurrentFreeGames: 4,
+  reservePerGame: 0.15,
+  gamesPerOwner: 50,
+  statsCallsPerVisitor: 120,
+  maxDailyJudgeCalls: 5000,
+};
+
+// Free-game concurrency reservations expire after 15 minutes so a crashed runner never leaks a slot.
+export const ACTIVE_GAME_TTL_MS = 15 * 60_000;
 
 export interface CapsSnapshot {
   today: string;
@@ -19,17 +38,84 @@ export interface CapsSnapshot {
 
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
+// Expand IPv6 into 8 16-bit hextets (or null if invalid). Handles :: compression
+// and IPv4-mapped tails like ::ffff:192.0.2.1.
+function parseIpv6(raw: string): number[] | null {
+  const s = raw.replace(/^\[|\]$/g, "").split("%")[0]!.toLowerCase();
+  if (!s.includes(":")) return null;
+  const halves = s.split("::");
+  if (halves.length > 2) return null;
+
+  const parsePart = (part: string): number[] | null => {
+    if (!part) return [];
+    const tokens = part.split(":");
+    const out: number[] = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i]!;
+      if (tok.includes(".")) {
+        if (i !== tokens.length - 1) return null;
+        const octets = tok.split(".");
+        if (octets.length !== 4 || octets.some((o) => !/^\d+$/.test(o) || Number(o) > 255)) return null;
+        const [a, b, c, d] = octets.map(Number);
+        out.push((a! << 8) | b!, (c! << 8) | d!);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/.test(tok)) return null;
+        out.push(parseInt(tok, 16));
+      }
+    }
+    return out;
+  };
+
+  const left = parsePart(halves[0]!);
+  if (!left) return null;
+  if (halves.length === 1) return left.length === 8 ? left : null;
+  const right = parsePart(halves[1]!);
+  if (!right) return null;
+  const missing = 8 - left.length - right.length;
+  if (missing < 1) return null;
+  return [...left, ...Array<number>(missing).fill(0), ...right];
+}
+
+// Bucket IPv6 visitors by /64 prefix so a single host with an IPv6 /64 allocation
+// cannot rotate addresses to bypass per-visitor limits. IPv4-mapped IPv6 maps to IPv4.
+export function visitorBucket(ip: string): string {
+  const trimmed = ip.trim();
+  if (!trimmed.includes(":")) return trimmed.slice(0, 64);
+  const hextets = parseIpv6(trimmed);
+  if (!hextets) return trimmed.toLowerCase().slice(0, 64);
+  // ::ffff:a.b.c.d -> a.b.c.d
+  if (hextets.slice(0, 5).every((h) => h === 0) && hextets[5] === 0xffff) {
+    return `${hextets[6]! >> 8}.${hextets[6]! & 0xff}.${hextets[7]! >> 8}.${hextets[7]! & 0xff}`;
+  }
+  return `${hextets
+    .slice(0, 4)
+    .map((h) => h.toString(16))
+    .join(":")}::/64`;
+}
+
+function resolvedLimits(l: Limits): Required<Limits> {
+  return { ...DEFAULT_LIMITS, ...l };
+}
+
 export class Caps {
+  readonly limits: Required<Limits>;
   private today = "";
   private spent = 0;
+  private judgeTotal = 0;
   private games = new Map<string, number>();
   private judgeCalls = new Map<string, number>();
   private reports = new Map<string, number>();
+  private statsCalls = new Map<string, number>();
+  private ownerGames = new Map<string, number>();
+  private active = new Map<string, number>();
+  private seq = 0;
 
   constructor(
-    readonly limits: Limits = DEFAULT_LIMITS,
+    limits: Limits = DEFAULT_LIMITS,
     private readonly now: () => number = Date.now,
-  ) {}
+  ) {
+    this.limits = resolvedLimits(limits);
+  }
 
   snapshot(): CapsSnapshot {
     return {
@@ -52,54 +138,322 @@ export class Caps {
   }
 
   private roll() {
-    const d = day(this.now());
+    const t = this.now();
+    const d = day(t);
     if (d !== this.today) {
       this.today = d;
       this.spent = 0;
+      this.judgeTotal = 0;
       this.games.clear();
       this.judgeCalls.clear();
       this.reports.clear();
+      this.statsCalls.clear();
+      this.ownerGames.clear();
+      this.active.clear();
+      return;
     }
+    for (const [id, at] of this.active) {
+      if (t - at >= ACTIVE_GAME_TTL_MS) this.active.delete(id);
+    }
+  }
+
+  private effectiveSpent(): number {
+    return this.spent + this.active.size * this.limits.reservePerGame;
   }
 
   status(visitor: string) {
     this.roll();
-    const budgetLeft = this.spent < this.limits.dailyBudget;
-    return { available: budgetLeft, gamesLeft: budgetLeft ? Math.max(0, this.limits.gamesPerVisitor - (this.games.get(visitor) ?? 0)) : 0 };
+    const key = visitorBucket(visitor);
+    const budgetLeft = this.effectiveSpent() < this.limits.dailyBudget;
+    return { available: budgetLeft, gamesLeft: budgetLeft ? Math.max(0, this.limits.gamesPerVisitor - (this.games.get(key) ?? 0)) : 0 };
   }
 
-  claimGame(visitor: string): { ok: true } | { error: string } {
+  claimGame(visitor: string, gameId?: string): { ok: true } | { error: string } {
     this.roll();
-    if (this.spent >= this.limits.dailyBudget) return { error: "daily_budget" };
-    const played = this.games.get(visitor) ?? 0;
+    if (this.effectiveSpent() >= this.limits.dailyBudget) return { error: "daily_budget" };
+    if (this.active.size >= this.limits.maxConcurrentFreeGames) return { error: "busy" };
+    const key = visitorBucket(visitor);
+    const played = this.games.get(key) ?? 0;
     if (played >= this.limits.gamesPerVisitor) return { error: "visitor_limit" };
-    this.games.set(visitor, played + 1);
+    this.games.set(key, played + 1);
+    this.active.set(gameId ?? `g:${++this.seq}`, this.now());
     return { ok: true };
   }
 
-  useJudge(visitor: string): boolean {
+  releaseGame(gameId: string): void {
+    this.active.delete(gameId);
+  }
+
+  claimUserGame(owner: string): boolean {
     this.roll();
-    const n = this.judgeCalls.get(visitor) ?? 0;
+    const played = this.ownerGames.get(owner) ?? 0;
+    if (played >= this.limits.gamesPerOwner) return false;
+    this.ownerGames.set(owner, played + 1);
+    return true;
+  }
+
+  useJudge(visitor: string, opts?: { ignoreGlobal?: boolean }): boolean {
+    this.roll();
+    if (!opts?.ignoreGlobal && this.judgeTotal >= this.limits.maxDailyJudgeCalls) return false;
+    const key = visitorBucket(visitor);
+    const n = this.judgeCalls.get(key) ?? 0;
     if (n >= this.limits.judgeCallsPerVisitor) return false;
-    this.judgeCalls.set(visitor, n + 1);
+    this.judgeCalls.set(key, n + 1);
+    this.judgeTotal += 1;
     return true;
   }
 
   useReport(visitor: string): boolean {
     this.roll();
-    const n = this.reports.get(visitor) ?? 0;
+    const key = visitorBucket(visitor);
+    const n = this.reports.get(key) ?? 0;
     if (n >= this.limits.reportsPerVisitor) return false;
-    this.reports.set(visitor, n + 1);
+    this.reports.set(key, n + 1);
+    return true;
+  }
+
+  useStats(visitor: string): boolean {
+    this.roll();
+    const key = visitorBucket(visitor);
+    const n = this.statsCalls.get(key) ?? 0;
+    if (n >= this.limits.statsCallsPerVisitor) return false;
+    this.statsCalls.set(key, n + 1);
     return true;
   }
 
   addCost(dollars: number) {
     this.roll();
-    this.spent += dollars;
+    if (Number.isFinite(dollars) && dollars > 0) this.spent += dollars;
   }
 
   budgetLeft(): boolean {
     this.roll();
     return this.spent < this.limits.dailyBudget;
+  }
+}
+
+// Per-visitor-bucket KV storage backing for CapsStore (Durable Object).
+// Stores global state in one tiny "meta" row and each visitor's counters in its
+// own "v:<bucket>" row, avoiding the single-key DO value size limit (~2 MB) under
+// rotating IPv6 traffic.
+export interface CapsKV {
+  get<T>(key: string): Promise<T | undefined>;
+  put(key: string, value: unknown): Promise<void>;
+  deleteAll(): Promise<void>;
+}
+
+interface CapsMeta {
+  today: string;
+  spent: number;
+  judgeTotal?: number;
+  active: Array<[string, number]>;
+}
+
+interface VisitorRow {
+  games: number;
+  judge: number;
+  reports: number;
+  stats: number;
+}
+
+const META_KEY = "meta";
+const MAX_CACHE_ENTRIES = 1024;
+
+export class SplitCaps {
+  readonly limits: Required<Limits>;
+  private today = "";
+  private spent = 0;
+  private judgeTotal = 0;
+  private active = new Map<string, number>();
+  private visitors = new Map<string, VisitorRow>();
+  private owners = new Map<string, number>();
+  private loaded = false;
+  private seq = 0;
+
+  constructor(
+    private readonly kv: CapsKV,
+    limits: Limits = DEFAULT_LIMITS,
+    private readonly now: () => number = Date.now,
+  ) {
+    this.limits = resolvedLimits(limits);
+  }
+
+  private async ensureLoaded(): Promise<void> {
+    if (this.loaded) return;
+    const meta = await this.kv.get<CapsMeta>(META_KEY);
+    if (meta) {
+      this.today = meta.today;
+      this.spent = meta.spent;
+      this.judgeTotal = meta.judgeTotal ?? 0;
+      this.active = new Map(meta.active ?? []);
+      this.loaded = true;
+      return;
+    }
+    // Migrate legacy single-key "caps" snapshot if from today.
+    const legacy = await this.kv.get<CapsSnapshot>("caps");
+    if (legacy && legacy.today === day(this.now())) {
+      this.today = legacy.today;
+      this.spent = legacy.spent;
+    }
+    this.loaded = true;
+  }
+
+  private async safePut(key: string, value: unknown): Promise<void> {
+    try {
+      await this.kv.put(key, value);
+    } catch (e) {
+      console.error("caps storage put failed", key, (e as Error).name);
+    }
+  }
+
+  private async saveMeta(): Promise<void> {
+    await this.safePut(META_KEY, {
+      today: this.today,
+      spent: this.spent,
+      judgeTotal: this.judgeTotal,
+      active: [...this.active],
+    } satisfies CapsMeta);
+  }
+
+  private async roll(): Promise<void> {
+    await this.ensureLoaded();
+    const t = this.now();
+    const d = day(t);
+    if (d !== this.today) {
+      this.today = d;
+      this.spent = 0;
+      this.judgeTotal = 0;
+      this.active.clear();
+      this.visitors.clear();
+      this.owners.clear();
+      try {
+        await this.kv.deleteAll();
+      } catch (e) {
+        console.error("caps storage deleteAll failed", (e as Error).name);
+      }
+      await this.saveMeta();
+      return;
+    }
+    let pruned = false;
+    for (const [id, at] of this.active) {
+      if (t - at >= ACTIVE_GAME_TTL_MS) {
+        this.active.delete(id);
+        pruned = true;
+      }
+    }
+    if (pruned) await this.saveMeta();
+  }
+
+  private cacheVisitor(bucket: string, row: VisitorRow) {
+    if (this.visitors.size >= MAX_CACHE_ENTRIES && !this.visitors.has(bucket)) {
+      const oldest = this.visitors.keys().next().value;
+      if (oldest !== undefined) this.visitors.delete(oldest);
+    }
+    this.visitors.set(bucket, row);
+  }
+
+  private async getVisitor(bucket: string): Promise<VisitorRow> {
+    const cached = this.visitors.get(bucket);
+    if (cached) return cached;
+    const stored = await this.kv.get<Partial<VisitorRow>>(`v:${bucket}`);
+    const row: VisitorRow = {
+      games: stored?.games ?? 0,
+      judge: stored?.judge ?? 0,
+      reports: stored?.reports ?? 0,
+      stats: stored?.stats ?? 0,
+    };
+    this.cacheVisitor(bucket, row);
+    return row;
+  }
+
+  private effectiveSpent(): number {
+    return this.spent + this.active.size * this.limits.reservePerGame;
+  }
+
+  async status(visitor: string): Promise<{ available: boolean; gamesLeft: number }> {
+    await this.roll();
+    const bucket = visitorBucket(visitor);
+    const budgetLeft = this.effectiveSpent() < this.limits.dailyBudget;
+    if (!budgetLeft) return { available: false, gamesLeft: 0 };
+    const row = await this.getVisitor(bucket);
+    return { available: true, gamesLeft: Math.max(0, this.limits.gamesPerVisitor - row.games) };
+  }
+
+  async claimGame(visitor: string, gameId?: string): Promise<{ ok: true } | { error: string }> {
+    await this.roll();
+    if (this.effectiveSpent() >= this.limits.dailyBudget) return { error: "daily_budget" };
+    if (this.active.size >= this.limits.maxConcurrentFreeGames) return { error: "busy" };
+    const bucket = visitorBucket(visitor);
+    const row = await this.getVisitor(bucket);
+    if (row.games >= this.limits.gamesPerVisitor) return { error: "visitor_limit" };
+    row.games += 1;
+    this.active.set(gameId ?? `g:${++this.seq}`, this.now());
+    await Promise.all([this.safePut(`v:${bucket}`, row), this.saveMeta()]);
+    return { ok: true };
+  }
+
+  async releaseGame(gameId: string): Promise<void> {
+    await this.ensureLoaded();
+    if (this.active.delete(gameId)) await this.saveMeta();
+  }
+
+  async claimUserGame(owner: string): Promise<boolean> {
+    await this.roll();
+    let count = this.owners.get(owner);
+    if (count === undefined) count = (await this.kv.get<number>(`o:${owner}`)) ?? 0;
+    if (count >= this.limits.gamesPerOwner) return false;
+    count += 1;
+    if (this.owners.size >= MAX_CACHE_ENTRIES && !this.owners.has(owner)) {
+      const oldest = this.owners.keys().next().value;
+      if (oldest !== undefined) this.owners.delete(oldest);
+    }
+    this.owners.set(owner, count);
+    await this.safePut(`o:${owner}`, count);
+    return true;
+  }
+
+  async useJudge(visitor: string, opts?: { ignoreGlobal?: boolean }): Promise<boolean> {
+    await this.roll();
+    if (!opts?.ignoreGlobal && this.judgeTotal >= this.limits.maxDailyJudgeCalls) return false;
+    const bucket = visitorBucket(visitor);
+    const row = await this.getVisitor(bucket);
+    if (row.judge >= this.limits.judgeCallsPerVisitor) return false;
+    row.judge += 1;
+    this.judgeTotal += 1;
+    await Promise.all([this.safePut(`v:${bucket}`, row), this.saveMeta()]);
+    return true;
+  }
+
+  async useReport(visitor: string): Promise<boolean> {
+    await this.roll();
+    const bucket = visitorBucket(visitor);
+    const row = await this.getVisitor(bucket);
+    if (row.reports >= this.limits.reportsPerVisitor) return false;
+    row.reports += 1;
+    await this.safePut(`v:${bucket}`, row);
+    return true;
+  }
+
+  async useStats(visitor: string): Promise<boolean> {
+    await this.roll();
+    const bucket = visitorBucket(visitor);
+    const row = await this.getVisitor(bucket);
+    if (row.stats >= this.limits.statsCallsPerVisitor) return false;
+    row.stats += 1;
+    await this.safePut(`v:${bucket}`, row);
+    return true;
+  }
+
+  async budgetLeft(): Promise<boolean> {
+    await this.roll();
+    return this.spent < this.limits.dailyBudget;
+  }
+
+  async addCost(dollars: number): Promise<void> {
+    await this.roll();
+    if (Number.isFinite(dollars) && dollars > 0) {
+      this.spent += dollars;
+      await this.saveMeta();
+    }
   }
 }

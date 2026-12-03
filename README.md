@@ -97,9 +97,10 @@ Once per deploy that touches sign-in, on the live site:
 
 ### Game data
 
-Every finished game (won, lost, forfeit or error) is saved as one row in the `games` table of the D1 database `twenty-questions-games` (binding `DB`). The row has the target, the models, the outcome and cost, the deployed git sha (`app_version`), and the whole `GameResult` as `result_json`. Nothing that identifies the player is stored. The schema is `migrations/0001_games.sql`. Each game's full model transcripts (the guesser's messages, the answerer's per turn) go in a separate `transcripts` table (`migrations/0002_transcripts.sql`), served read-only at `/api/debug/games?q=`, `/api/debug/things` and `/api/debug/games/<id>`. The first deploy creates the database and the Worker applies the schema itself, so there's no manual step.
+Every finished game (won, lost, forfeit or error) is saved as one row in the `games` table of the D1 database `twenty-questions-games` (binding `DB`). The row has the target, the models, the outcome and cost, the deployed git sha (`app_version`), and the whole `GameResult` as `result_json`. Nothing that identifies the player is stored. The schema is `migrations/0001_games.sql`. Each game's full model transcripts (the guesser's messages, the answerer's per turn) go in a separate `transcripts` table (`migrations/0002_transcripts.sql`), served read-only at `/api/debug/games?q=`, `/api/debug/things` and `/api/debug/games/<id>` to owner hashes listed in the optional `DEBUG_OWNERS` Worker secret (comma-separated; unset locks `/api/debug/*` to everyone). The first deploy creates the database and the Worker applies the schema itself, so there's no manual step.
 
 ```sh
+cf workers secrets update --worker twenty-questions --type secret_text DEBUG_OWNERS
 cf d1 list --name twenty-questions-games --fields uuid           # the database id
 cf d1 query <id> --sql "SELECT outcome, count(*) FROM games GROUP BY outcome"
 cf d1 query <id> --sql "SELECT * FROM games" > games.json         # everything, as JSON

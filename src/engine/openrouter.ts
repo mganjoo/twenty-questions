@@ -16,6 +16,7 @@ import {
   retryAfterMs,
   runWithRetries,
 } from "./chat";
+import { calculateCost, directSpecFor } from "./models";
 import { type ProviderPin, providerFor } from "./providers";
 import type { Usage } from "./types";
 
@@ -46,14 +47,29 @@ interface Options extends RetryOptions {
   headers?: Record<string, string>;
 }
 
-export function toUsage(u: any): Usage {
-  return {
-    calls: 1,
-    promptTokens: u?.prompt_tokens ?? 0,
-    completionTokens: u?.completion_tokens ?? 0,
-    cachedTokens: u?.prompt_tokens_details?.cached_tokens ?? 0,
-    cost: u?.cost ?? 0,
-  };
+// Fail closed when OpenRouter omits `usage.cost` or reports 0 on non-zero tokens
+// (e.g. BYOK): use static list pricing when known, else a conservative estimate.
+export function toUsage(u: any, model?: string): Usage {
+  const promptTokens = u?.prompt_tokens ?? 0;
+  const completionTokens = u?.completion_tokens ?? 0;
+  const cachedTokens = u?.prompt_tokens_details?.cached_tokens ?? 0;
+  const hasTokens = promptTokens > 0 || completionTokens > 0;
+  let cost: number;
+  if (typeof u?.cost === "number" && Number.isFinite(u.cost) && (u.cost > 0 || (u.cost === 0 && !hasTokens))) {
+    cost = u.cost;
+  } else if (hasTokens) {
+    const spec = model ? directSpecFor(model) : undefined;
+    cost = spec
+      ? calculateCost(spec.pricing, {
+          input: Math.max(0, promptTokens - cachedTokens),
+          cachedInput: cachedTokens,
+          output: completionTokens,
+        })
+      : Math.max(0.001, (promptTokens * 5 + completionTokens * 20) / 1_000_000);
+  } else {
+    cost = 0.001;
+  }
+  return { calls: 1, promptTokens, completionTokens, cachedTokens, cost };
 }
 
 export function withCacheMarker(model: string, messages: Message[]): unknown[] {
@@ -167,7 +183,7 @@ export class OpenRouterClient implements ChatClient {
               ...(m.reasoning_details?.length ? { reasoning_details: m.reasoning_details } : {}),
             },
             finishReason: choice.finish_reason ?? null,
-            usage: toUsage(data.usage),
+            usage: toUsage(data.usage, req.model),
           },
         };
       },

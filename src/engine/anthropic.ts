@@ -68,12 +68,14 @@ export function toUsage(u: any, pricing: ModelPricing): Usage {
   const cachedInput = u?.cache_read_input_tokens ?? 0;
   const cacheWrite = u?.cache_creation_input_tokens ?? 0;
   const output = u?.output_tokens ?? 0;
+  const hasTokens = input > 0 || cachedInput > 0 || cacheWrite > 0 || output > 0;
+  const cost = hasTokens ? calculateCost(pricing, { input, cachedInput, cacheWrite, output }) : 0.005;
   return {
     calls: 1,
     promptTokens: input + cachedInput + cacheWrite,
     completionTokens: output,
     cachedTokens: cachedInput,
-    cost: calculateCost(pricing, { input, cachedInput, cacheWrite, output }),
+    cost,
   };
 }
 

@@ -19,10 +19,11 @@ STALE_MIN=30
 MAYOR_RUNNER="${FACTORY_MAYOR_RUNNER:-claude}"
 MAYOR_MODEL="${FACTORY_MAYOR_MODEL:-opus}"
 
-mkdir -p "$W" "$H" "$ROOT/.worktrees"
+mkdir -p "$W" "$H" "$STATE/shots" "$ROOT/.worktrees"
 for s in "${STATES[@]}"; do mkdir -p "$T/$s"; done
 
 die() { echo "factory: $*" >&2; exit 1; }
+valid_id() { [[ "${1:-}" =~ ^[0-9]+$ ]] || die "bad ticket id: ${1:-}"; }
 now() { date '+%Y-%m-%d %H:%M'; }
 ev() { # event [key=value ...] -> one JSON line in state/history/events.jsonl (kept forever, for analysis)
   python3 - "$ACTOR" "$@" >>"$H/events.jsonl" <<'PYEV'
@@ -38,6 +39,7 @@ PYEV
 tid() { basename "$1" .md | cut -c1-4; }
 
 find_ticket() { # id -> path
+  valid_id "${1:-}"
   local id; id=$(printf '%04d' "$((10#$1))")
   local p; p=$(ls "$T"/*/"$id"-*.md 2>/dev/null | head -1 || true)
   [[ -n "$p" ]] || die "no ticket $id"
@@ -215,9 +217,9 @@ launch() { # name class runner model cwd prompt-file first-message [port]
                  --settings "{\"statusLine\":{\"type\":\"command\",\"command\":\"$SCRIPTS/statusline.sh\",\"refreshInterval\":60}}")
       # The mayor is reachable from the Claude app / claude.ai, so Milind can answer it in chat.
       [[ "$name" == mayor ]] && cmd+=(--remote-control "twenty-questions mayor")
-      # Workers run in a worktree; factory/ (tickets, shots, notebooks) lives in the main checkout,
-      # outside it. Without this, auto mode asks a human for every ticket and screenshot access.
-      [[ "$name" != mayor ]] && cmd+=(--add-dir "$F")
+      # Workers run in a worktree; grant only tickets, screenshots and this worker's own
+      # directory (never factory.sh, pool.txt, prompts or other workers' state).
+      [[ "$name" != mayor ]] && cmd+=(--add-dir "$T" --add-dir "$STATE/shots" --add-dir "$W/$name")
       # Every worker instance is recorded so its work can be analyzed later (factory.sh report).
       ev spawned worker="$name" class="$class" runner=claude model="$model" session="$sid" cwd="$cwd" port="$port" \
          transcript="$HOME/.claude/projects/$(echo "$cwd" | tr '/.' '--')/$sid.jsonl" \
@@ -236,7 +238,7 @@ launch() { # name class runner model cwd prompt-file first-message [port]
       # tmux workers run with --dangerously-skip-permissions instead.
       local cmd=(env FACTORY_ACTOR="$name" agy --model "$model" --dangerously-skip-permissions --log-file "$log")
       [[ "$name" == mayor ]] && cmd+=(--remote-control)
-      [[ "$name" != mayor ]] && cmd+=(--add-dir "$F")
+      [[ "$name" != mayor ]] && cmd+=(--add-dir "$T" --add-dir "$STATE/shots" --add-dir "$W/$name")
       ev spawned worker="$name" class="$class" runner=agy model="$model" session="$sid" cwd="$cwd" port="$port" \
          log="$log" prompt="$(basename "$pfile")" prompt_sha="$(git -C "$ROOT" hash-object "$pfile")" main="$(git -C "$ROOT" rev-parse --short main)"
       q="exec $(printf '%q ' "${cmd[@]}")-i=\"\$(cat $(printf '%q' "$pout"))\""
@@ -252,15 +254,27 @@ launch() { # name class runner model cwd prompt-file first-message [port]
   fi
 }
 
-# Dev keys for real local games: the OpenRouter and Jev playground keys from 1Password, written
-# into the worktree's .dev.vars (gitignored) on every wake so rotations reach it. Workers never read it.
-DEV_KEYS=(OPENROUTER_API_KEY=op://Vault/OpenRouter/credential
-          JEV_API_KEY=op://Vault/Jev/credential)
+# Dev keys for real local games: optional local hook outside factory/ (so workers can't edit it)
+# that prints KEY=VALUE lines for the worktree's .dev.vars (gitignored, 0600, replaced atomically
+# so a worker-planted symlink cannot be written through). Workers never read .dev.vars.
 dev_vars() { # name worktree
-  local out; out=$(source ~/.config/factory/env.sh >/dev/null 2>&1
-    for kv in "${DEV_KEYS[@]}"; do v=$(op read "${kv#*=}") && [[ -n "$v" ]] || exit 1; printf '%s=%s\n' "${kv%%=*}" "$v"; done) ||
-    { ev dev_keys_failed worker="$1"; return 0; }   # no keys: the worker still runs, with error states only
-  (umask 077; printf '%s\n' "$out" >"$2/.dev.vars")
+  local hook="${FACTORY_DEV_VARS_CMD:-$HOME/.config/twenty-questions/dev-vars.sh}"
+  [[ -e "$hook" ]] || return 0
+  if [[ ! -x "$hook" ]]; then
+    ev dev_keys_failed worker="$1" reason=not_executable
+    return 0
+  fi
+  local out
+  out=$("$hook") && [[ -n "$out" ]] || { ev dev_keys_failed worker="$1"; return 0; }
+  local tmp
+  tmp=$(umask 077; mktemp "$2/.dev.vars.XXXXXX") || { ev dev_keys_failed worker="$1"; return 0; }
+  # Remove any worker-planted symlink or directory at .dev.vars so mv never drops secrets inside it.
+  [[ -L "$2/.dev.vars" || -d "$2/.dev.vars" ]] && rm -rf "$2/.dev.vars"
+  if (umask 077; printf '%s\n' "$out" >"$tmp") && mv -f "$tmp" "$2/.dev.vars"; then
+    return 0
+  fi
+  rm -f "$tmp"
+  ev dev_keys_failed worker="$1"
 }
 
 cmd_spawn() { # name (class, runner, model, port from pool.txt)
@@ -346,6 +360,7 @@ cmd_up() { # start a watchdog that re-runs ensure every 5 minutes; ensure wakes 
 }
 
 cmd_merge() { # id : rebase t/<id> onto main, test, fast-forward main
+  valid_id "${1:-}"
   local id; id=$(printf '%04d' "$((10#$1))"); local br="t/$id" mw="$ROOT/.worktrees/merge"
   if ! git -C "$ROOT" rev-parse -q --verify "$br" >/dev/null; then  # no code change: nothing to merge
     ev merged ticket="$id" sha="" commits=0 lines=0

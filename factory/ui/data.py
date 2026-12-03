@@ -145,7 +145,11 @@ def parse_ticket_file(path: Path, state: str) -> dict[str, Any]:
     sections[current_sec] = "\n".join(buf).strip()
 
     stem = path.stem
-    tid = fm.get("id") or (stem[:4] if len(stem) >= 4 else stem)
+    raw_id = fm.get("id", "")
+    fallback_id = stem[:4] if len(stem) >= 4 else stem
+    tid = raw_id if _SAFE_ID_RE.match(raw_id) else fallback_id
+    if not _SAFE_ID_RE.match(tid):
+        tid = re.sub(r"[^A-Za-z0-9_-]", "", tid) or "0000"
     if tid.isdigit():
         tid = f"{int(tid):04d}"
 

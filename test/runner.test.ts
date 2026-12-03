@@ -139,7 +139,7 @@ describe("GameRun", () => {
     expect(await run.result()).toMatchObject({ outcome: "error", reason: "interrupted" });
   });
 
-  it("ends a game as an error when depsFor throws (e.g. missing provider key)", async () => {
+  it("ends a game as an error when depsFor throws (e.g. missing provider key) and redacts long reasons", async () => {
     const { run, store } = await newGame();
     await run.run(() => {
       throw new Error('model "openai/gpt-5.6-sol" is routed to "openai", but no "openai" client is configured');
@@ -147,8 +147,34 @@ describe("GameRun", () => {
     expect(await store.get("status")).toBe("done");
     expect(await run.result()).toMatchObject({
       outcome: "error",
-      reason: 'model "openai/gpt-5.6-sol" is routed to "openai", but no "openai" client is configured',
+      reason: 'model "openai/gpt-5.6-sol" is routed to "openai", but no "openai" client is conf',
     });
+  });
+
+  it("redacts upstream error bodies on free games too and releases concurrency slot", async () => {
+    const { run, store } = await newGame();
+    const released: string[] = [];
+    const failing = {
+      chat: async () => {
+        throw new Error("502: upstream org_secret_12345 failed\nstack trace");
+      },
+    };
+    await run.run(() => ({
+      chat: failing,
+      jev,
+      callsPerSide: 45,
+      budget: {
+        budgetLeft: () => true,
+        addCost: () => {},
+        releaseGame: (id) => void released.push(id),
+      },
+    }));
+    expect(await store.get("status")).toBe("done");
+    const res = await run.result();
+    expect(res?.outcome).toBe("error");
+    expect(res?.reason).toBe("unexpected");
+    expect(res?.reason).not.toContain("org_secret_12345");
+    expect(released).toEqual(["g1"]);
   });
 
   it("has no stream for an unknown game", async () => {
