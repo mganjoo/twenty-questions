@@ -1,0 +1,133 @@
+name: preview
+
+on:
+  push:
+    branches: ["preview/**"]
+  workflow_dispatch:
+    inputs:
+      preview_name:
+        description: Optional preview slug (defaults to branch name)
+        required: false
+        type: string
+  delete:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: preview-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          version: 12.23.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - name: Compute preview slug
+        id: slug
+        env:
+          INPUT_NAME: ${{ inputs.preview_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          raw="${INPUT_NAME:-$REF_NAME}"
+          raw="${raw#preview/}"
+          slug=$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9-]+/-/g; s/-+/-/g; s/^-+//; s/-+$//' | cut -c1-28 | sed -E 's/-+$//')
+          if [ -z "$slug" ]; then
+            echo "Could not derive a valid preview slug from '$raw'" >&2
+            exit 1
+          fi
+          echo "slug=$slug" >> "$GITHUB_OUTPUT"
+          echo "Preview slug: $slug"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - run: pnpm typecheck
+      - name: Deploy preview
+        id: deploy
+        env:
+          SLUG: ${{ steps.slug.outputs.slug }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -o pipefail
+          out=$(mktemp)
+          trap 'rm -f "$out"' EXIT
+          pnpm exec cf previews deploy --preview-name "$SLUG" | tee "$out"
+          url=$(node -e '
+            const fs = require("node:fs");
+            const raw = fs.readFileSync(process.argv[1], "utf8").trim();
+            const start = raw.indexOf("{");
+            const end = raw.lastIndexOf("}");
+            if (start === -1 || end === -1) process.exit(1);
+            const data = JSON.parse(raw.slice(start, end + 1));
+            const u = data.preview_urls?.[0] ?? data.deployment_urls?.[0];
+            if (!u || typeof u !== "string") process.exit(1);
+            process.stdout.write(u);
+          ' "$out")
+          echo "PREVIEW_URL=$url"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Preview deployed"
+            echo ""
+            echo "- **Preview:** \`$SLUG\`"
+            echo "- **URL:** $url"
+            echo "- **Commit:** \`${GITHUB_SHA::7}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Smoke check
+        env:
+          PREVIEW_URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          sleep 5
+          for path in / /api/free/status; do
+            for try in $(seq 1 24); do
+              code=$(curl -s -o /dev/null -w '%{http_code}' "$PREVIEW_URL$path")
+              echo "$path -> $code"
+              [ "$code" = 200 ] && break
+              [ "$try" = 24 ] && exit 1
+              sleep 5
+            done
+          done
+
+  cleanup:
+    if: github.event_name == 'delete' && github.event.ref_type == 'branch' && startsWith(github.event.ref, 'preview/')
+    runs-on: ubuntu-latest
+    concurrency:
+      group: preview-cleanup-${{ github.event.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          version: 12.23.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - name: Compute preview slug
+        id: slug
+        env:
+          DELETED_REF: ${{ github.event.ref }}
+        run: |
+          raw="${DELETED_REF#preview/}"
+          slug=$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9-]+/-/g; s/-+/-/g; s/^-+//; s/-+$//' | cut -c1-28 | sed -E 's/-+$//')
+          if [ -z "$slug" ]; then
+            echo "Could not derive a valid preview slug from '$DELETED_REF'" >&2
+            exit 1
+          fi
+          echo "slug=$slug" >> "$GITHUB_OUTPUT"
+          echo "Deleting preview slug: $slug"
+      - run: pnpm install --frozen-lockfile
+      - name: Delete preview
+        env:
+          SLUG: ${{ steps.slug.outputs.slug }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          pnpm exec cf previews delete "$SLUG" --worker twenty-questions --force
+          echo "Deleted preview \`$SLUG\`." >> "$GITHUB_STEP_SUMMARY"

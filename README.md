@@ -68,6 +68,17 @@ cf workers secrets update --worker twenty-questions --type secret_text ANTHROPIC
 cf workers secrets update --worker twenty-questions --type secret_text GEMINI_API_KEY
 ```
 
+### Staging previews
+
+Any branch pushed to `preview/<name>` deploys to a temporary Cloudflare Worker Preview URL via GitHub Actions (`.github/workflows/preview.yml`) without touching production (`https://20questions.ganjoo.xyz`). Deleting the `preview/<name>` branch deletes the preview.
+
+```sh
+git push -f origin HEAD:refs/heads/preview/<name>   # stage current HEAD
+git push origin --delete preview/<name>             # tear down preview
+```
+
+Previews get isolated Durable Objects and a separate D1 database (`twenty-questions-games-preview`) so staged games never touch production data. One-time Cloudflare setup: create `twenty-questions-games-preview` (`cf d1 create twenty-questions-games-preview`) and, in **Previews Base** on the `twenty-questions` Worker, bind it as `DB` alongside the preview secrets (`OPENROUTER_API_KEY`, `JEV_API_KEY`, and optionally `SESSION_SECRET`).
+
 ### OpenRouter sign-in
 
 "Connect OpenRouter" goes through the Worker (`src/auth/`): it asks OpenRouter for a key with a $2 limit and a 1-day expiry, rejects keys whose limit or expiry the player removed, and keeps the key only in an encrypted, HttpOnly cookie. Nothing is stored on our side and the browser never sees the key. If a key stops working mid-game, the game pauses for up to an hour; `POST /api/games/<id>/resume` carries on with the key in the current cookie.

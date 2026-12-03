@@ -393,6 +393,35 @@ cmd_merge() { # id : rebase t/<id> onto main, test, fast-forward main
   echo "merged $br"
 }
 
+cmd_preview() { # id [slug] : rebase t/<id> onto main, test, force-push to origin preview/<slug>
+  valid_id "${1:-}"
+  local id; id=$(printf '%04d' "$((10#$1))"); local br="t/$id" mw="$ROOT/.worktrees/merge"
+  local raw="${2:-t-$id}"; raw="${raw#preview/}"
+  local slug; slug=$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9-]+/-/g; s/-+/-/g; s/^-+//; s/-+$//' | cut -c1-28 | sed -E 's/-+$//')
+  [[ -n "$slug" ]] || die "bad preview slug: ${2:-}"
+  local pbr="preview/$slug"
+  git -C "$ROOT" rev-parse -q --verify "$br" >/dev/null || die "no branch $br to preview"
+  if [[ ! -d "$mw" ]]; then
+    git -C "$ROOT" worktree add -q --detach "$mw" main
+    (cd "$mw" && pnpm install --frozen-lockfile --silent)
+  fi
+  cd "$mw"
+  git checkout -q --detach "$br"
+  if ! git rebase -q main; then git rebase --abort; ev preview_failed ticket="$id" reason=conflict; echo "CONFLICT rebasing $br onto main"; exit 2; fi
+  git diff --quiet main HEAD -- pnpm-lock.yaml || pnpm install --frozen-lockfile --silent
+  if ! { pnpm -s test && pnpm -s typecheck; } >"$W/preview-$id.out" 2>&1; then
+    ev preview_failed ticket="$id" reason=checks
+    tail -40 "$W/preview-$id.out"; echo "CHECKS FAILED for $br (full output: $W/preview-$id.out)"; exit 3
+  fi
+  local head short; head=$(git rev-parse HEAD); short=$(git rev-parse --short HEAD)
+  git checkout -q --detach main
+  git -C "$ROOT" push -q --force origin "$head:refs/heads/$pbr" || die "failed to push $pbr"
+  rm -f "$W/preview-$id.out"
+  ev previewed ticket="$id" branch="$pbr" slug="$slug" sha="$short"
+  state_snapshot "preview $id ($pbr)" push
+  echo "previewed $pbr $short"
+}
+
 cmd_report() { python3 "$SCRIPTS/report.py" "$H/events.jsonl" "$@"; }
 
 cmd_down() { tmux kill-session -t "$SESSION" 2>/dev/null || echo "not running"; }
@@ -407,11 +436,12 @@ factory.sh new "<title>" [class]     start a ticket in draft/ (fresh id); write 
 factory.sh move <id> <state> [note]  change a ticket's state (recorded for report); states: ${STATES[*]}
 factory.sh claim <worker> <class>    workers: take the next ready ticket whose dependencies are done and whose touches don't overlap work in progress
 factory.sh merge <id>                mayor: rebase, test, fast-forward main (closes no-code tickets)
+factory.sh preview <id> [slug]       mayor: rebase, test, force-push to preview/<slug> (leaves main untouched)
 EOF
 }
 
 c="${1:-}"; shift || true
 case "$c" in
-  new|claim|move|status|spawn|ensure|up|merge|report|down) "cmd_$c" "$@" ;;
+  new|claim|move|status|spawn|ensure|up|merge|preview|report|down) "cmd_$c" "$@" ;;
   *) usage ;;
 esac
