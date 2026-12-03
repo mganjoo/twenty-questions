@@ -102,7 +102,7 @@ describe("POST /api/games", () => {
     const { post, started, caps } = setup();
     for (const pair of [
       { guesser: "anthropic/claude-opus-5.5", answerer: FREE_PAIR.answerer },
-      { guesser: FREE_PAIR.answerer, answerer: FREE_PAIR.guesser },
+      { guesser: FREE_PAIR.guesser, answerer: "google/gemini-3.8-flash" },
     ]) {
       const res = await post({ title: "Eiffel Tower", ...pair });
       expect(res.status).toBe(402);

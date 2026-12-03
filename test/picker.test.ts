@@ -4,7 +4,7 @@ import { keyNote, keyWorks, pickerState, roundsLabel, roundsLeft } from "../web/
 
 const some = { available: true, gamesLeft: 5 };
 const paid = { guesser: "anthropic/claude-opus-5.5", answerer: FREE_PAIR.answerer };
-const swapped = { guesser: FREE_PAIR.answerer, answerer: FREE_PAIR.guesser };
+const flashAnswers = { guesser: FREE_PAIR.guesser, answerer: "google/gemini-3.8-flash" };
 
 describe("pickerState", () => {
   it("shows rounds left for the free pair", () => {
@@ -12,8 +12,8 @@ describe("pickerState", () => {
   });
   it("locks any other pair when not connected", () => {
     expect(pickerState(false, paid, some)).toEqual({ beside: "connect", locked: true });
-    expect(pickerState(false, swapped, some)).toEqual({ beside: "connect", locked: true });
-    expect(pickerState(false, { guesser: FREE_PAIR.guesser, answerer: FREE_PAIR.guesser }, some)).toEqual({ beside: "connect", locked: true });
+    expect(pickerState(false, flashAnswers, some)).toEqual({ beside: "connect", locked: true });
+    expect(pickerState(false, { guesser: "google/gemini-3.8-flash", answerer: FREE_PAIR.answerer }, some)).toEqual({ beside: "connect", locked: true });
   });
   it("locks the free pair at 0 rounds or when the budget is gone", () => {
     expect(pickerState(false, FREE_PAIR, { available: true, gamesLeft: 0 })).toEqual({ beside: "connect", locked: true });

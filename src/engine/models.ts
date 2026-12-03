@@ -117,7 +117,7 @@ export interface Pair {
 }
 
 // The only pair the site's key pays for.
-export const FREE_PAIR: Pair = { guesser: "google/gemini-4-hydrogen", answerer: "google/gemini-3.8-flash" };
+export const FREE_PAIR: Pair = { guesser: "google/gemini-4-hydrogen", answerer: "google/gemini-4-hydrogen" };
 
 // Default provider routing for free site games; explicit and never inferred from env keys.
 export const FREE_ROUTES: RouteTable = { "*": "openrouter" };
