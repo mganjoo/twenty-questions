@@ -3,7 +3,7 @@ import { type ModelPricing, type Provider, directSpecFor } from "./models";
 
 export type RouteTable = Record<string, Provider>;
 
-const PROVIDERS = new Set<Provider>(["openrouter", "openai", "anthropic"]);
+const PROVIDERS = new Set<Provider>(["openrouter", "openai", "anthropic", "google"]);
 const isProvider = (v: string): v is Provider => PROVIDERS.has(v as Provider);
 
 function hasValidPricing(p: ModelPricing): boolean {
@@ -71,7 +71,7 @@ export class RoutingChatClient implements ChatClient {
       if (!this.clients[provider]) {
         throw new Error(`model "${model}" is routed to "${provider}", but no "${provider}" client is configured`);
       }
-      if (provider === "openai" || provider === "anthropic") {
+      if (provider === "openai" || provider === "anthropic" || provider === "google") {
         const spec = directSpecFor(model);
         if (!spec) {
           throw new Error(`model "${model}" is routed to "${provider}", but has no direct model spec`);

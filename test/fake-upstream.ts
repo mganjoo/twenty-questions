@@ -1,4 +1,4 @@
-// A stand-in for OpenRouter (sign-in, key info, chat), direct OpenAI/Anthropic,
+// A stand-in for OpenRouter (sign-in, key info, chat), direct OpenAI/Anthropic/Google,
 // and Jev, for tests and for `cf dev` (see fake-upstream-server.ts). Routes, relative to its base:
 //   GET  /auth                          consent page: approves at once, back to callback_url
 //   POST /openrouter/auth/keys          code → key
@@ -6,6 +6,7 @@
 //   POST /openrouter/chat/completions   a scripted guesser and answerer
 //   POST /openai/responses              direct OpenAI Responses API equivalent
 //   POST /anthropic/messages            direct Anthropic Messages API equivalent
+//   POST /google/models/<m>:generateContent  direct Google Gemini API equivalent
 //   POST /jev/v1/systemone              classifies everything as a place; guesses are judged wrong
 // Keys can be made to fail afterwards, to test what happens mid-game.
 
@@ -33,6 +34,7 @@ export class FakeUpstream {
   readonly chatKeys: string[] = [];
   readonly openaiKeys: string[] = [];
   readonly anthropicKeys: string[] = [];
+  readonly googleKeys: string[] = [];
   private codes = new Map<string, { challenge: string; terms: KeyTerms }>();
   private n = 0;
   // What the next sign-in's consent screen hands back.
@@ -59,6 +61,8 @@ export class FakeUpstream {
     if (req.method === "POST" && path.endsWith("/openrouter/chat/completions")) return this.chat(key, await req.json());
     if (req.method === "POST" && path.endsWith("/openai/responses")) return this.openai(key, await req.json());
     if (req.method === "POST" && path.endsWith("/anthropic/messages")) return this.anthropic(req.headers.get("x-api-key") ?? "", await req.json());
+    const googleMatch = req.method === "POST" ? path.match(/\/google\/models\/([^/]+):generateContent$/) : null;
+    if (googleMatch) return this.google(req.headers.get("x-goog-api-key") ?? "", decodeURIComponent(googleMatch[1]!), await req.json());
     if (req.method === "POST" && path.endsWith("/jev/v1/systemone")) return this.jev(await req.json());
     return new Response("not found", { status: 404 });
   }
@@ -186,6 +190,60 @@ export class FakeUpstream {
         ? "Asking about Europe first paid off. A few questions in, a capital city was the safe bet, and the first guess landed."
         : "Yes\nThe article says so [L1].";
     return Response.json({ id: `msg_${++this.n}`, type: "message", role: "assistant", content: [{ type: "text", text }], stop_reason: "end_turn", usage });
+  }
+
+  private google(
+    key: string,
+    model: string,
+    body: {
+      systemInstruction?: { parts?: Array<{ text?: string }> };
+      contents?: Array<{ role?: string; parts?: Array<Record<string, unknown>> }>;
+      tools?: Array<{ functionDeclarations?: Array<{ name: string }> }>;
+    },
+  ): Response {
+    this.googleKeys.push(key);
+    const usageMetadata = { promptTokenCount: 1000, cachedContentTokenCount: 0, candidatesTokenCount: 80, thoughtsTokenCount: 20 };
+    const guesser = body.tools?.some((t) => t.functionDeclarations?.some((f) => f.name === "ask_question"));
+    if (guesser) {
+      const asked = (body.contents ?? []).reduce(
+        (sum, c) => sum + (c.parts ?? []).filter((p) => "functionResponse" in p).length,
+        0,
+      );
+      const id = `call_${++this.n}`;
+      const fc =
+        asked < this.questions
+          ? { id, name: "ask_question", args: { question: `Is it question ${asked + 1}?` } }
+          : { id, name: "make_guess", args: { guess: this.guess } };
+      return Response.json({
+        candidates: [
+          {
+            content: {
+              role: "model",
+              parts: [
+                { text: "Narrowing down possibilities.", thought: true },
+                { functionCall: fc, thoughtSignature: `sig_${this.n}` },
+              ],
+            },
+            finishReason: "STOP",
+          },
+        ],
+        usageMetadata,
+      });
+    }
+    const sysText = (body.systemInstruction?.parts ?? []).map((p) => p.text ?? "").join("\n\n");
+    let text: string;
+    if (sysText === RECAP_SYSTEM) {
+      text = "Asking about Europe first paid off. A few questions in, a capital city was the safe bet, and the first guess landed.";
+    } else if (model === "gemini-3.8-flash" && !body.tools?.length) {
+      const asked = JSON.stringify(body.contents?.at(-1) ?? "").match(/question (\d+)/)?.[1];
+      text = Number(asked) % 2 ? `A fact for question ${asked}.` : "";
+    } else {
+      text = "Yes\nThe article says so [L1].";
+    }
+    return Response.json({
+      candidates: [{ content: { role: "model", parts: [{ text }] }, finishReason: "STOP" }],
+      usageMetadata,
+    });
   }
 
   private jev(body: { questions: Record<string, { type: string; criteria?: Record<string, string> }> }): Response {

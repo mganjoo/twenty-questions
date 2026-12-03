@@ -5,6 +5,7 @@ import { parseArgs } from "node:util";
 import { checkAnswers } from "../engine/accuracy";
 import { AnthropicClient } from "../engine/anthropic";
 import type { ChatClient } from "../engine/chat";
+import { GoogleClient } from "../engine/google";
 import { TypeSafeJev } from "../engine/jev";
 import { classifyCategory } from "../engine/judge";
 import type { Provider } from "../engine/models";
@@ -21,12 +22,14 @@ export const PROVIDER_ENV: Record<Provider, string> = {
   openrouter: "OPENROUTER_API_KEY",
   openai: "OPENAI_API_KEY",
   anthropic: "ANTHROPIC_API_KEY",
+  google: "GEMINI_API_KEY",
 };
 
 const defaultFactory: Record<Provider, (apiKey: string) => ChatClient> = {
   openrouter: (apiKey) => new OpenRouterClient({ apiKey, headers: { "X-Title": "Twenty Questions Benchmark" } }),
   openai: (apiKey) => new OpenAIClient({ apiKey }),
   anthropic: (apiKey) => new AnthropicClient({ apiKey }),
+  google: (apiKey) => new GoogleClient({ apiKey }),
 };
 
 export function formatRouteSummary(models: string[], routes: RouteTable): string {

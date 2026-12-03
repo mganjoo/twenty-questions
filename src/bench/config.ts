@@ -19,7 +19,7 @@ export const GUESSERS = [
 export const BENCH_ROUTES: RouteTable = {
   openai: "openai",
   anthropic: "anthropic",
-  google: "openrouter",
+  google: "google",
 };
 
 export const paths = {

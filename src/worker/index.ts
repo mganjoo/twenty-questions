@@ -19,12 +19,13 @@ interface Env {
   // cloudflare.config.ts like SESSION_SECRET so deploys succeed before they're provisioned.
   OPENAI_API_KEY?: string;
   ANTHROPIC_API_KEY?: string;
+  GEMINI_API_KEY?: string;
   JEV_API_KEY: string;
   // Seals the session cookie that holds a player's OpenRouter key. To rotate,
   // move the old value to SESSION_SECRET_PREVIOUS and set a new one.
   SESSION_SECRET?: string;
   SESSION_SECRET_PREVIOUS?: string;
-  // Local dev only: base URL of a fake upstream (<base>/openrouter, <base>/openai, <base>/anthropic, <base>/auth, <base>/jev).
+  // Local dev only: base URL of a fake upstream (<base>/openrouter, <base>/openai, <base>/anthropic, <base>/google, <base>/auth, <base>/jev).
   DEV_UPSTREAM?: string;
   // Optional Worker secret: comma-separated owner hashes allowed into /api/debug/*.
   DEBUG_OWNERS?: string;

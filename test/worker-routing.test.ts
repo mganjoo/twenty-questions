@@ -26,6 +26,7 @@ function makeEnv(caps: Caps, overrides: Partial<WorkerDepsEnv> = {}): WorkerDeps
     OPENROUTER_API_KEY: "site-or-key",
     OPENAI_API_KEY: "site-oa-key",
     ANTHROPIC_API_KEY: "site-an-key",
+    GEMINI_API_KEY: "site-gg-key",
     JEV_API_KEY: "site-jev-key",
     DEV_UPSTREAM: "http://localhost:5399",
     CAPS: { getByName: () => caps },
@@ -50,8 +51,8 @@ describe("Worker depsFor routing", () => {
     expect(depsFor(env, config, undefined, { fetch: fake.fetch })).toBeNull();
 
     const deps = depsFor(env, config, userKey, {
-      // Even if free routes point directly to OpenAI and Anthropic, user games ignore them.
-      routes: { openai: "openai", anthropic: "anthropic", "*": "openrouter" },
+      // Even if free routes point directly to OpenAI, Anthropic, and Google, user games ignore them.
+      routes: { openai: "openai", anthropic: "anthropic", google: "google", "*": "openrouter" },
       fetch: fake.fetch,
     })!;
     expect(deps.chat).toBeInstanceOf(OpenRouterClient);
@@ -67,6 +68,7 @@ describe("Worker depsFor routing", () => {
     expect(fake.chatKeys.every((k) => k === userKey)).toBe(true);
     expect(fake.openaiKeys).toEqual([]);
     expect(fake.anthropicKeys).toEqual([]);
+    expect(fake.googleKeys).toEqual([]);
     expect(caps.snapshot().spent).toBe(0);
   });
 
@@ -138,6 +140,39 @@ describe("Worker depsFor routing", () => {
     expect(caps.snapshot().spent).toBeCloseTo(billed, 8);
   });
 
+  it("routes free-tier games through direct Google Gemini against FakeUpstream and bills Caps", async () => {
+    const fake = new FakeUpstream();
+    const caps = new Caps();
+    const env = makeEnv(caps);
+
+    const deps = depsFor(env, baseConfig, undefined, {
+      routes: { google: "google", "*": "openrouter" },
+      fetch: fake.fetch,
+    })!;
+    const run = new GameRun(new MemoryStore());
+    await run.init(baseConfig);
+    await run.run(() => deps);
+
+    const result = (await run.result())!;
+    expect(result).toMatchObject({ outcome: "won", turnsUsed: 4 });
+    // 4 guesser turns + 3 answerer turns + 3 notes calls + 1 recap = 11 direct Google calls.
+    expect(fake.googleKeys).toHaveLength(11);
+    expect(fake.googleKeys.every((k) => k === "site-gg-key")).toBe(true);
+    expect(fake.chatKeys).toEqual([]);
+    expect(fake.openaiKeys).toEqual([]);
+    expect(fake.anthropicKeys).toEqual([]);
+    // Guesser (Hydrogen): 4 * ((1000*1.5 + 100*7.5)/1e6) = 4 * 0.00225 = 0.009
+    // Answerer (Flash): 3 * ((1000*0.75 + 100*3.75)/1e6) = 3 * 0.001125 = 0.003375
+    // Notes (Flash): 3 * 0.001125 = 0.003375
+    // Recap (Hydrogen): 1 * 0.00225 = 0.00225
+    const billed = gameCost(result) + (result.usage.notes?.cost ?? 0) + (result.usage.recap?.cost ?? 0);
+    expect(result.usage.guesser.cost).toBeCloseTo(0.009, 8);
+    expect(result.usage.answerer.cost).toBeCloseTo(0.003375, 8);
+    expect(result.usage.notes?.cost).toBeCloseTo(0.003375, 8);
+    expect(result.usage.recap?.cost).toBeCloseTo(0.00225, 8);
+    expect(caps.snapshot().spent).toBeCloseTo(billed, 8);
+  });
+
   it("fails fast in depsFor when a required site key for the active free route is missing", () => {
     const caps = new Caps();
     const config: GameConfig = {
@@ -150,6 +185,11 @@ describe("Worker depsFor routing", () => {
     expect(() =>
       depsFor(envNoOpenAI, config, undefined, { routes: { openai: "openai", "*": "openrouter" } }),
     ).toThrow(/routed to "openai", but no "openai" client is configured/);
+
+    const envNoGoogle = makeEnv(caps, { GEMINI_API_KEY: undefined });
+    expect(() =>
+      depsFor(envNoGoogle, baseConfig, undefined, { routes: { google: "google", "*": "openrouter" } }),
+    ).toThrow(/routed to "google", but no "google" client is configured/);
 
     const envNoOpenRouter = makeEnv(caps, { OPENROUTER_API_KEY: undefined });
     expect(() => depsFor(envNoOpenRouter, baseConfig, undefined)).toThrow(
@@ -172,6 +212,7 @@ describe("Worker depsFor routing", () => {
     expect(fake.chatKeys.every((k) => k === "site-or-key")).toBe(true);
     expect(fake.openaiKeys).toEqual([]);
     expect(fake.anthropicKeys).toEqual([]);
+    expect(fake.googleKeys).toEqual([]);
 
     // Non-local DEV_UPSTREAM must be ignored.
     const seenUrls: string[] = [];

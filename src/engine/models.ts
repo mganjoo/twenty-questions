@@ -1,6 +1,6 @@
 import type { RouteTable } from "./router";
 
-export type Provider = "openrouter" | "openai" | "anthropic";
+export type Provider = "openrouter" | "openai" | "anthropic" | "google";
 
 export interface ModelPricing {
   inputPerM: number;
@@ -11,7 +11,7 @@ export interface ModelPricing {
 }
 
 export interface DirectSpec {
-  provider: "openai" | "anthropic";
+  provider: "openai" | "anthropic" | "google";
   model: string;
   pricing: ModelPricing;
 }
@@ -23,11 +23,22 @@ export interface ModelEntry {
 }
 
 // Static direct-provider list prices (USD per 1M tokens), verified 2026-12-02
-// from official OpenAI API pricing (standard + 0.5x flex service tier) and
+// from official OpenAI API pricing (standard + 0.5x flex service tier),
 // Anthropic Claude Platform pricing (<=100K prompt tier, 5-min ephemeral cache
-// writes at 1.25x input).
+// writes at 1.25x input), and Google AI / Gemini API paid-tier pricing (global
+// endpoints; thinking tokens billed at output rate; Gemini 3.8 Flash uses
+// introductory rates through 2026-12-31, scheduled to double on 2027-01-01;
+// Gemini 4 implicit cache reads at 95% off).
 export const MODELS = [
-  { id: "google/gemini-3.8-flash", name: "Gemini 3.8 Flash" },
+  {
+    id: "google/gemini-3.8-flash",
+    name: "Gemini 3.8 Flash",
+    direct: {
+      provider: "google",
+      model: "gemini-3.8-flash",
+      pricing: { inputPerM: 0.75, cachedInputPerM: 0.075, outputPerM: 3.75 },
+    },
+  },
   {
     id: "anthropic/claude-opus-5.5",
     name: "Claude Opus 5.5",
@@ -64,8 +75,24 @@ export const MODELS = [
       pricing: { inputPerM: 0.2, cachedInputPerM: 0.02, outputPerM: 1.2, flexMultiplier: 0.5 },
     },
   },
-  { id: "google/gemini-4-hydrogen", name: "Gemini 4 Hydrogen" },
-  { id: "google/gemini-4-neon", name: "Gemini 4 Neon" },
+  {
+    id: "google/gemini-4-hydrogen",
+    name: "Gemini 4 Hydrogen",
+    direct: {
+      provider: "google",
+      model: "gemini-4-hydrogen",
+      pricing: { inputPerM: 1.5, cachedInputPerM: 0.075, outputPerM: 7.5 },
+    },
+  },
+  {
+    id: "google/gemini-4-neon",
+    name: "Gemini 4 Neon",
+    direct: {
+      provider: "google",
+      model: "gemini-4-neon",
+      pricing: { inputPerM: 3, cachedInputPerM: 0.15, outputPerM: 15 },
+    },
+  },
 ] as const satisfies readonly ModelEntry[];
 
 export interface Pair {
@@ -89,9 +116,9 @@ export function directSpecFor(id: string): DirectSpec | undefined {
 
 export interface TokenCounts {
   // Uncached input tokens only (excluding `cachedInput` and `cacheWrite`).
-  // OpenAI's `input_tokens` includes `cached_tokens`, so OpenAI callers must
-  // subtract `cached_tokens` before passing `input`. Anthropic's `input_tokens`
-  // already excludes cache read and cache creation tokens.
+  // OpenAI's `input_tokens` and Gemini's `promptTokenCount` include cached
+  // tokens, so those callers must subtract cached tokens before passing `input`.
+  // Anthropic's `input_tokens` already excludes cache read and cache creation tokens.
   input: number;
   cachedInput?: number;
   cacheWrite?: number;

@@ -1,5 +1,6 @@
 import { AnthropicClient } from "../engine/anthropic";
 import type { ChatClient } from "../engine/chat";
+import { GoogleClient } from "../engine/google";
 import { TypeSafeJev } from "../engine/jev";
 import { FREE_ROUTES, NOTE_MODEL, type Provider } from "../engine/models";
 import { OpenAIClient } from "../engine/openai";
@@ -12,6 +13,7 @@ export interface WorkerDepsEnv {
   OPENROUTER_API_KEY?: string;
   OPENAI_API_KEY?: string;
   ANTHROPIC_API_KEY?: string;
+  GEMINI_API_KEY?: string;
   JEV_API_KEY: string;
   DEV_UPSTREAM?: string;
   CAPS: { getByName(name: string): Budget };
@@ -87,6 +89,14 @@ export function depsFor(
     clients.anthropic = new AnthropicClient({
       apiKey: env.ANTHROPIC_API_KEY,
       baseUrl: dev ? `${dev}/anthropic` : undefined,
+      patienceMs: 120_000,
+      fetch: opts.fetch,
+    });
+  }
+  if (env.GEMINI_API_KEY) {
+    clients.google = new GoogleClient({
+      apiKey: env.GEMINI_API_KEY,
+      baseUrl: dev ? `${dev}/google` : undefined,
       patienceMs: 120_000,
       fetch: opts.fetch,
     });

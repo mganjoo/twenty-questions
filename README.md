@@ -18,7 +18,7 @@ pnpm install
 pnpm test
 ```
 
-Keys come from the environment: `OPENROUTER_API_KEY` for OpenRouter calls, `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` for direct OpenAI/Anthropic calls, and `JEV_API_KEY` (TypeSafe) for judging guesses and picking categories.
+Keys come from the environment: `OPENROUTER_API_KEY` for OpenRouter calls, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, and `GEMINI_API_KEY` for direct OpenAI/Anthropic/Google Gemini calls, and `JEV_API_KEY` (TypeSafe) for judging guesses and picking categories.
 
 For the ticket workflow, see [factory/README.md](factory/README.md).
 
@@ -33,11 +33,11 @@ pnpm bench accuracy --run pilot          # Jev grades a sample of the answerer's
 
 `run` skips games that already have a result, so rerunning after a crash or a budget stop picks up where it left off. It stops starting new games once `--budget` dollars are spent (direct-provider calls count their nominal USD list cost toward `--budget`).
 
-By default (`BENCH_ROUTES` in `src/bench/config.ts`), `run` sends `openai/*` models directly to OpenAI (`OPENAI_API_KEY`), `anthropic/*` directly to Anthropic (`ANTHROPIC_API_KEY`), and `google/*` through OpenRouter (`OPENROUTER_API_KEY`). Override per vendor/model or globally with `--route`:
+By default (`BENCH_ROUTES` in `src/bench/config.ts`), `run` sends `openai/*` models directly to OpenAI (`OPENAI_API_KEY`), `anthropic/*` directly to Anthropic (`ANTHROPIC_API_KEY`), and `google/*` directly to Google Gemini (`GEMINI_API_KEY`). Override per vendor/model or globally with `--route`:
 
 ```sh
 pnpm bench run --budget 3 --route openrouter             # route every model through OpenRouter
-pnpm bench run --budget 3 --route openai=openrouter      # override one vendor
+pnpm bench run --budget 3 --route google=openrouter      # override one vendor
 ```
 
 Only keys required by the active models and routes are needed; a missing key fails immediately before any game starts.
@@ -53,7 +53,7 @@ pnpm dev      # cf dev on http://localhost:5173, reads secrets from .dev.vars
 pnpm run deploy   # cf deploy --secrets-file <file with OPENROUTER_API_KEY and JEV_API_KEY>
 ```
 
-`.dev.vars` holds `OPENROUTER_API_KEY=...` and `JEV_API_KEY=...` (plus optional `OPENAI_API_KEY=...` / `ANTHROPIC_API_KEY=...` if routing free-tier models directly) and is gitignored.
+`.dev.vars` holds `OPENROUTER_API_KEY=...` and `JEV_API_KEY=...` (plus optional `OPENAI_API_KEY=...` / `ANTHROPIC_API_KEY=...` / `GEMINI_API_KEY=...` if routing free-tier models directly) and is gitignored.
 
 Games run on the server. Players who connect OpenRouter play any pair of models directly through OpenRouter on their own key; everyone else gets a few games a day of the free pair on the site's keys, routed via `FREE_ROUTES` (`src/engine/models.ts`, defaulting to OpenRouter for everything).
 
@@ -62,6 +62,7 @@ To provision optional direct-provider Worker secrets (kept out of `cloudflare.co
 ```sh
 cf workers secrets update --worker twenty-questions --type secret_text OPENAI_API_KEY
 cf workers secrets update --worker twenty-questions --type secret_text ANTHROPIC_API_KEY
+cf workers secrets update --worker twenty-questions --type secret_text GEMINI_API_KEY
 ```
 
 ### OpenRouter sign-in

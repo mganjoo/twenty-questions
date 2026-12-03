@@ -40,7 +40,11 @@ createServer(async (req, res) => {
     return;
   }
   const pathname = url.pathname.replace(/\/+$/, "");
-  const isModelCall = pathname.endsWith("/chat/completions") || pathname.endsWith("/openai/responses") || pathname.endsWith("/anthropic/messages");
+  const isModelCall =
+    pathname.endsWith("/chat/completions") ||
+    pathname.endsWith("/openai/responses") ||
+    pathname.endsWith("/anthropic/messages") ||
+    pathname.endsWith(":generateContent");
   if (delay && isModelCall) await new Promise((r) => setTimeout(r, delay));
   if (downIn !== null && isModelCall && downIn-- <= 0) {
     downIn = 0;
