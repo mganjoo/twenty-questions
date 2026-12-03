@@ -96,6 +96,124 @@ Do the thing.
             self.assertEqual(t["worklog"][1]["kind"], "risk")
             self.assertIn("asked Milind", t["question"])
             self.assertIn("Recommendation", t["recommendation"])
+            self.assertEqual(t["reply_followup"], [])
+
+    def test_parse_blocked_reply_followup(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. Milind filed ticket before mayor asked Milind -> no followup
+            p_before = Path(tmp) / "0050-before.md"
+            p_before.write_text(
+                """---
+id: 0050
+title: Filed by milind
+class: opus
+---
+
+## Thread
+
+**milind** (2026-12-03 01:58): Initial idea text.
+
+**mayor** (2026-12-03 02:25): triaged
+
+**mayor** (2026-12-03 10:40): asked Milind: Ready to stage, confirm?
+""",
+                encoding="utf-8",
+            )
+            t_before = parse_ticket_file(p_before, "blocked")
+            self.assertEqual(t_before["reply_followup"], [])
+
+            # 2. Milind replied after mayor asked Milind, worker claimed and answered
+            #    (including out-of-order clock strings like 10:40 -> 10:17 -> 10:19)
+            p_answered = Path(tmp) / "0066-answered.md"
+            p_answered.write_text(
+                """---
+id: 0066
+title: Answered after reply
+class: opus
+---
+
+## Thread
+
+**mayor** (2026-12-03 10:40): asked Milind: Need preview D1 first.
+
+**milind** (2026-12-03 10:17): Can you pipe local secrets instead?
+
+**opus-neon** (2026-12-03 10:17): claimed
+
+**opus-neon** (2026-12-03 10:19): Hard rules forbid reading .dev.vars; please run 0068 once.
+
+**mayor** (2026-12-03 10:21): Confirmed, needs manual Cloudflare step.
+""",
+                encoding="utf-8",
+            )
+            t_ans = parse_ticket_file(p_answered, "blocked")
+            self.assertEqual(len(t_ans["reply_followup"]), 3)
+            self.assertEqual(t_ans["reply_followup"][0]["who"], "milind")
+            self.assertIn("pipe local secrets", t_ans["reply_followup"][0]["text"])
+            self.assertEqual(t_ans["reply_followup"][1]["who"], "opus-neon")
+            self.assertIn("Hard rules forbid", t_ans["reply_followup"][1]["text"])
+            self.assertEqual(t_ans["reply_followup"][2]["who"], "mayor")
+            self.assertIn("Confirmed", t_ans["reply_followup"][2]["text"])
+
+            # Same file parsed in ready/ has no blocked followup
+            t_ready = parse_ticket_file(p_answered, "ready")
+            self.assertEqual(t_ready["reply_followup"], [])
+
+            # 3. Multiple milind replies: only latest milind reply + entries after it
+            p_multi = Path(tmp) / "0067-multi.md"
+            p_multi.write_text(
+                """---
+id: 0067
+title: Multiple rounds
+class: opus
+---
+
+## Thread
+
+**mayor** (2026-12-03 09:00): asked Milind: Pick A or B?
+
+**milind** (2026-12-03 09:10): First question
+
+**opus-atlas** (2026-12-03 09:15): First answer
+
+**milind** (2026-12-03 09:20): Second question
+
+**opus-atlas** (2026-12-03 09:21): claimed
+
+**opus-atlas** (2026-12-03 09:25): Second answer
+""",
+                encoding="utf-8",
+            )
+            t_multi = parse_ticket_file(p_multi, "blocked")
+            self.assertEqual(
+                [(e["who"], e["text"]) for e in t_multi["reply_followup"]],
+                [("milind", "Second question"), ("opus-atlas", "Second answer")],
+            )
+
+            # 4. Newer mayor "asked Milind" after milind reply resets followup
+            p_newer_q = Path(tmp) / "0068-newer-q.md"
+            p_newer_q.write_text(
+                """---
+id: 0068
+title: Newer mayor question
+class: opus
+---
+
+## Thread
+
+**mayor** (2026-12-03 02:45): asked Milind: Do steps 1-2.
+
+**milind** (2026-12-03 10:18): Isn't this duplicated?
+
+**opus-atlas** (2026-12-03 10:19): Not a duplicate.
+
+**mayor** (2026-12-03 11:20): asked Milind: Not a duplicate; please run step 1-2.
+""",
+                encoding="utf-8",
+            )
+            t_newer = parse_ticket_file(p_newer_q, "blocked")
+            self.assertEqual(t_newer["reply_followup"], [])
+            self.assertIn("Not a duplicate; please run step 1-2.", t_newer["question"])
 
 
 CLAUDE_LINES = [

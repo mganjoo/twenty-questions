@@ -16,6 +16,9 @@ const state = {
   shotGroup: null,
   shotIndex: 0,
   toastTimer: null,
+  blockedSig: null,
+  pendingReplies: new Set(),
+  blockedPointerDown: false,
 };
 
 function loadSeenKeys() {
@@ -183,18 +186,52 @@ function snapshotOpenDetails(root = document) {
   return open;
 }
 
-function renderBlocked(tickets, openDetails = snapshotOpenDetails()) {
+function renderBlockedFollowup(t) {
+  const items = t.reply_followup;
+  if (!items?.length) return "";
+  const hasAnswer = items.length > 1;
+  const rows = items
+    .map((e) => {
+      const isMilind = e.who.toLowerCase() === "milind";
+      return `<div class="blocked-followup-item ${isMilind ? "from-milind" : "from-answer"}">
+        <div class="blocked-followup-meta">
+          <span class="thread-who">${esc(e.who)}</span>
+          <span class="muted mono">${esc(e.date)}</span>
+        </div>
+        <div class="thread-text">${esc(e.text)}</div>
+      </div>`;
+    })
+    .join("");
+  return `<div class="blocked-followup" data-blocked-followup="${esc(t.id)}">
+    <div class="blocked-followup-head">
+      <span class="dot ${hasAnswer ? "dot-sky" : "dot-ok"}"></span>
+      <span>${hasAnswer ? "Returned with answer" : "Your latest reply"}</span>
+    </div>
+    <div class="blocked-followup-list">${rows}</div>
+  </div>`;
+}
+
+function renderBlocked(tickets, openDetails = snapshotOpenDetails(), { force = false } = {}) {
   const sec = document.getElementById("blocked-section");
   const list = document.getElementById("blocked-list");
   const badge = document.getElementById("blocked-count");
 
   if (!tickets.length) {
+    state.blockedSig = "[]";
     sec.hidden = true;
     list.innerHTML = "";
     return;
   }
 
-  // Preserve in-progress reply drafts across background polls
+  const sig = JSON.stringify(tickets);
+  if (!force && sig === state.blockedSig) {
+    sec.hidden = false;
+    badge.textContent = String(tickets.length);
+    return;
+  }
+  state.blockedSig = sig;
+
+  // Preserve in-progress reply drafts across refreshes
   const drafts = {};
   list.querySelectorAll("textarea[data-ticket-reply]").forEach((ta) => {
     drafts[ta.dataset.ticketReply] = ta.value;
@@ -212,6 +249,8 @@ function renderBlocked(tickets, openDetails = snapshotOpenDetails()) {
       const rec = t.recommendation
         ? `<div class="blocked-rec"><strong>Mayor recommendation:</strong> ${esc(t.recommendation)}</div>`
         : "";
+      const followupHtml = renderBlockedFollowup(t);
+      const hasAnswer = (t.reply_followup?.length || 0) > 1;
       const draftVal = drafts[t.id] || "";
       return `<article class="card card-blocked" data-blocked-id="${esc(t.id)}">
         <div class="card-head">
@@ -221,12 +260,14 @@ function renderBlocked(tickets, openDetails = snapshotOpenDetails()) {
           </div>
           <div class="card-badges">
             ${classPill(t.class)}
+            ${hasAnswer ? `<span class="pill pill-sky">answered</span>` : ""}
             <span class="pill pill-warn">blocked</span>
           </div>
         </div>
         ${specHtml}
         <div class="blocked-question">${esc(q)}</div>
         ${rec}
+        ${followupHtml}
         <form class="reply-form" data-reply-form="${esc(t.id)}">
           <div class="reply-row">
             <textarea
@@ -254,13 +295,20 @@ async function handleBlockedReply(ev) {
   ev.preventDefault();
   const form = ev.currentTarget;
   const id = form.dataset.replyForm;
+  if (state.pendingReplies.has(id)) return;
   const ta = form.querySelector("textarea");
   const btn = form.querySelector("button[type=submit]");
   const errEl = form.querySelector(`[data-reply-error="${id}"]`);
   const reply = ta.value.trim();
-  if (!reply) return;
+  if (!reply) {
+    errEl.textContent = "Enter a reply before submitting.";
+    errEl.hidden = false;
+    ta.focus();
+    return;
+  }
 
   errEl.hidden = true;
+  state.pendingReplies.add(id);
   btn.disabled = true;
   btn.textContent = "Sending…";
 
@@ -274,9 +322,15 @@ async function handleBlockedReply(ev) {
     if (!res.ok) {
       throw new Error(body.error || `HTTP ${res.status}`);
     }
-    showToast(`#${id} moved to ready/ with your reply`);
-    await refreshOverview();
+    ta.value = "";
+    btn.textContent = "Saved ✓";
+    showToast(`Reply saved — #${id} moved to ready/`);
+    state.pendingReplies.delete(id);
+    if (state.pendingReplies.size === 0) {
+      await refreshOverview({ forceBlocked: true });
+    }
   } catch (err) {
+    state.pendingReplies.delete(id);
     errEl.textContent = err.message || "Failed to send reply";
     errEl.hidden = false;
     btn.disabled = false;
@@ -1066,7 +1120,7 @@ async function handleIdeaSubmit(ev) {
 
 // ---- Data Fetching & Polling ----
 
-async function refreshOverview({ manual = false } = {}) {
+async function refreshOverview({ manual = false, forceBlocked = false } = {}) {
   const btn = document.getElementById("refresh-btn");
   if (manual) btn.classList.add("spinning");
   try {
@@ -1077,7 +1131,12 @@ async function refreshOverview({ manual = false } = {}) {
 
     const openDetails = snapshotOpenDetails();
     renderCastellan(data.castellan);
-    renderBlocked(data.tickets.blocked || [], openDetails);
+    const skipBlocked =
+      state.pendingReplies.size > 0 ||
+      (!forceBlocked && !manual && isInteractingWithBlocked());
+    if (!skipBlocked) {
+      renderBlocked(data.tickets.blocked || [], openDetails, { force: forceBlocked });
+    }
     renderCrew(data.crew || []);
     renderQueue(data.tickets, data.counts || {}, openDetails);
     renderGallery(data.gallery || []);
@@ -1093,9 +1152,18 @@ async function refreshOverview({ manual = false } = {}) {
   }
 }
 
-function isTypingInBlocked() {
+function isInteractingWithBlocked() {
+  if (state.pendingReplies.size > 0 || state.blockedPointerDown) return true;
+  const list = document.getElementById("blocked-list");
+  if (!list) return false;
   const active = document.activeElement;
-  return Boolean(active && active.matches && active.matches("textarea[data-ticket-reply]"));
+  if (active && list.contains(active) && active.closest("form[data-reply-form]")) {
+    return true;
+  }
+  for (const ta of list.querySelectorAll("textarea[data-ticket-reply]")) {
+    if (ta.value.trim().length > 0) return true;
+  }
+  return false;
 }
 
 // ---- Event Wiring ----
@@ -1201,9 +1269,21 @@ function init() {
     if (state.data) renderScorecard(state.data.scorecard || {});
   });
 
+  // Guard against background polls replacing reply DOM mid-press
+  const blockedList = document.getElementById("blocked-list");
+  blockedList.addEventListener("pointerdown", () => {
+    state.blockedPointerDown = true;
+  });
+  window.addEventListener("pointerup", () => {
+    state.blockedPointerDown = false;
+  });
+  window.addEventListener("pointercancel", () => {
+    state.blockedPointerDown = false;
+  });
+
   refreshOverview();
   setInterval(() => {
-    if (document.visibilityState === "visible" && !isTypingInBlocked()) {
+    if (document.visibilityState === "visible") {
       refreshOverview();
     }
   }, POLL_MS);

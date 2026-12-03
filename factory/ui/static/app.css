@@ -236,6 +236,7 @@ button {
   font-family: inherit;
   color: inherit;
   cursor: pointer;
+  touch-action: manipulation;
 }
 
 .btn-primary {
@@ -339,6 +340,7 @@ button {
 .dot-ok { background: var(--ok); box-shadow: 0 0 8px rgba(16, 185, 129, 0.7); }
 .dot-warn { background: var(--warn); }
 .dot-danger { background: var(--danger); box-shadow: 0 0 8px rgba(239, 68, 68, 0.7); }
+.dot-sky { background: var(--sky); }
 .dot-muted { background: var(--muted); }
 
 /* ---- Main Layout ---- */
@@ -590,6 +592,60 @@ button {
   color: #bae6fd;
 }
 
+.blocked-followup {
+  background: rgba(56, 189, 248, 0.06);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.blocked-followup-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--sky);
+}
+
+.blocked-followup-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.blocked-followup-item {
+  background: var(--surface-2);
+  border-radius: 6px;
+  padding: 7px 9px;
+  font-size: 12.5px;
+}
+
+.blocked-followup-item.from-milind {
+  border-left: 3px solid var(--ok);
+}
+
+.blocked-followup-item.from-answer {
+  border-left: 3px solid var(--sky);
+}
+
+.blocked-followup-item.from-answer .thread-text {
+  color: var(--ink);
+}
+
+.blocked-followup-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11px;
+}
+
 .reply-form {
   display: flex;
   flex-direction: column;
@@ -602,6 +658,27 @@ button {
   align-items: flex-end;
 }
 
+.reply-row .text-area {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.reply-row .btn-primary {
+  flex: none;
+  white-space: nowrap;
+  min-height: 44px;
+}
+
+@media (max-width: 600px) {
+  .reply-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .reply-row .btn-primary {
+    width: 100%;
+  }
+}
+
 .text-input, .text-area {
   width: 100%;
   background: var(--bg);
@@ -609,7 +686,7 @@ button {
   border-radius: 8px;
   color: var(--ink);
   font-family: inherit;
-  font-size: 14px;
+  font-size: 16px;
   padding: 9px 11px;
 }
 

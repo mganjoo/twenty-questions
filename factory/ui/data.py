@@ -200,18 +200,26 @@ def parse_ticket_file(path: Path, state: str) -> dict[str, Any]:
         cur["text"] = cur["text"].strip()
         thread.append(cur)
 
-    # Extract blocked prompt / recommendation for blocked cards
+    # Extract blocked prompt / recommendation / post-reply exchange for blocked cards
     question = None
     recommendation = None
+    reply_followup: list[dict[str, str]] = []
     if state == "blocked":
-        mayor_entries = [e for e in thread if e["who"].lower() == "mayor"]
-        asked = [e for e in mayor_entries if "asked milind" in e["text"].lower()]
-        focus_entry = (
-            asked[-1]
-            if asked
-            else (mayor_entries[-1] if mayor_entries else (thread[-1] if thread else None))
+        mayor_indices = [i for i, e in enumerate(thread) if e["who"].lower() == "mayor"]
+        asked_indices = [
+            i for i in mayor_indices if "asked milind" in thread[i]["text"].lower()
+        ]
+        focus_idx: int | None = (
+            asked_indices[-1]
+            if asked_indices
+            else (
+                mayor_indices[-1]
+                if mayor_indices
+                else (len(thread) - 1 if thread else None)
+            )
         )
-        if focus_entry:
+        if focus_idx is not None:
+            focus_entry = thread[focus_idx]
             question = focus_entry["text"]
             for qline in question.splitlines():
                 if re.search(r"\b(recommend|recommendation|suggest|option)\b", qline, re.I):
@@ -226,6 +234,21 @@ def parse_ticket_file(path: Path, state: str) -> dict[str, Any]:
                 )
                 if sent:
                     recommendation = sent.group(1).strip()
+
+            # Use thread append order (index), not date strings, since manual agent
+            # timestamps can drift slightly relative to factory.sh's system clock.
+            milind_indices = [
+                i for i, e in enumerate(thread) if e["who"].lower() == "milind"
+            ]
+            if milind_indices and milind_indices[-1] > focus_idx:
+                last_m = milind_indices[-1]
+                reply_followup.append(thread[last_m])
+                for entry in thread[last_m + 1 :]:
+                    if entry["who"].lower() == "milind":
+                        continue
+                    if entry["text"].strip().lower() == "claimed":
+                        continue
+                    reply_followup.append(entry)
 
     try:
         mtime = path.stat().st_mtime
@@ -250,6 +273,7 @@ def parse_ticket_file(path: Path, state: str) -> dict[str, Any]:
         "thread": thread,
         "question": question,
         "recommendation": recommendation,
+        "reply_followup": reply_followup,
         "mtime": mtime,
     }
 
