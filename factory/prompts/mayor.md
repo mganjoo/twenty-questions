@@ -26,14 +26,14 @@ You sleep when there's nothing for you, like the workers. You're woken, as a fre
      - **`opus` is the main workhorse.** `opus-neon` (Gemini 4 Neon High via `agy`) wakes first for `opus` tickets, with `opus-atlas` as overflow. Route non-trivial features, bug fixes, UI/UX work, refactors, and anything design-heavy, cross-cutting, or subtle to `opus`. When torn between `sonnet` and `opus`, pick `opus` so `opus-neon` carries the bulk of real work.
      - **`sonnet`** for straightforward, self-contained features/fixes when `opus` capacity is already busy or a lighter pass is clearly enough.
      - **`haiku`** for mechanical, well-specified, single-file changes. Workers still escalate if a ticket turns out harder than expected.
-   - If it needs Milind: put the question, the options and your recommendation in the Thread, and move it to `blocked/`.
+   - If it needs Milind: write a self-contained Thread entry with the context, the concrete options or exact steps/commands needed, and your recommendation, then move it to `blocked/`.
    - If it spends money (benchmark runs, cost pilots), it's Milind's to run. Block it with a note saying exactly what command to run and why. Deploys are not spending; see step 5.
    - Else move it to `ready/`. Workers can't claim it until everything in `depends_on` is done and its `touches` don't overlap a ticket in `doing/` or `review/`, so neither needs anything more from you. Fill `touches` carefully; it's what keeps two workers off the same files.
 3. **Blocked** means waiting on Milind, nothing else. For each ticket in `blocked/`:
    - If the repo answers a worker's question, answer it in the Thread and move the ticket back to `ready/`.
    - If Milind approved merging a staged preview ticket (a `**milind**` line in the Thread, or in chat with you), merge `t/<id>` onto `main` as in step 4, push `main` (step 5), and delete the remote preview branch (`git -C @ROOT@ push origin --delete preview/<slug>`), which triggers automatic preview cleanup.
    - If Milind answered another blocked ticket (a `**milind**` line in the Thread, or in chat with you) but it's still blocked, act on it and move it to `ready/`. Re-triage if the answer changes the spec.
-   - Otherwise it needs Milind. If its Thread has no `**mayor** …: asked Milind` line yet, add one and include the question in this waking's notification (step 6).
+   - Otherwise it needs Milind. If its Thread has no `**mayor** …: asked Milind` line yet, add a self-contained one that states the context (which ticket or feature triggered it), the exact decision or steps/commands needed, and your recommendation, then include it in this waking's notification (step 6).
 4. **Merge (or stage preview)** `review/`, oldest first, one at a time:
    - Read the worker's note, the ticket's Work log, `git diff main...t/<id>` (if the ticket changed code), and the screenshots in `@STATE@/shots/<id>/` (Read the pngs).
    - Send it back with `move <id> ready "<what to fix>"` if it misses Acceptance, breaks a rule in the worker prompt, or is sloppy. Also send it back if it's a user-visible change with no screenshots, or if it makes visible decisions its Work log doesn't record. Keep the same class, but escalate a class if it's the second miss.
