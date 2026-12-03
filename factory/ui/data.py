@@ -112,6 +112,31 @@ def parse_list_field(raw: str) -> list[str]:
     return items
 
 
+_RECOMMEND_RE = re.compile(r"\brecommend(?:ation|ed|s)?\b\s*:?\s*(.*)", re.I)
+
+
+def _extract_recommendation(question: str) -> str | None:
+    """Return only the recommendation part of a mayor question, or None.
+
+    Takes the text after a "Recommend…:" marker up to the end of its sentence.
+    Returns None when there is no marker, or when the result would just repeat
+    the whole question (e.g. the question is only a recommendation line).
+    """
+    for qline in question.splitlines():
+        m = _RECOMMEND_RE.search(qline)
+        if not m:
+            continue
+        rest = m.group(1)
+        end = re.search(r"[.!?](?=\s|$)", rest)
+        if end:
+            rest = rest[: end.end()]
+        rest = rest.strip()
+        if not rest or " ".join(rest.split()) == " ".join(question.split()):
+            return None
+        return rest
+    return None
+
+
 def parse_ticket_file(path: Path, state: str) -> dict[str, Any]:
     """Parse one markdown ticket file into structured metadata + sections."""
     try:
@@ -221,19 +246,7 @@ def parse_ticket_file(path: Path, state: str) -> dict[str, Any]:
         if focus_idx is not None:
             focus_entry = thread[focus_idx]
             question = focus_entry["text"]
-            for qline in question.splitlines():
-                if re.search(r"\b(recommend|recommendation|suggest|option)\b", qline, re.I):
-                    recommendation = qline.strip()
-                    break
-            if not recommendation:
-                # Look for sentence containing "recommend"
-                sent = re.search(
-                    r"([^.\n]*\brecommend(?:s|ed|ation)?\b[^.\n]*\.?)",
-                    question,
-                    re.I,
-                )
-                if sent:
-                    recommendation = sent.group(1).strip()
+            recommendation = _extract_recommendation(question)
 
             # Use thread append order (index), not date strings, since manual agent
             # timestamps can drift slightly relative to factory.sh's system clock.

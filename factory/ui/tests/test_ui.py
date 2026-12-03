@@ -95,8 +95,30 @@ Do the thing.
             self.assertEqual(t["worklog"][0]["kind"], "call")
             self.assertEqual(t["worklog"][1]["kind"], "risk")
             self.assertIn("asked Milind", t["question"])
-            self.assertIn("Recommendation", t["recommendation"])
+            self.assertEqual(t["recommendation"], "replace it to save 48px on mobile.")
             self.assertEqual(t["reply_followup"], [])
+
+    def test_recommendation_is_only_the_recommendation_part(self) -> None:
+        cases = {
+            "**mayor** (2026-12-03 11:11): asked Milind: Should we use 8s or 15s? Recommendation: 15s to tolerate cold D1 reads.": "15s to tolerate cold D1 reads.",
+            "**mayor** (2026-12-03 11:11): asked Milind: A or B? Recommend A.": "A.",
+            "**mayor** (2026-12-03 11:11): asked Milind: Which step?\nRecommended: step 1 pnpm bench adversarial with a small --budget per category first. Then review.": "step 1 pnpm bench adversarial with a small --budget per category first.",
+            # No recommend-word: no recommendation at all.
+            "**mayor** (2026-12-03 11:11): asked Milind: Should we ship it or wait?": None,
+            # Recommendation-only question: the extracted part is not the whole question, so it stays.
+            "**mayor** (2026-12-03 11:11): asked Milind: Recommendation: ship it.": "ship it.",
+            # Nothing after the marker: no recommendation.
+            "**mayor** (2026-12-03 11:11): asked Milind: Recommended:": None,
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            for i, (thread_line, expected) in enumerate(cases.items()):
+                p = Path(tmp) / f"0{i:03d}-rec.md"
+                p.write_text(
+                    f"---\nid: 0{i:03d}\ntitle: Rec\nclass: haiku\nassignee:\ndepends_on: []\ntouches: []\n---\n\n## Thread\n\n{thread_line}\n",
+                    encoding="utf-8",
+                )
+                t = parse_ticket_file(p, "blocked")
+                self.assertEqual(t["recommendation"], expected, thread_line)
 
     def test_parse_blocked_reply_followup(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
