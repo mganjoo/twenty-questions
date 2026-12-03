@@ -38,7 +38,31 @@ Each ticket has a **Work log**. Whoever works it (worker or mayor) adds a line f
 - `state/` (gitignored in this repo; optionally backed by a separate private git repo cloned at `factory/state`):
   - Tracked in the state repo: `state/tickets/` (queue folders `draft/` .. `done/`), `state/workers/*/notes.md`, and `state/history/events.jsonl` (append-only lifecycle log; commits carry `Factory-Ticket` and `Factory-Worker` trailers). `factory.sh` snapshots changes locally on `claim`/`move`/`merge` and pushes on `merge` and every watchdog pass.
   - Ignored inside `state/.gitignore`: `state/shots/` (verification PNGs), `state/workers/usage.json`, rendered `prompt.md`, `agy` session logs (`sessions/*.log`), `merge-<id>.out`, and locks.
-  - Optional dev keys hook: place an executable script at `~/.config/twenty-questions/dev-vars.sh` (or set `FACTORY_DEV_VARS_CMD`) that prints `KEY=VALUE` lines to stdout; `factory.sh` writes it atomically to each worker worktree's `.dev.vars` (`0600`) on wake. Keep it outside `factory/` so workers cannot edit it.
 - `../.worktrees/` (gitignored): one git worktree per worker plus `merge`.
 
 Workers escalate tickets that are too hard for their class (haiku → sonnet → opus) by editing `class:`. Liveness comes from each session's transcript (`claude` JSONL or `agy` `brain/<id>/.system_generated/logs/transcript.jsonl`), which updates with every message. The watchdog restarts sessions holding work after 30+ minutes of silence.
+
+## Dev keys for workers
+
+Workers play a few real games on their own dev servers, so each worktree needs a `.dev.vars`. This is optional: without it, workers can still use the fake upstream.
+
+On every wake, `factory.sh` runs `~/.config/twenty-questions/dev-vars.sh` (or the command in `FACTORY_DEV_VARS_CMD`) and writes whatever `KEY=VALUE` lines it prints to the worktree's `.dev.vars`, atomically and with mode `0600`. A missing hook is skipped; a failing or non-executable one is logged as `dev_keys_failed`.
+
+An example that reads a dev-only 1Password Environment with a Service Account token:
+
+```sh
+#!/bin/sh
+# ~/.config/twenty-questions/dev-vars.sh
+OP_SERVICE_ACCOUNT_TOKEN=$(cat ~/.config/1password/service-account-token) || exit 1
+export OP_SERVICE_ACCOUNT_TOKEN
+exec op run --no-masking --environment "<ENV_ID>" -- \
+  sh -c 'printf "OPENROUTER_API_KEY=%s\nJEV_API_KEY=%s\n" "$OPENROUTER_API_KEY" "$JEV_API_KEY"'
+```
+
+```sh
+chmod 700 ~/.config/twenty-questions/dev-vars.sh
+chmod 600 ~/.config/1password/service-account-token
+```
+
+- Keep the hook outside `factory/` (and outside the repo) so workers can't edit it.
+- Give the Service Account access to that one Environment only, and put only low-limit dev keys in it (`OPENROUTER_API_KEY` with a small spending limit, `JEV_API_KEY`). Never production or uncapped keys.

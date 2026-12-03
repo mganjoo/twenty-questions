@@ -18,9 +18,59 @@ pnpm install
 pnpm test
 ```
 
-Keys come from the environment: `OPENROUTER_API_KEY` for OpenRouter calls, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, and `GEMINI_API_KEY` for direct OpenAI/Anthropic/Google Gemini calls, and `JEV_API_KEY` (TypeSafe) for judging guesses and picking categories.
-
 For the ticket workflow, see [factory/README.md](factory/README.md).
+
+## Secrets
+
+Never commit keys. `.dev.vars`, `.env*` and `private/` are gitignored.
+
+### Local dev and benchmarks
+
+Both the dev server and `pnpm bench` need:
+
+- `OPENROUTER_API_KEY`: model calls.
+- `JEV_API_KEY` (TypeSafe): judging guesses and picking categories.
+
+Give the OpenRouter key you use locally a low spending limit in OpenRouter.
+
+With OpenRouter BYOK (OpenRouter Settings → Integrations), that one key routes to your own OpenAI, Anthropic and Google accounts. To call those providers directly instead (`pnpm bench run --route`, or a direct entry in `FREE_ROUTES`), also set `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `GEMINI_API_KEY`. Only the keys the active routes need are required.
+
+The simplest setup is a plain `.dev.vars` in the repo root, which `pnpm dev` reads:
+
+```sh
+OPENROUTER_API_KEY=...
+JEV_API_KEY=...
+```
+
+Or keep the keys in a 1Password Environment and either mount it as `.dev.vars` from the 1Password desktop app, or inject it per command:
+
+```sh
+op run --environment "<ENV_ID>" -- pnpm dev
+op run --environment "<ENV_ID>" -- pnpm bench run --budget 3 --run pilot
+```
+
+### Cloudflare Worker (production)
+
+Required: `OPENROUTER_API_KEY` and `JEV_API_KEY`, passed at deploy time (`pnpm run deploy` → `cf deploy --secrets-file <file>`).
+
+Optional, and left out of `cloudflare.config.ts` so deploys work without them:
+
+- `SESSION_SECRET` (at least 32 characters; `openssl rand -base64 48`) turns on OpenRouter sign-in. `SESSION_SECRET_PREVIOUS` is for rotation (see [OpenRouter sign-in](#openrouter-sign-in)).
+- `DEBUG_OWNERS`: comma-separated owner hashes allowed to read `/api/debug/*`.
+- `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`: only if `FREE_ROUTES` sends free-tier models to a provider directly.
+
+Set each one with:
+
+```sh
+cf workers secrets update --worker twenty-questions --type secret_text <NAME>
+```
+
+### GitHub Actions
+
+`.github/workflows/deploy.yml` (pushes to `main`) and `preview.yml` (`preview/*` branches) need two repository secrets:
+
+- `CLOUDFLARE_API_TOKEN`: an API token scoped to deploying Workers and D1.
+- `CLOUDFLARE_ACCOUNT_ID`.
 
 ## Benchmark
 
@@ -56,17 +106,9 @@ pnpm dev      # cf dev on http://localhost:5173, reads secrets from .dev.vars
 pnpm run deploy   # cf deploy --secrets-file <file with OPENROUTER_API_KEY and JEV_API_KEY>
 ```
 
-`.dev.vars` holds `OPENROUTER_API_KEY=...` and `JEV_API_KEY=...` (plus optional `OPENAI_API_KEY=...` / `ANTHROPIC_API_KEY=...` / `GEMINI_API_KEY=...` if routing free-tier models directly) and is gitignored.
+Keys: see [Secrets](#secrets).
 
 Games run on the server. Players who connect OpenRouter play any pair of models directly through OpenRouter on their own key; everyone else gets a few games a day of the free pair on the site's keys, routed via `FREE_ROUTES` (`src/engine/models.ts`, defaulting to OpenRouter for everything).
-
-To provision optional direct-provider Worker secrets (kept out of `cloudflare.config.ts` like `SESSION_SECRET` so deploys succeed without them):
-
-```sh
-cf workers secrets update --worker twenty-questions --type secret_text OPENAI_API_KEY
-cf workers secrets update --worker twenty-questions --type secret_text ANTHROPIC_API_KEY
-cf workers secrets update --worker twenty-questions --type secret_text GEMINI_API_KEY
-```
 
 ### Staging previews
 
@@ -83,12 +125,7 @@ Previews get isolated Durable Objects and a separate D1 database (`twenty-questi
 
 "Connect OpenRouter" goes through the Worker (`src/auth/`): it asks OpenRouter for a key with a $2 limit and a 1-day expiry, rejects keys whose limit or expiry the player removed, and keeps the key only in an encrypted, HttpOnly cookie. Nothing is stored on our side and the browser never sees the key. If a key stops working mid-game, the game pauses for up to an hour; `POST /api/games/<id>/resume` carries on with the key in the current cookie.
 
-The cookie is sealed with `SESSION_SECRET`, a Worker secret of at least 32 characters. Without it, sign-in is off (`/api/auth/*` answers 503) and the free tier works as before.
-
-```sh
-openssl rand -base64 48      # a value to paste
-cf workers secrets update --worker twenty-questions --type secret_text SESSION_SECRET
-```
+The cookie is sealed with `SESSION_SECRET`, a Worker secret of at least 32 characters ([Secrets](#cloudflare-worker-production)). Without it, sign-in is off (`/api/auth/*` answers 503) and the free tier works as before.
 
 To rotate: set `SESSION_SECRET_PREVIOUS` to the current value, then set a new `SESSION_SECRET`. Cookies sealed with either are accepted and new ones use the new secret. Delete `SESSION_SECRET_PREVIOUS` a day later, once every old cookie has expired.
 
@@ -115,7 +152,6 @@ Once per deploy that touches sign-in, on the live site:
 Every finished game (won, lost, forfeit or error) is saved as one row in the `games` table of the D1 database `twenty-questions-games` (binding `DB`). The row has the target, the models, the outcome and cost, the deployed git sha (`app_version`), and the whole `GameResult` as `result_json`. Nothing that identifies the player is stored. The schema is `migrations/0001_games.sql`. Each game's full model transcripts (the guesser's messages, the answerer's per turn) go in a separate `transcripts` table (`migrations/0002_transcripts.sql`), served read-only at `/api/debug/games?q=`, `/api/debug/things` and `/api/debug/games/<id>` to owner hashes listed in the optional `DEBUG_OWNERS` Worker secret (comma-separated; unset locks `/api/debug/*` to everyone). The first deploy creates the database and the Worker applies the schema itself, so there's no manual step.
 
 ```sh
-cf workers secrets update --worker twenty-questions --type secret_text DEBUG_OWNERS
 cf d1 list --name twenty-questions-games --fields uuid           # the database id
 cf d1 query <id> --sql "SELECT outcome, count(*) FROM games GROUP BY outcome"
 cf d1 query <id> --sql "SELECT * FROM games" > games.json         # everything, as JSON
