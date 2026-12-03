@@ -15,6 +15,7 @@ import { type RouteTable, RoutingChatClient, parseRouteOverrides, resolveProvide
 import { leaderboard } from "../engine/scoring";
 import { annualViews, fetchArticle, fetchRedirects } from "../engine/wiki";
 import { ANSWERER, BENCH_ROUTES, GUESSERS, SEASON, paths } from "./config";
+import { parseAdversarialArgs, runAdversarial } from "./adversarial";
 import { type Job, runJobs } from "./runner";
 import { articlePath, loadArticle, loadResults, loadTargets, saveTargets, writeJson } from "./store";
 
@@ -207,6 +208,11 @@ export function parseBenchArgs(argv: string[]) {
 }
 
 async function main(argv = process.argv.slice(2)) {
+  if (argv[0] === "adversarial") {
+    const advArgs = parseAdversarialArgs(argv.slice(1));
+    await runAdversarial(advArgs, { createBenchChat });
+    return;
+  }
   const { cmd, values } = parseBenchArgs(argv);
   switch (cmd) {
     case "snapshot":
@@ -231,7 +237,9 @@ async function main(argv = process.argv.slice(2)) {
       await accuracy(values.run!, Number(values.fraction));
       break;
     default:
-      console.log("usage: bench snapshot | run --budget N [--run name --guessers a,b --targets x,y --trials 2 --route spec] | aggregate | accuracy");
+      console.log(
+        "usage: bench snapshot | run --budget N [--run name --guessers a,b --targets x,y --trials 2 --route spec] | aggregate | accuracy | adversarial [all|pool|search|verify|screen] --budget N --run name --category cat",
+      );
   }
 }
 

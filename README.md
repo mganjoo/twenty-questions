@@ -29,9 +29,12 @@ pnpm bench snapshot                      # fetch articles, redirects, pageviews 
 pnpm bench run --budget 3 --run pilot --targets tiger,zheng-he --trials 1
 pnpm bench aggregate --run pilot         # leaderboard + public replays into web/public/data
 pnpm bench accuracy --run pilot          # Jev grades a sample of the answerer's replies
+pnpm bench adversarial --run s3-place --category place --budget 1
 ```
 
 `run` skips games that already have a result, so rerunning after a crash or a budget stop picks up where it left off. It stops starting new games once `--budget` dollars are spent (direct-provider calls count their nominal USD list cost toward `--budget`).
+
+`adversarial` finds hard target candidates for a category without fixing a secret up front: it builds and caches a Wikipedia title pool (`pool`), plays a 20-turn search game where a cheap sorter model (`anthropic/claude-haiku-5.5` by default) keeps the larger half of the pool after each question (`search`), replays the search questions with the real article-reading answerer to verify survivors (`verify`), and screens verified candidates as normal games against other guessers (`screen`). Run all phases together or one phase at a time (`pnpm bench adversarial search ...`); every phase resumes from `private/adversarial/<run>/` (where `candidates.json` and screen transcripts are written) and enforces `--budget`. It never edits `private/targets.json`.
 
 By default (`BENCH_ROUTES` in `src/bench/config.ts`), `run` sends `openai/*` models directly to OpenAI (`OPENAI_API_KEY`), `anthropic/*` directly to Anthropic (`ANTHROPIC_API_KEY`), and `google/*` directly to Google Gemini (`GEMINI_API_KEY`). Override per vendor/model or globally with `--route`:
 
