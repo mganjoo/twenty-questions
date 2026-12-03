@@ -744,7 +744,42 @@ function renderScorecard(scorecard) {
   </table>`;
 }
 
+// ---- Background scroll lock (while any modal is open) ----
+
+const MODAL_IDS = ["pane-modal", "idea-modal", "shot-modal"];
+let lockedScrollY = null;
+
+// Pin body with position: fixed at -scrollY so iOS Safari can't rubber-band
+// the page behind a modal; restore the exact offset once every modal is closed.
+function syncScrollLock() {
+  const anyOpen = MODAL_IDS.some((id) => !document.getElementById(id).hidden);
+  const body = document.body;
+  if (anyOpen && lockedScrollY === null) {
+    lockedScrollY = window.scrollY;
+    body.style.top = `-${lockedScrollY}px`;
+    body.classList.add("scroll-locked");
+  } else if (!anyOpen && lockedScrollY !== null) {
+    const y = lockedScrollY;
+    lockedScrollY = null;
+    body.classList.remove("scroll-locked");
+    body.style.top = "";
+    window.scrollTo(0, y);
+  }
+}
+
 // ---- Live Tmux Pane SSE Modal ----
+
+const AUTOSCROLL_SLACK_PX = 24;
+
+// Follow the user's scrolling: leaving the bottom turns Auto-scroll off,
+// coming back to it turns it on. Programmatic scrolls land at the bottom,
+// so they never switch it off.
+function onPaneLiveScroll(e) {
+  const wrap = e.currentTarget;
+  if (wrap.hidden) return;
+  const fromBottom = wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight;
+  document.getElementById("pane-autoscroll").checked = fromBottom <= AUTOSCROLL_SLACK_PX;
+}
 
 function openPaneModal(seat) {
   closePaneModal();
@@ -762,8 +797,10 @@ function openPaneModal(seat) {
   pill.textContent = "connecting…";
   term.textContent = "Connecting to read-only pane stream…";
   notes.textContent = "Loading notebook…";
+  document.getElementById("pane-autoscroll").checked = true;
   setPaneTab("live");
   modal.hidden = false;
+  syncScrollLock();
 
   const es = new EventSource(`./api/tmux/${encodeURIComponent(seat)}/stream`);
   state.paneSource = es;
@@ -812,6 +849,7 @@ function closePaneModal() {
   }
   state.paneSeat = null;
   document.getElementById("pane-modal").hidden = true;
+  syncScrollLock();
 }
 
 // ---- Swipeable Screenshot Lightbox ----
@@ -833,6 +871,7 @@ function openShotModalByTicket(ticketId, index = 0) {
   state.shotIndex = Math.max(0, Math.min(index, group.shots.length - 1));
   renderLightbox();
   document.getElementById("shot-modal").hidden = false;
+  syncScrollLock();
 }
 
 function renderLightbox() {
@@ -877,6 +916,7 @@ function stepShot(delta) {
 function closeShotModal() {
   document.getElementById("shot-modal").hidden = true;
   state.shotGroup = null;
+  syncScrollLock();
 }
 
 // ---- + New Idea Drawer ----
@@ -884,11 +924,13 @@ function closeShotModal() {
 function openIdeaModal() {
   document.getElementById("idea-error").hidden = true;
   document.getElementById("idea-modal").hidden = false;
+  syncScrollLock();
   setTimeout(() => document.getElementById("idea-input-title").focus(), 40);
 }
 
 function closeIdeaModal() {
   document.getElementById("idea-modal").hidden = true;
+  syncScrollLock();
 }
 
 async function handleIdeaSubmit(ev) {
@@ -976,6 +1018,7 @@ function init() {
   document.getElementById("pane-close").addEventListener("click", closePaneModal);
   document.getElementById("pane-tab-live").addEventListener("click", () => setPaneTab("live"));
   document.getElementById("pane-tab-notes").addEventListener("click", () => setPaneTab("notes"));
+  document.getElementById("pane-live-wrap").addEventListener("scroll", onPaneLiveScroll, { passive: true });
 
   document.getElementById("shot-close").addEventListener("click", closeShotModal);
   document.getElementById("shot-prev").addEventListener("click", () => stepShot(-1));

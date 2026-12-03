@@ -978,6 +978,16 @@ button {
   align-items: flex-end;
   justify-content: center;
   padding: 0;
+  overscroll-behavior: none;
+}
+
+/* Set by syncScrollLock() in app.js; body.style.top holds -scrollY. */
+body.scroll-locked {
+  position: fixed;
+  left: 0;
+  right: 0;
+  width: 100%;
+  overflow: hidden;
 }
 
 .modal-dark {
@@ -1002,6 +1012,7 @@ button {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  overscroll-behavior: contain;
 }
 
 @media (min-width: 680px) {
@@ -1070,6 +1081,7 @@ button {
   background: #080b10;
   padding: 12px;
   -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
 }
 
 .terminal {
