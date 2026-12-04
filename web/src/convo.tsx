@@ -266,17 +266,7 @@ const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…`
 const MAX_REPORT = 1000;
 
 // Below the conversation: flag a wrong answer or note. The game carries on underneath.
-export function ReportError({
-  gameId,
-  turns,
-  trail,
-  hideTrigger,
-}: {
-  gameId: string;
-  turns: TurnView[];
-  trail?: ReactNode;
-  hideTrigger?: boolean;
-}) {
+export function ReportError({ gameId, turns }: { gameId: string; turns: TurnView[] }) {
   const [state, setState] = useState<"closed" | "open" | "sending" | "sent">("closed");
   const [turn, setTurn] = useState("whole");
   const [text, setText] = useState("");
@@ -310,50 +300,20 @@ export function ReportError({
   };
 
   if (state === "sent") {
-    const done = (
-      <p className={`report-done ${trail ? "inline" : ""}`}>
+    return (
+      <p className="report-done">
         <span className="report-done-ok" aria-hidden="true">
           ✓
         </span>
         Thanks, noted.
       </p>
     );
-    if (!trail) return done;
-    return (
-      <div className="watch-actions">
-        {!hideTrigger && (
-          <>
-            {done}
-            <span className="watch-actions-sep" aria-hidden="true">
-              ·
-            </span>
-          </>
-        )}
-        {trail}
-      </div>
-    );
   }
   if (state === "closed") {
-    if (!trail)
-      return (
-        <button type="button" className="report-link" onClick={open}>
-          Report an error
-        </button>
-      );
     return (
-      <div className="watch-actions">
-        {!hideTrigger && (
-          <>
-            <button type="button" className="report-link inline" onClick={open}>
-              Report an error
-            </button>
-            <span className="watch-actions-sep" aria-hidden="true">
-              ·
-            </span>
-          </>
-        )}
-        {trail}
-      </div>
+      <button type="button" className="report-link" onClick={open}>
+        Report an error
+      </button>
     );
   }
 

@@ -1,4 +1,5 @@
 import type { Pair } from "../../../src/engine/models";
+import { stripCites } from "../../../src/engine/notes";
 import type { GameView, GiveUpResponse, HumanTurnResponse, PausedEvent, RetryingEvent, StartEvent, StartGameResponse, StreamEvent, ThinkingEvent } from "../../../src/server/events";
 import type { Category, GameEvent, GameResult, GuessEvent, QuestionEvent } from "../../../src/engine/types";
 import { MAX_TURNS, type Answer } from "../../../src/engine/rules";
@@ -48,7 +49,16 @@ export function watchReducer(s: WatchState, e: WatchAction): WatchState {
     case "resumed":
       return { ...s, paused: null };
     case "result":
-      return { ...s, thinking: null, asked: null, retrying: null, paused: null, result: e.result, recapPending: e.recap === "pending" };
+      return {
+        ...s,
+        events: e.result.events?.length ? e.result.events : s.events,
+        thinking: null,
+        asked: null,
+        retrying: null,
+        paused: null,
+        result: e.result,
+        recapPending: e.recap === "pending",
+      };
     case "recap":
       return { ...s, recapPending: false, result: s.result && e.text ? { ...s.result, recap: e.text } : s.result };
     case "nudge":
@@ -78,13 +88,25 @@ export interface TurnView {
   retrying?: boolean;
 }
 
-export function turnViews(events: GameEvent[]): TurnView[] {
+export interface TurnViewOptions {
+  // Human games don't generate separate article notes; once finished, surface
+  // the answerer's own explanation (with [L...] line markers stripped).
+  revealReason?: boolean;
+  // Keep live human turns strictly free of notes/reasons so the secret never leaks.
+  hideNotes?: boolean;
+}
+
+export function turnViews(events: GameEvent[], opts?: TurnViewOptions): TurnView[] {
   const out: TurnView[] = [];
   for (const e of events) {
     if (e.type === "nudge") continue;
+    const note =
+      e.type !== "question" || opts?.hideNotes
+        ? undefined
+        : e.note || (opts?.revealReason && e.reason ? stripCites(e.reason) : "") || undefined;
     out.push(
       e.type === "question"
-        ? { turn: e.turn, kind: "question", text: e.question, answer: e.answer, thinking: e.guesserReasoning, note: e.note || undefined }
+        ? { turn: e.turn, kind: "question", text: e.question, answer: e.answer, thinking: e.guesserReasoning, note }
         : { turn: e.turn, kind: "guess", text: e.guess, answer: e.correct ? "correct" : "wrong", thinking: e.guesserReasoning },
     );
   }
@@ -94,9 +116,9 @@ export function turnViews(events: GameEvent[]): TurnView[] {
 // The finished turns plus the one in progress, if the game is still going.
 // In You vs AI mode, never show an AI guesser-thinking bubble while waiting for the human.
 export function liveTurns(s: WatchState, over: boolean, pending?: Asked | null): TurnView[] {
-  const turns = turnViews(s.events);
+  const isHuman = s.start?.mode === "human" || s.start?.guesser === "human" || s.result?.guesser === "human";
+  const turns = turnViews(s.events, isHuman ? { revealReason: over, hideNotes: !over } : undefined);
   if (over) return turns;
-  const isHuman = s.start?.mode === "human" || s.start?.guesser === "human";
   const inFlight = s.asked ?? (pending && !turns.some((t) => t.turn === pending.turn) ? pending : null);
   if (inFlight) turns.push({ ...inFlight, answer: null, pending: s.paused ? undefined : "answer", ...(s.retrying === "answerer" && !s.paused ? { retrying: true } : {}) });
   else if (!isHuman && !s.paused && turns.length < MAX_TURNS)

@@ -24,32 +24,11 @@ describe("RetryNote copy", () => {
 });
 
 describe("ReportError", () => {
-  it("renders standalone and paired inline with a lead action (e.g. Give up)", () => {
+  it("renders standalone as a quiet footer trigger without paired game controls", () => {
     const standalone = renderToStaticMarkup(createElement(ReportError, { gameId: "g1", turns: [] }));
     expect(standalone).toContain("Report an error");
+    expect(standalone).toContain('class="report-link"');
     expect(standalone).not.toContain("watch-actions");
-
-    const paired = renderToStaticMarkup(
-      createElement(ReportError, {
-        gameId: "g1",
-        turns: [],
-        trail: createElement("button", { type: "button", className: "give-up-link" }, "Give up"),
-      }),
-    );
-    expect(paired).toContain("watch-actions");
-    expect(paired).toContain("Give up");
-    expect(paired).toContain("Report an error");
-    expect(paired.indexOf("Report an error")).toBeLessThan(paired.indexOf("Give up"));
-
-    const confirming = renderToStaticMarkup(
-      createElement(ReportError, {
-        gameId: "g1",
-        turns: [],
-        trail: createElement("div", { className: "give-up-confirm" }, "Reveal the secret?"),
-        hideTrigger: true,
-      }),
-    );
-    expect(confirming).toContain("Reveal the secret?");
-    expect(confirming).not.toContain("Report an error");
+    expect(standalone).not.toContain("Give up");
   });
 });

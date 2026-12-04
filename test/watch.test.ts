@@ -24,6 +24,22 @@ describe("watchReducer", () => {
     s = watchReducer(s, { type: "result", result: result("won", 2) });
     expect(s).toMatchObject({ thinking: null, result: { outcome: "won" } });
   });
+
+  it("hydrates events from result.events when non-empty, and keeps existing events otherwise", () => {
+    const liveQ: QuestionEvent = { ...q(1), reason: "" };
+    const fullQ: QuestionEvent = { ...q(1), reason: "It is in Paris [L3-L5]." };
+    let s = watchReducer(emptyWatch(), { type: "start", id: "h", category: "place", revealCategory: true, guesser: "human", answerer: "a/b", mode: "human" });
+    s = watchReducer(s, liveQ);
+    expect((s.events[0] as QuestionEvent).reason).toBe("");
+
+    // Empty/absent result.events preserves existing events.
+    const emptyRes = watchReducer(s, { type: "result", result: { outcome: "forfeit", reason: "gave up", turnsUsed: 1, guesser: "human", events: [] } as unknown as GameResult });
+    expect(emptyRes.events).toEqual([liveQ]);
+
+    // Non-empty result.events hydrates full unredacted events.
+    const fullRes = watchReducer(s, { type: "result", result: { outcome: "forfeit", reason: "gave up", turnsUsed: 1, guesser: "human", events: [fullQ] } as unknown as GameResult });
+    expect(fullRes.events).toEqual([fullQ]);
+  });
 });
 
 describe("endLabel", () => {
@@ -97,6 +113,71 @@ describe("liveTurns", () => {
     s = watchReducer(s, q(1));
     expect(s.events).toHaveLength(1);
     expect(liveTurns(s, false)).toEqual([{ turn: 1, kind: "question", text: "Q1?", answer: "yes", thinking: undefined, note: undefined }]);
+  });
+
+  it("reveals stripCites(reason) on finished human games only, never while live, leaving AI vs AI unchanged", () => {
+    const humanStart: StreamEvent = { type: "start", id: "h", category: "place", revealCategory: true, guesser: "human", answerer: "a/b", mode: "human" };
+    const liveQ: QuestionEvent = { ...q(1), reason: "" };
+    const leakedQ: QuestionEvent = { ...q(2), reason: "Located in Paris [L4].", note: "Should stay hidden while live." };
+    let live = watchReducer(emptyWatch(), humanStart);
+    live = watchReducer(live, liveQ);
+    live = watchReducer(live, leakedQ);
+    // Strictly free of reason/note while live.
+    expect(liveTurns(live, false).map((t) => t.note)).toEqual([undefined, undefined]);
+
+    // Once ResultEvent arrives, hydrate full events and reveal stripCites(reason).
+    const fullEvents = [
+      { ...q(1), reason: "It is a wrought-iron lattice tower in Paris [L1] built in 1889 [L12-L14]." },
+      { ...q(2, "no"), reason: "[L7]" },
+      { ...q(3), reason: "Named after Gustave Eiffel [L2].", note: "Explicit note wins." },
+      g(4, true),
+    ];
+    const done = watchReducer(live, {
+      type: "result",
+      result: {
+        id: "h",
+        target: { id: "Eiffel Tower", title: "Eiffel Tower", category: "place", revid: 1 },
+        guesser: "human",
+        answerer: "a/b",
+        revealCategory: true,
+        outcome: "won",
+        turnsUsed: 4,
+        events: fullEvents,
+      } as GameResult,
+    });
+    expect(liveTurns(done, true).map((t) => t.note)).toEqual([
+      "It is a wrought-iron lattice tower in Paris built in 1889.",
+      undefined,
+      "Explicit note wins.",
+      undefined,
+    ]);
+
+    // Reloading a finished human game via finishedWatch reveals the same notes retroactively.
+    const reloaded = finishedWatch(done.result!);
+    expect(liveTurns(reloaded, true).map((t) => t.note)).toEqual([
+      "It is a wrought-iron lattice tower in Paris built in 1889.",
+      undefined,
+      "Explicit note wins.",
+      undefined,
+    ]);
+
+    // AI vs AI games remain unchanged (never fall back to reason, live or finished).
+    const aiResult = {
+      id: "ai",
+      target: { id: "Eiffel Tower", title: "Eiffel Tower", category: "place", revid: 1 },
+      guesser: "a/g",
+      answerer: "a/b",
+      revealCategory: true,
+      outcome: "won",
+      turnsUsed: 2,
+      events: [
+        { ...q(1), reason: "Located in Paris [L3]." },
+        { ...q(2), reason: "Built in 1889 [L5].", note: "Completed for the 1889 World's Fair." },
+      ],
+    } as GameResult;
+    const aiFinished = finishedWatch(aiResult);
+    expect(liveTurns(aiFinished, false).filter((t) => !t.pending).map((t) => t.note)).toEqual([undefined, "Completed for the 1889 World's Fair."]);
+    expect(liveTurns(aiFinished, true).map((t) => t.note)).toEqual([undefined, "Completed for the 1889 World's Fair."]);
   });
 });
 

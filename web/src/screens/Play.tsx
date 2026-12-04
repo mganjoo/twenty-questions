@@ -549,7 +549,28 @@ function Watch({ id, view, back }: { id: string; view: GameView; back: boolean }
           <Turn key={t.turn} t={t} />
         ))}
       </div>
-      {canPlay && <Composer id={id} sending={busy} error={turnError} onSend={onSend} />}
+      {canPlay && (
+        <div className="play-controls">
+          <Composer id={id} sending={busy} error={turnError} onSend={onSend} />
+          <div className="give-up-bar">
+            {!confirming ? (
+              <button type="button" className="give-up-btn" onClick={() => setConfirming(true)} disabled={busy}>
+                Give up
+              </button>
+            ) : (
+              <div className="give-up-confirm rise">
+                <span>Reveal the secret?</span>
+                <button type="button" className="btn small" onClick={() => setConfirming(false)} disabled={busy}>
+                  Cancel
+                </button>
+                <button type="button" className="btn small danger" onClick={onGiveUp} disabled={busy}>
+                  Give up
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
       {!end && s.paused && view.status === "live" && <Paused id={id} reason={s.paused} resume={view.resume} />}
       {end && (
         <EndCard
@@ -565,30 +586,9 @@ function Watch({ id, view, back }: { id: string; view: GameView; back: boolean }
         </EndCard>
       )}
       {s.start && (
-        <ReportError
-          gameId={id}
-          turns={turns}
-          trail={
-            canPlay ? (
-              !confirming ? (
-                <button type="button" className="give-up-link" onClick={() => setConfirming(true)} disabled={busy}>
-                  Give up
-                </button>
-              ) : (
-                <div className="give-up-confirm rise">
-                  <span>Reveal the secret?</span>
-                  <button type="button" className="btn small" onClick={() => setConfirming(false)} disabled={busy}>
-                    Cancel
-                  </button>
-                  <button type="button" className="btn small danger" onClick={onGiveUp} disabled={busy}>
-                    Give up
-                  </button>
-                </div>
-              )
-            ) : undefined
-          }
-          hideTrigger={canPlay && confirming}
-        />
+        <div className={`watch-footer ${canPlay ? "with-controls" : ""}`}>
+          <ReportError gameId={id} turns={turns} />
+        </div>
       )}
       {won && !finished && <Confetti />}
       <div ref={bottom} />
