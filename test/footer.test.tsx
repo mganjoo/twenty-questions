@@ -15,7 +15,7 @@ describe("SiteFooter", () => {
     expect(html).toContain('target="_blank"');
     expect(html).toContain('rel="noopener noreferrer"');
     expect(html).toContain("GitHub");
-    expect(html).toContain("<svg");
+    expect(html).not.toContain("<svg");
   });
 
   it("is mounted inside .shell in main.tsx", () => {
