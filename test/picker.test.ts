@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { FREE_PAIR } from "../src/engine/models";
-import { keyNote, keyWorks, pickerState, roundsLabel, roundsLeft } from "../web/src/lib/picker";
+import { AUTO_ANSWERER, FREE_PAIR } from "../src/engine/models";
+import { keyNote, keyWorks, pickerState, roundsLabel, roundsLeft, type FreeStatus } from "../web/src/lib/picker";
 
-const some = { available: true, gamesLeft: 5 };
+const some: FreeStatus = { available: true, gamesLeft: 5, humanAvailable: true, humanGamesLeft: 5 };
 const paid = { guesser: "anthropic/claude-opus-5.5", answerer: FREE_PAIR.answerer };
 const flashAnswers = { guesser: FREE_PAIR.guesser, answerer: "google/gemini-3.8-flash" };
+const autoHuman = { guesser: FREE_PAIR.guesser, answerer: AUTO_ANSWERER };
 
 describe("pickerState", () => {
   it("shows rounds left for the free pair", () => {
@@ -16,12 +17,12 @@ describe("pickerState", () => {
     expect(pickerState(false, { guesser: "google/gemini-3.8-flash", answerer: FREE_PAIR.answerer }, some)).toEqual({ beside: "connect", locked: true });
   });
   it("locks the free pair at 0 rounds or when the budget is gone", () => {
-    expect(pickerState(false, FREE_PAIR, { available: true, gamesLeft: 0 })).toEqual({ beside: "connect", locked: true });
-    expect(pickerState(false, FREE_PAIR, { available: false, gamesLeft: 3 })).toEqual({ beside: "connect", locked: true });
+    expect(pickerState(false, FREE_PAIR, { ...some, available: true, gamesLeft: 0 })).toEqual({ beside: "connect", locked: true });
+    expect(pickerState(false, FREE_PAIR, { ...some, available: false, gamesLeft: 3 })).toEqual({ beside: "connect", locked: true });
   });
   it("unlocks everything when connected", () => {
     expect(pickerState(true, paid, null)).toEqual({ beside: "connected", locked: false });
-    expect(pickerState(true, FREE_PAIR, { available: false, gamesLeft: 0 })).toEqual({ beside: "connected", locked: false });
+    expect(pickerState(true, FREE_PAIR, { available: false, gamesLeft: 0, humanAvailable: false, humanGamesLeft: 0 })).toEqual({ beside: "connected", locked: false });
   });
   it("leaves the free pair playable while status loads", () => {
     expect(pickerState(false, FREE_PAIR, null)).toEqual({ beside: "none", locked: false });
@@ -31,19 +32,37 @@ describe("pickerState", () => {
     expect(pickerState(null, paid, some)).toEqual({ beside: "none", locked: true });
     expect(pickerState(null, FREE_PAIR, some)).toEqual({ beside: "rounds", locked: false });
   });
-  it("in human mode, depends only on whether the answerer is free", () => {
-    expect(pickerState(false, paid, some, "human")).toEqual({ beside: "rounds", locked: false });
+  it("in human mode, only Auto plays free and uses humanAvailable/humanGamesLeft independently of AI mode", () => {
+    // Auto stays playable when human budget has rollover left even if AI global cap is exhausted.
+    const onlyHuman: FreeStatus = { available: false, gamesLeft: 0, humanAvailable: true, humanGamesLeft: 4 };
+    expect(pickerState(false, autoHuman, onlyHuman, "human")).toEqual({ beside: "rounds", locked: false });
+    expect(pickerState(false, autoHuman, null, "human")).toEqual({ beside: "none", locked: false });
+    expect(pickerState(null, autoHuman, onlyHuman, "human")).toEqual({ beside: "rounds", locked: false });
+
+    // Any concrete model (including Hydrogen) requires Connect when disconnected.
+    expect(pickerState(false, FREE_PAIR, some, "human")).toEqual({ beside: "connect", locked: true });
     expect(pickerState(false, flashAnswers, some, "human")).toEqual({ beside: "connect", locked: true });
+    expect(pickerState(null, flashAnswers, some, "human")).toEqual({ beside: "none", locked: true });
+
+    // Auto locks when humanAvailable is false or humanGamesLeft is 0, even if AI status is still available.
+    expect(pickerState(false, autoHuman, { available: true, gamesLeft: 5, humanAvailable: false, humanGamesLeft: 5 }, "human")).toEqual({ beside: "connect", locked: true });
+    expect(pickerState(false, autoHuman, { available: true, gamesLeft: 5, humanAvailable: true, humanGamesLeft: 0 }, "human")).toEqual({ beside: "connect", locked: true });
+
+    // Connected unlocks both Auto and concrete models regardless of free caps.
     expect(pickerState(true, flashAnswers, null, "human")).toEqual({ beside: "connected", locked: false });
-    expect(pickerState(false, FREE_PAIR, { available: true, gamesLeft: 0 }, "human")).toEqual({ beside: "connect", locked: true });
+    expect(pickerState(true, autoHuman, { available: false, gamesLeft: 0, humanAvailable: false, humanGamesLeft: 0 }, "human")).toEqual({ beside: "connected", locked: false });
   });
 });
 
 describe("roundsLeft", () => {
-  it("is 0 when the free tier is unavailable", () => {
-    expect(roundsLeft({ available: false, gamesLeft: 4 })).toBe(0);
+  it("is 0 when the mode's free tier is unavailable", () => {
+    expect(roundsLeft({ available: false, gamesLeft: 4, humanAvailable: true, humanGamesLeft: 3 })).toBe(0);
+    expect(roundsLeft({ available: false, gamesLeft: 4, humanAvailable: true, humanGamesLeft: 3 }, "human")).toBe(3);
+    expect(roundsLeft({ available: true, gamesLeft: 4, humanAvailable: false, humanGamesLeft: 3 }, "human")).toBe(0);
     expect(roundsLeft(null)).toBe(0);
+    expect(roundsLeft(null, "human")).toBe(0);
     expect(roundsLeft(some)).toBe(5);
+    expect(roundsLeft(some, "human")).toBe(5);
   });
 });
 

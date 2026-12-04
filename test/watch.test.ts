@@ -261,4 +261,25 @@ describe("a finished game opened from its link", () => {
     expect(recapView(s)).toBe("Europe first paid off.");
     expect(headStatus(liveTurns(s, true), s.result)).toEqual({ kind: "won", turns: 3, wrong: 0 });
   });
+
+  it("masks finished human Auto games as answerer 'auto' while keeping concrete models for non-Auto games", () => {
+    const base = {
+      id: "h1",
+      target: { id: "t", title: "Paris", category: "place" as const, revid: 1 },
+      guesser: "human",
+      answerer: "anthropic/claude-haiku-5.5",
+      revealCategory: true,
+      outcome: "won" as const,
+      turnsUsed: 2,
+      events: [q(1), g(2, true)],
+    } as GameResult;
+
+    const autoState = finishedWatch({ ...base, answererAuto: true });
+    expect(autoState.start?.answerer).toBe("auto");
+    expect(autoState.result?.answerer).toBe("anthropic/claude-haiku-5.5");
+    expect(autoState.result?.answererAuto).toBe(true);
+
+    const concreteState = finishedWatch({ ...base, answererAuto: false });
+    expect(concreteState.start?.answerer).toBe("anthropic/claude-haiku-5.5");
+  });
 });

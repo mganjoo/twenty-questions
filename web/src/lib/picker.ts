@@ -1,9 +1,17 @@
-import { FREE_PAIR, isFreePair, type Pair } from "../../../src/engine/models";
+import { AUTO_ANSWERER, isFreePair, type Pair } from "../../../src/engine/models";
 
-export type FreeStatus = { available: boolean; gamesLeft: number };
+export type FreeStatus = {
+  available: boolean;
+  gamesLeft: number;
+  humanAvailable: boolean;
+  humanGamesLeft: number;
+};
 
-/** Free rounds left for display: 0 once the daily budget is gone. */
-export const roundsLeft = (free: FreeStatus | null) => (free?.available ? free.gamesLeft : 0);
+/** Free rounds left for display: 0 once the mode's daily budget is gone. */
+export const roundsLeft = (free: FreeStatus | null, mode: "ai" | "human" = "ai") => {
+  if (!free) return 0;
+  return mode === "human" ? (free.humanAvailable ? free.humanGamesLeft : 0) : free.available ? free.gamesLeft : 0;
+};
 
 /** "1 round left", "3 rounds left". */
 export const roundsLabel = (n: number) => `${n} ${n === 1 ? "round" : "rounds"} left`;
@@ -11,7 +19,7 @@ export const roundsLabel = (n: number) => `${n} ${n === 1 ? "round" : "rounds"} 
 /**
  * What sits beside the model dropdowns, and whether starting/searching is locked.
  * In AI vs AI, only the exact free pair plays without a key.
- * In You vs AI, only the free answerer plays without a key.
+ * In You vs AI, only the Auto answerer plays without a key.
  * Free status still loading counts as playable, so the box doesn't flash locked on load.
  * `connected` is null until the server has said; a paid pick then waits, without a Connect button.
  */
@@ -21,11 +29,11 @@ export function pickerState(
   free: FreeStatus | null,
   mode: "ai" | "human" = "ai",
 ): { beside: "rounds" | "connect" | "connected" | "none"; locked: boolean } {
-  const isFree = mode === "human" ? pair.answerer === FREE_PAIR.answerer : isFreePair(pair);
+  const isFree = mode === "human" ? pair.answerer === AUTO_ANSWERER : isFreePair(pair);
   if (connected) return { beside: "connected", locked: false };
   if (connected === null && !isFree) return { beside: "none", locked: true };
   if (isFree && !free) return { beside: "none", locked: false };
-  if (isFree && roundsLeft(free) > 0) return { beside: "rounds", locked: false };
+  if (isFree && roundsLeft(free, mode) > 0) return { beside: "rounds", locked: false };
   return { beside: "connect", locked: true };
 }
 

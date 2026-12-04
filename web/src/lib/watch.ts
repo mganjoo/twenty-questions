@@ -1,4 +1,4 @@
-import type { Pair } from "../../../src/engine/models";
+import { AUTO_ANSWERER, type Pair } from "../../../src/engine/models";
 import { stripCites } from "../../../src/engine/notes";
 import type { GameView, GiveUpResponse, HumanTurnResponse, PausedEvent, RetryingEvent, StartEvent, StartGameResponse, StreamEvent, ThinkingEvent } from "../../../src/server/events";
 import type { Category, GameEvent, GameResult, GuessEvent, QuestionEvent } from "../../../src/engine/types";
@@ -186,7 +186,7 @@ export function finishedWatch(r: GameResult): WatchState {
     category: r.target.category,
     revealCategory: r.revealCategory,
     guesser: r.guesser,
-    answerer: r.answerer,
+    answerer: r.answererAuto ? AUTO_ANSWERER : r.answerer,
     ...(r.guesser === "human" ? { mode: "human" as const } : {}),
   };
   return { ...emptyWatch(), start, events: r.events, result: r };

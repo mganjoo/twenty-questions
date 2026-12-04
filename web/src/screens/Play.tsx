@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useReducer, useRef, useState } from "react";
 import { fetchArticle, searchArticles, type SearchHit } from "../../../src/engine/wiki";
 import { signIn, signInTo, signOut, useAuth, useConnectError } from "../lib/auth";
-import { FREE_PAIR, classify, classifyHits, fetchStats, freeStatus, statsLine, isFreePair, modelName, type Pair, type StatsPart } from "../lib/clients";
+import { AUTO_ANSWERER, FREE_PAIR, classify, classifyHits, fetchStats, freeStatus, statsLine, isFreePair, modelName, type Pair, type StatsPart } from "../lib/clients";
 import { keyNote, keyWorks, pickerState, type FreeStatus, type KeyNote } from "../lib/picker";
 import { emptyWatch, endLabel, fetchGame, finishedWatch, giveUpGame, liveTurns, recapView, resumeGame, startGame, startHumanGame, submitHumanTurn, turnsShown, watchGame, watchReducer, type Asked } from "../lib/watch";
 import { Confetti, Link, Thinking, categoryColor } from "../ui";
@@ -11,8 +11,8 @@ import type { Category } from "../../../src/engine/types";
 import type { GameView, PauseReason } from "../../../src/server/events";
 import { Home } from "./Home";
 import { WHY_NO_MATCH, hitsView, searchPlaceholder } from "../lib/categories";
-import { ModelPicker } from "./ModelPicker";
-import { homeUrl, pairHome, parseHome, type HomeMode, type HomeState } from "../lib/homeRoute";
+import { HumanModelPicker, ModelPicker } from "./ModelPicker";
+import { HUMAN_DEFAULT_PAIR, homeUrl, pairHome, parseHome, type HomeMode, type HomeState } from "../lib/homeRoute";
 import { navigate } from "../lib/nav";
 
 /** The "No … match" line, with a Why? that expands inline. Remounted (collapsed) on each new query. */
@@ -203,16 +203,22 @@ function Pick({
         </>
       )}
       {category && mode === "human" && (
-        <>
-          <ModelPicker mode="human" pair={pair} onPair={onPair} free={free} beside={beside} onConnect={signIn} />
-          {note && <p className={`key-note ${KEY_NOTES[note].bad ? "bad" : ""}`}>{KEY_NOTES[note].text}</p>}
+        <div className="human-controls">
           <div className="cta-row human-start">
-            <button type="button" className="btn primary" disabled={locked || starting} onClick={beginHuman}>
-              Start
-            </button>
+            {beside === "connect" ? (
+              <button type="button" className="connect connect-primary" onClick={signIn}>
+                Connect OpenRouter
+              </button>
+            ) : (
+              <button type="button" className="btn primary" disabled={locked || starting} onClick={beginHuman}>
+                Start
+              </button>
+            )}
           </div>
+          {note && <p className={`key-note ${KEY_NOTES[note].bad ? "bad" : ""}`}>{KEY_NOTES[note].text}</p>}
           {startError && <div className="start-error">{startError}</div>}
-        </>
+          <HumanModelPicker model={pair.answerer} onModel={(answerer) => onPair({ ...pair, answerer })} free={free} beside={beside} />
+        </div>
       )}
     </Home>
   );
@@ -529,11 +535,13 @@ function Watch({ id, view, back }: { id: string; view: GameView; back: boolean }
     }
   }
 
+  const watchAnswerer = s.result?.answererAuto ? AUTO_ANSWERER : s.start?.answerer;
+
   return (
     <div className="watch">
       <WatchHeader
         guesser={s.start ? modelName(s.start.guesser) : "\u00a0"}
-        answerer={s.start ? modelName(s.start.answerer) : "\u00a0"}
+        answerer={watchAnswerer ? modelName(watchAnswerer) : "\u00a0"}
         turns={turns}
         result={s.result}
         secret={
@@ -580,7 +588,7 @@ function Watch({ id, view, back }: { id: string; view: GameView; back: boolean }
           showWinTitle={isHuman}
           recap={recap === undefined ? undefined : { by: modelName(s.result!.guesser), text: recap }}
         >
-          <Link className="btn primary" href={s.start ? pairHome(s.start.guesser, s.start.answerer) : "/"}>
+          <Link className="btn primary" href={s.start ? pairHome(s.start.guesser, watchAnswerer ?? s.start.answerer) : "/"}>
             Again
           </Link>
         </EndCard>
@@ -633,7 +641,7 @@ export function Play({ route }: { route: string }) {
   const connected = !!keyWorks(auth);
   const { pair } = home;
   const busy = !!secret;
-  const isFree = home.mode === "human" ? pair.answerer === FREE_PAIR.answerer : isFreePair(pair);
+  const isFree = home.mode === "human" ? pair.answerer === AUTO_ANSWERER : isFreePair(pair);
   // An out-of-credit key would pay for the free option too and stall at once; drop it.
   useEffect(() => {
     if (auth?.error === "key_out_of_credit" && isFree && !busy) signOut();
@@ -649,7 +657,7 @@ export function Play({ route }: { route: string }) {
       {!secret && (
         <Pick
           mode={home.mode}
-          onMode={(mode) => to({ mode, q: "", title: null }, true)}
+          onMode={(mode) => to({ mode, q: "", title: null, pair: mode === "human" ? HUMAN_DEFAULT_PAIR : FREE_PAIR }, true)}
           category={home.category}
           q={home.q}
           onCategory={(category) => to({ category, q: "", title: null }, true)}
