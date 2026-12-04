@@ -58,8 +58,8 @@ function Tile({ category, from, onClick, picked }: { category: Category; from: n
 }
 
 const MODES: ReadonlyArray<{ id: HomeMode; label: string }> = [
-  { id: "ai", label: "AI vs AI" },
-  { id: "human", label: "You vs AI" },
+  { id: "ai", label: "AI" },
+  { id: "human", label: "You" },
 ];
 
 /**
@@ -121,23 +121,28 @@ export function Home({
               </motion.div>
               <p className="premise">{mode === "human" ? "Can you guess it in 20 Questions?" : "Can the bot be stumped in 20 Questions?"}</p>
               {onMode && (
-                <div className="mode-toggle" role="tablist" aria-label="Game mode">
-                  {MODES.map((m) => {
-                    const active = mode === m.id;
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        className={`mode-btn ${active ? "on" : ""}`}
-                        onClick={() => !active && onMode(m.id)}
-                      >
-                        {active && <motion.span layoutId="mode-pill" className="mode-pill" transition={{ type: "spring", stiffness: 420, damping: 32 }} />}
-                        <span className="mode-label">{m.label}</span>
-                      </button>
-                    );
-                  })}
+                <div className="mode-row">
+                  <span className="mode-heading" aria-hidden="true">
+                    Player
+                  </span>
+                  <div className="mode-toggle" role="tablist" aria-label="Player">
+                    {MODES.map((m) => {
+                      const active = mode === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          className={`mode-btn ${active ? "on" : ""}`}
+                          onClick={() => !active && onMode(m.id)}
+                        >
+                          {active && <motion.span layoutId="mode-pill" className="mode-pill" transition={{ type: "spring", stiffness: 420, damping: 32 }} />}
+                          <span className="mode-label">{m.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
             </motion.div>
