@@ -160,10 +160,13 @@ const RetryNote = ({ right }: { right?: boolean }) => <div className={`retry-not
 export function Turn({ t }: { t: TurnView }) {
   const [think, setThink] = useState(false);
   const [info, setInfo] = useState(false);
+  // Lock the entry animation class on mount so an optimistic pending turn
+  // never swaps classes or replays its animation when the answer arrives.
+  const liftedOnMount = useRef(t.text !== null && t.pending === "answer").current;
   const thinking = think && !!t.thinking;
   const note = info && !!t.note;
   return (
-    <div className={`turn rise ${thinking ? "open" : ""}`} data-turn={t.turn}>
+    <div className={`turn ${liftedOnMount ? "send-lift" : "rise"} ${thinking ? "open" : ""}`} data-turn={t.turn}>
       <div className="turn-num">{t.text === null ? "" : t.turn}</div>
       <div className="q-row">
         <div className={`q-bubble ${t.kind === "guess" ? "guess" : ""} ${t.text === null ? "wait" : ""}`}>

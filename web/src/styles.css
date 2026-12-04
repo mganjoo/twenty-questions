@@ -599,8 +599,13 @@ button.badge-free:hover { background: rgba(63, 224, 160, 0.18); }
 .dots i:nth-child(3) { animation-delay: 0.3s; }
 @keyframes bounce { 0%, 60%, 100% { transform: translateY(0); opacity: 0.4; } 30% { transform: translateY(-6px); opacity: 1; } }
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes send-lift { from { opacity: 0; transform: translateY(20px) scale(0.97); } to { opacity: 1; transform: none; } }
+@keyframes wait-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes pop { from { opacity: 0; transform: scale(1.5) rotate(-8deg); } to { opacity: 1; transform: none; } }
 .rise { animation: rise 0.28s ease-out both; }
+.send-lift .turn-num { animation: rise 0.24s ease-out both; }
+.send-lift .q-bubble { transform-origin: left bottom; animation: send-lift 0.3s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.send-lift .ans.wait { animation: wait-in 0.22s ease-out 0.08s both; }
 .pop { animation: pop 0.3s cubic-bezier(0.3, 1.6, 0.5, 1) both; }
 
 /* Each turn is a grid: number, question, answer. The answer has its own column,
@@ -611,6 +616,7 @@ button.badge-free:hover { background: rgba(63, 224, 160, 0.18); }
 .q-bubble {
   min-width: 0; padding: 10px 15px; border-radius: 18px 18px 18px 6px; font-size: 16px; line-height: 1.4;
   background: var(--panel-strong); border: 1px solid var(--line);
+  transition: border-color 0.22s ease, background-color 0.22s ease;
 }
 .q-bubble.guess { border-color: rgba(255, 139, 208, 0.5); background: rgba(255, 139, 208, 0.1); }
 .q-bubble.guess b { font-family: var(--display); font-weight: 700; font-size: 17px; }
@@ -684,7 +690,6 @@ button.badge-free:hover { background: rgba(63, 224, 160, 0.18); }
   border-color: var(--accent);
   box-shadow: 0 0 0 3px rgba(124, 108, 255, 0.34);
 }
-.composer.busy { opacity: 0.72; }
 .composer-input {
   flex: 1;
   min-width: 0;
@@ -792,7 +797,10 @@ button.badge-free:hover { background: rgba(63, 224, 160, 0.18); }
   .turn.open .ans-note { grid-row: 4; }
   .end-card { padding: 24px 14px 22px; }
 }
-@media (prefers-reduced-motion: reduce) { .rise, .pop, .cell.c-now, .dots i { animation: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .rise, .pop, .cell.c-now, .dots i, .send-lift .turn-num, .send-lift .q-bubble, .send-lift .ans.wait { animation: none; }
+  .q-bubble { transition: none; }
+}
 
 .report-link { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; margin: 16px auto 0; background: none; border: 0; padding: 0 10px; border-radius: 999px; font-size: 13px; color: rgba(208, 210, 238, 0.84); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgba(208, 210, 238, 0.42); cursor: pointer; }
 .watch > .report-link { display: flex; width: fit-content; }

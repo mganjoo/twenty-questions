@@ -348,7 +348,36 @@ function useNarrow(): boolean {
   return narrow;
 }
 
-function Composer({
+export const COMPOSER_PLACEHOLDER_DESKTOP = "Ask a yes/no question or make a guess…";
+export const COMPOSER_PLACEHOLDER_MOBILE = "Ask a question or guess…";
+
+export function restoreFailedDraft(current: string, failed: string): string {
+  return current.trim() ? current : failed;
+}
+
+export async function sendComposerDraft({
+  text,
+  sending,
+  setText,
+  onSend,
+  onClear,
+}: {
+  text: string;
+  sending: boolean;
+  setText: (next: string | ((cur: string) => string)) => void;
+  onSend: (sent: string) => Promise<boolean>;
+  onClear?: () => void;
+}): Promise<boolean> {
+  const sent = text.trim();
+  if (sending || !sent) return false;
+  setText("");
+  onClear?.();
+  const ok = await onSend(sent);
+  if (!ok) setText((cur) => restoreFailedDraft(cur, sent));
+  return ok;
+}
+
+export function Composer({
   id,
   sending,
   error,
@@ -362,26 +391,29 @@ function Composer({
   const narrow = useNarrow();
   const [text, setText] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
-  const wasSending = useRef(false);
+  const submittingRef = useRef(false);
 
   useEffect(() => {
     inputRef.current?.focus({ preventScroll: true });
   }, []);
 
-  useEffect(() => {
-    if (wasSending.current && !sending) {
-      inputRef.current?.focus({ preventScroll: true });
-    }
-    wasSending.current = sending;
-  }, [sending]);
-
   const trimmed = text.trim();
 
   async function submit(e?: React.FormEvent) {
     e?.preventDefault();
-    if (sending || !trimmed) return;
-    const ok = await onSend(trimmed);
-    if (ok) setText("");
+    if (sending || submittingRef.current || !trimmed) return;
+    submittingRef.current = true;
+    try {
+      await sendComposerDraft({
+        text,
+        sending,
+        setText,
+        onSend,
+        onClear: () => inputRef.current?.focus({ preventScroll: true }),
+      });
+    } finally {
+      submittingRef.current = false;
+    }
   }
 
   const isKeyErr = !!error && KEY_TURN_ERRORS.has(error.code);
@@ -389,20 +421,25 @@ function Composer({
 
   return (
     <div className="composer-wrap">
-      <form className={`composer ${sending ? "busy" : ""}`} onSubmit={submit}>
+      <form className="composer" onSubmit={submit}>
         <input
           ref={inputRef}
           type="text"
           className="composer-input"
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder={narrow ? "Ask a question or guess…" : "Ask a yes/no question or make a guess…"}
+          placeholder={narrow ? COMPOSER_PLACEHOLDER_MOBILE : COMPOSER_PLACEHOLDER_DESKTOP}
           maxLength={300}
-          disabled={sending}
           autoComplete="off"
           enterKeyHint="send"
         />
-        <button type="submit" className="composer-send" disabled={sending || !trimmed} aria-label="Send">
+        <button
+          type="submit"
+          className="composer-send"
+          disabled={sending || !trimmed}
+          onMouseDown={(e) => e.preventDefault()}
+          aria-label="Send"
+        >
           <SendArrow />
         </button>
       </form>
@@ -446,7 +483,10 @@ function Watch({ id, view, back }: { id: string; view: GameView; back: boolean }
   const bottom = useRef<HTMLDivElement>(null);
   useEffect(() => (finished ? undefined : watchGame(id, dispatch, () => setLost(true))), [id, finished]);
   useEffect(() => {
-    if (!finished) bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    if (!finished) {
+      const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+      bottom.current?.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "end" });
+    }
   }, [s.events.length, s.thinking, s.asked, pending, s.result, s.paused, finished]);
 
   const isHuman = (view.status === "live" && view.mode === "human") || s.start?.mode === "human" || s.start?.guesser === "human";
