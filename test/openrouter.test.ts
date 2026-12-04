@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { InfraError, KeyError, ModelError, REASONING_EFFORTS, type RetryInfo, UnavailableError, retryAfterMs } from "../src/engine/chat";
-import { OpenRouterClient, buildBody } from "../src/engine/openrouter";
+import { DEFAULT_OPENROUTER_MAX_TOKENS, OpenRouterClient, buildBody } from "../src/engine/openrouter";
 import { providerFor } from "../src/engine/providers";
 
 const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
@@ -32,6 +32,7 @@ describe("OpenRouterClient", () => {
     expect(r.usage).toMatchObject({ promptTokens: 50, cachedTokens: 40, cost: 0.0004 });
     expect(new Headers(sent[0]!.headers).get("authorization")).toBe("Bearer k");
     expect(JSON.parse(sent[0]!.body as string).provider).toEqual({ order: ["openai/flex", "openai"], allow_fallbacks: false });
+    expect(JSON.parse(sent[0]!.body as string).max_tokens).toBe(DEFAULT_OPENROUTER_MAX_TOKENS);
   });
 
   it("fails closed with a non-zero cost estimate if OpenRouter omits usage.cost", async () => {
@@ -244,6 +245,12 @@ describe("a key that stops working", () => {
 });
 
 describe("buildBody", () => {
+  it("caps max_tokens to DEFAULT_OPENROUTER_MAX_TOKENS (16384)", () => {
+    expect(DEFAULT_OPENROUTER_MAX_TOKENS).toBe(16384);
+    expect(buildBody(req).max_tokens).toBe(16384);
+    expect(buildBody({ model: "openai/gpt-6.2-astra", messages: [{ role: "user", content: "hi" }] }).max_tokens).toBe(16384);
+  });
+
   it("caches Anthropic with a request-level marker and Gemini with a marker on the newest message", () => {
     expect(buildBody({ ...req, model: "anthropic/claude-opus-5.5" }).cache_control).toEqual({ type: "ephemeral" });
     const gemini = buildBody({ ...req, model: "google/gemini-4-neon", messages: [{ role: "system", content: "s" }, { role: "tool", tool_call_id: "c1", content: "Yes." }] });

@@ -9,6 +9,7 @@ import { type Board, Leaderboard } from "../web/src/screens/Leaderboard";
 const season2: Board = JSON.parse(readFileSync("web/public/data/season-2/full-1/leaderboard.json", "utf8"));
 
 function makeRow(overrides: Partial<LeaderboardRow> & { guesser: string }): LeaderboardRow {
+  const guesserCostPerGame = overrides.guesserCostPerGame ?? 0.05;
   return {
     games: 36,
     wins: 24,
@@ -20,7 +21,8 @@ function makeRow(overrides: Partial<LeaderboardRow> & { guesser: string }): Lead
     forfeits: 0,
     errors: 0,
     costPerGame: 0.06,
-    guesserCostPerGame: 0.05,
+    guesserCostPerGame,
+    guesserStandardCostPerGame: overrides.guesserStandardCostPerGame ?? guesserCostPerGame,
     tokensPerGame: 10000,
     secondsPerGame: 60,
     invalidPerGame: 0,

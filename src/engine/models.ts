@@ -111,6 +111,29 @@ export const BENCH_MODEL_NAMES: Record<string, string> = {
   "deepseek/deepseek-v4.1-flash-1017": "DeepSeek V4.1 Flash",
 };
 
+// Standard (non-flex) list prices (USD per 1M tokens), verified 2026-12-03 from
+// OpenRouter's model catalog, used to normalize leaderboard cost comparisons across
+// flex-discounted and standard-only models.
+export const STANDARD_PRICING: Record<string, ModelPricing> = {
+  "anthropic/claude-fable-5.2": { inputPerM: 8, cachedInputPerM: 0.2, outputPerM: 40 },
+  "anthropic/claude-opus-5.5": { inputPerM: 4, cachedInputPerM: 0.2, outputPerM: 20 },
+  "anthropic/claude-sonnet-5.5": { inputPerM: 2, cachedInputPerM: 0.1, outputPerM: 10 },
+  "anthropic/claude-haiku-5.5": { inputPerM: 0.1, cachedInputPerM: 0.01, outputPerM: 0.5 },
+  "openai/gpt-6.2-astra": { inputPerM: 8, cachedInputPerM: 0.4, outputPerM: 40 },
+  "openai/gpt-6.2-sol": { inputPerM: 2, cachedInputPerM: 0.1, outputPerM: 10 },
+  "openai/gpt-6.1-terra": { inputPerM: 1, cachedInputPerM: 0.05, outputPerM: 5 },
+  "openai/gpt-6-luna": { inputPerM: 0.1, cachedInputPerM: 0.01, outputPerM: 0.5 },
+  "google/gemini-4-neon": { inputPerM: 3, cachedInputPerM: 0.15, outputPerM: 15 },
+  "google/gemini-4-hydrogen": { inputPerM: 1.5, cachedInputPerM: 0.075, outputPerM: 7.5 },
+  "google/gemini-3.8-flash": { inputPerM: 0.825, cachedInputPerM: 0.0825, outputPerM: 4.125 },
+  "x-ai/grok-4.7": { inputPerM: 2, cachedInputPerM: 0.5, outputPerM: 6 },
+  "meta/muse-wonder": { inputPerM: 4, cachedInputPerM: 0.2, outputPerM: 20 },
+  "meta/muse-ember": { inputPerM: 0.1, cachedInputPerM: 0.004, outputPerM: 0.5 },
+  "qwen/qwen4-max": { inputPerM: 1.425, cachedInputPerM: 0.07125, outputPerM: 4.275 },
+  "z-ai/glm-5.4": { inputPerM: 1.4, cachedInputPerM: 0.26, outputPerM: 4.4 },
+  "deepseek/deepseek-v4.1-flash-1017": { inputPerM: 0.02, cachedInputPerM: 0.001, outputPerM: 0.2 },
+};
+
 export interface Pair {
   guesser: string;
   answerer: string;
@@ -128,6 +151,10 @@ export const isFreePair = (p: Pair) => p.guesser === FREE_PAIR.guesser && p.answ
 export function directSpecFor(id: string): DirectSpec | undefined {
   const entry: ModelEntry | undefined = MODELS.find((m) => m.id === id);
   return entry?.direct;
+}
+
+export function standardPricingFor(id: string): ModelPricing | undefined {
+  return Object.hasOwn(STANDARD_PRICING, id) ? STANDARD_PRICING[id] : directSpecFor(id)?.pricing;
 }
 
 export interface TokenCounts {

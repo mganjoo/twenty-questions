@@ -1,4 +1,5 @@
 import { REASONING_EFFORTS, isReasoningEffort, type ReasoningEffort } from "./chat";
+import { calculateCost, standardPricingFor } from "./models";
 import { MAX_TURNS, combinedScore, penalizedTurns } from "./rules";
 import type { GameResult } from "./types";
 
@@ -39,6 +40,7 @@ export interface LeaderboardRow {
   errors: number;
   costPerGame: number;
   guesserCostPerGame: number;
+  guesserStandardCostPerGame: number;
   tokensPerGame: number;
   secondsPerGame: number;
   invalidPerGame: number;
@@ -87,6 +89,18 @@ export function gameCost(g: GameResult): number {
   return g.usage.guesser.cost + g.usage.answerer.cost + g.usage.judge.cost;
 }
 
+export function guesserStandardCost(g: GameResult): number {
+  const pricing = standardPricingFor(g.guesser);
+  const u = g.usage.guesser;
+  if (!pricing) return u.cost;
+  return calculateCost(pricing, {
+    input: Math.max(0, u.promptTokens - u.cachedTokens),
+    cachedInput: u.cachedTokens,
+    output: u.completionTokens,
+    flex: false,
+  });
+}
+
 export function leaderboard(results: GameResult[]): LeaderboardRow[] {
   const byKey = new Map<string, GameResult[]>();
   for (const r of results) {
@@ -114,11 +128,14 @@ export function leaderboard(results: GameResult[]): LeaderboardRow[] {
       errors: all.length - scored.length,
       costPerGame: mean(scored.map(gameCost)),
       guesserCostPerGame: mean(scored.map((g) => g.usage.guesser.cost)),
+      guesserStandardCostPerGame: mean(scored.map(guesserStandardCost)),
       tokensPerGame: mean(scored.map((g) => g.usage.guesser.promptTokens + g.usage.guesser.completionTokens)),
       secondsPerGame: mean(scored.map((g) => g.durationMs / 1000)),
       invalidPerGame: mean(scored.map((g) => g.events.filter((e) => e.type === "question" && e.answer === "invalid_question").length)),
       wrongGuessesPerGame: mean(scored.map((g) => g.events.filter((e) => e.type === "guess" && !e.correct).length)),
     });
   }
-  return rows.sort((a, b) => a.avgTurns - b.avgTurns || b.winRate - a.winRate || a.guesserCostPerGame - b.guesserCostPerGame);
+  return rows.sort(
+    (a, b) => a.avgTurns - b.avgTurns || b.winRate - a.winRate || a.guesserStandardCostPerGame - b.guesserStandardCostPerGame,
+  );
 }

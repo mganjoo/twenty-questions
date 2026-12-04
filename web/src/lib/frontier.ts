@@ -5,6 +5,7 @@ export type CostRow = Pick<LeaderboardRow, "guesser" | "winRate" | "costPerGame"
   avgTurns?: number;
   avgTurnsOnWins?: number | null;
   guesserCostPerGame?: number;
+  guesserStandardCostPerGame?: number;
 };
 
 export interface Point {
@@ -55,9 +56,11 @@ export function formatTurns(turns: number): string {
   return turns.toFixed(1);
 }
 
-/** Guesser-only cost per game in USD, falling back to total cost for older snapshots. */
-export function rowCost(row: Pick<LeaderboardRow, "costPerGame"> & { guesserCostPerGame?: number }): number {
-  return row.guesserCostPerGame ?? row.costPerGame;
+/** Guesser-only standard list cost per game in USD, falling back to billed guesser cost and total cost for older snapshots. */
+export function rowCost(
+  row: Pick<LeaderboardRow, "costPerGame"> & { guesserCostPerGame?: number; guesserStandardCostPerGame?: number },
+): number {
+  return row.guesserStandardCostPerGame ?? row.guesserCostPerGame ?? row.costPerGame;
 }
 
 /** Adaptive USD formatting: 2 decimals in cents (<1¢), 1 decimal in cents (<$1), dollars (≥$1). */

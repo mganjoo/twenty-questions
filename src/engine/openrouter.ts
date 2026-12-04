@@ -89,8 +89,14 @@ export function withCacheMarker(model: string, messages: Message[]): unknown[] {
   return [...messages.slice(0, -1), { ...last, content: [{ type: "text", text: last.content, cache_control: { type: "ephemeral" } }] }];
 }
 
+export const DEFAULT_OPENROUTER_MAX_TOKENS = 16384;
+
 export function buildBody(req: ChatRequest, provider: ProviderPin | undefined = providerFor(req.model, req.tier)): Record<string, unknown> {
-  const body: Record<string, unknown> = { model: req.model, messages: withCacheMarker(req.model, req.messages) };
+  const body: Record<string, unknown> = {
+    model: req.model,
+    messages: withCacheMarker(req.model, req.messages),
+    max_tokens: DEFAULT_OPENROUTER_MAX_TOKENS,
+  };
   if (req.tools) {
     body.tools = req.tools;
     body.tool_choice = "auto";

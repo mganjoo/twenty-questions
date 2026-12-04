@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { GUESSERS } from "../src/bench/config";
 import type { ReasoningEffort } from "../src/engine/chat";
+import { MODELS, STANDARD_PRICING, standardPricingFor } from "../src/engine/models";
 import { extractToMarkdown, firstParagraph } from "../src/engine/wiki";
-import { formatGuesserKey, leaderboard, parseGuesserSpec, tCritical95 } from "../src/engine/scoring";
+import { formatGuesserKey, guesserStandardCost, leaderboard, parseGuesserSpec, tCritical95 } from "../src/engine/scoring";
 import { emptyUsage, type GameResult } from "../src/engine/types";
 
 describe("extractToMarkdown", () => {
@@ -70,12 +72,47 @@ describe("tCritical95", () => {
   });
 });
 
+describe("standardPricingFor", () => {
+  it("resolves standard non-flex list pricing for all 17 Season 3 models and all Play MODELS", () => {
+    const bareSeason3 = [...new Set(GUESSERS.map((g) => parseGuesserSpec(g).model))];
+    expect(bareSeason3).toHaveLength(17);
+    expect(Object.keys(STANDARD_PRICING)).toHaveLength(17);
+
+    for (const id of bareSeason3) {
+      const p = standardPricingFor(id);
+      expect(p, `missing standard pricing for ${id}`).toBeDefined();
+      expect(p!.inputPerM).toBeGreaterThan(0);
+      expect(p!.cachedInputPerM).toBeGreaterThan(0);
+      expect(p!.outputPerM).toBeGreaterThan(0);
+    }
+
+    for (const m of MODELS) {
+      expect(standardPricingFor(m.id), `missing standard pricing for Play model ${m.id}`).toBeDefined();
+    }
+
+    // Verified overrides & directSpecFor fallback
+    expect(standardPricingFor("openai/gpt-6.2-astra")).toEqual({ inputPerM: 8, cachedInputPerM: 0.4, outputPerM: 40 });
+    expect(standardPricingFor("google/gemini-3.8-flash")).toEqual({ inputPerM: 0.825, cachedInputPerM: 0.0825, outputPerM: 4.125 });
+    expect(standardPricingFor("openai/gpt-5.6-sol")).toEqual({ inputPerM: 4, cachedInputPerM: 0.4, outputPerM: 20, flexMultiplier: 0.5 });
+    expect(standardPricingFor("vendor/unknown-model")).toBeUndefined();
+    expect(standardPricingFor("toString")).toBeUndefined();
+  });
+});
+
 describe("leaderboard", () => {
   const game = (
     guesser: string,
     outcome: GameResult["outcome"],
     turnsUsed: number,
-    opts: { targetId?: string; effort?: ReasoningEffort; cost?: number; answererCost?: number } = {},
+    opts: {
+      targetId?: string;
+      effort?: ReasoningEffort;
+      cost?: number;
+      answererCost?: number;
+      promptTokens?: number;
+      cachedTokens?: number;
+      completionTokens?: number;
+    } = {},
   ): GameResult => ({
     id: Math.random().toString(),
     target: { id: opts.targetId ?? "t", title: opts.targetId ?? "T", category: "place" },
@@ -87,7 +124,13 @@ describe("leaderboard", () => {
     turnsUsed,
     events: [],
     usage: {
-      guesser: { ...emptyUsage(), cost: opts.cost ?? 0.05 },
+      guesser: {
+        ...emptyUsage(),
+        promptTokens: opts.promptTokens ?? 0,
+        cachedTokens: opts.cachedTokens ?? 0,
+        completionTokens: opts.completionTokens ?? 0,
+        cost: opts.cost ?? 0.05,
+      },
       answerer: { ...emptyUsage(), cost: opts.answererCost ?? 0.02 },
       judge: emptyUsage(),
     },
@@ -229,5 +272,88 @@ describe("leaderboard", () => {
       game("high-win", "won", 15, { targetId: "t2", cost: 0.2 }),
     ]);
     expect(ties.map((r) => r.guesser)).toEqual(["high-win", "low-win-cheap", "low-win-expensive"]);
+  });
+
+  it("computes guesserStandardCostPerGame from non-flex list pricing while preserving billed costs", () => {
+    // google/gemini-4-neon standard pricing: input $3/M, cached $0.15/M, output $15/M
+    // Game 1: 10,000 prompt (6,000 cached -> 4,000 uncached), 2,000 output
+    //   standard = (4_000 * 3 + 6_000 * 0.15 + 2_000 * 15) / 1e6 = (12_000 + 900 + 30_000) / 1e6 = 0.0429
+    //   billed at 50% flex: 0.02145
+    const neon1 = game("google/gemini-4-neon", "won", 10, {
+      targetId: "t1",
+      promptTokens: 10_000,
+      cachedTokens: 6_000,
+      completionTokens: 2_000,
+      cost: 0.02145,
+      answererCost: 0.01,
+    });
+    // Game 2: 20,000 prompt (10,000 cached -> 10,000 uncached), 4,000 output
+    //   standard = (10_000 * 3 + 10_000 * 0.15 + 4_000 * 15) / 1e6 = (30_000 + 1_500 + 60_000) / 1e6 = 0.0915
+    //   billed at 50% flex: 0.04575
+    const neon2 = game("google/gemini-4-neon", "won", 14, {
+      targetId: "t2",
+      promptTokens: 20_000,
+      cachedTokens: 10_000,
+      completionTokens: 4_000,
+      cost: 0.04575,
+      answererCost: 0.01,
+    });
+    // Error game should be excluded from guesserStandardCostPerGame
+    const neonErr = game("google/gemini-4-neon", "error", 1, {
+      targetId: "t3",
+      promptTokens: 1_000_000,
+      completionTokens: 1_000_000,
+      cost: 9,
+    });
+
+    // openai/gpt-5.6-sol falls back to directSpecFor (which has flexMultiplier: 0.5)
+    // and must still be computed at non-flex standard rates (input $4/M, cached $0.4/M, output $20/M).
+    // 10,000 prompt (5,000 cached -> 5,000 uncached), 1,000 output
+    //   standard = (5_000 * 4 + 5_000 * 0.4 + 1_000 * 20) / 1e6 = 0.042
+    const sol56 = game("openai/gpt-5.6-sol", "won", 12, {
+      targetId: "t1",
+      promptTokens: 10_000,
+      cachedTokens: 5_000,
+      completionTokens: 1_000,
+      cost: 0.021,
+      answererCost: 0.01,
+    });
+
+    // Unknown model falls back to billed usage.guesser.cost
+    const unknown = game("vendor/unknown-model", "won", 15, {
+      targetId: "t1",
+      promptTokens: 10_000,
+      completionTokens: 1_000,
+      cost: 0.037,
+      answererCost: 0.01,
+    });
+
+    expect(guesserStandardCost(neon1)).toBeCloseTo(0.0429, 10);
+    expect(guesserStandardCost(neon2)).toBeCloseTo(0.0915, 10);
+    expect(guesserStandardCost(sol56)).toBeCloseTo(0.042, 10);
+    expect(guesserStandardCost(unknown)).toBe(0.037);
+
+    // Clamps uncached input at 0 if cachedTokens ever exceeds promptTokens
+    const clamped = game("google/gemini-4-neon", "won", 10, {
+      promptTokens: 1_000,
+      cachedTokens: 2_000,
+      completionTokens: 1_000,
+      cost: 0.01,
+    });
+    expect(guesserStandardCost(clamped)).toBeCloseTo((2_000 * 0.15 + 1_000 * 15) / 1e6, 10);
+
+    const rows = leaderboard([neon1, neon2, neonErr, sol56, unknown]);
+    const neonRow = rows.find((r) => r.guesser === "google/gemini-4-neon")!;
+    expect(neonRow.guesserStandardCostPerGame).toBeCloseTo((0.0429 + 0.0915) / 2, 10);
+    expect(neonRow.guesserCostPerGame).toBeCloseTo((0.02145 + 0.04575) / 2, 10);
+    expect(neonRow.costPerGame).toBeCloseTo((0.02145 + 0.04575) / 2 + 0.01, 10);
+
+    const solRow = rows.find((r) => r.guesser === "openai/gpt-5.6-sol")!;
+    expect(solRow.guesserStandardCostPerGame).toBeCloseTo(0.042, 10);
+    expect(solRow.guesserCostPerGame).toBeCloseTo(0.021, 10);
+
+    const unknownRow = rows.find((r) => r.guesser === "vendor/unknown-model")!;
+    expect(unknownRow.guesserStandardCostPerGame).toBe(0.037);
+    expect(unknownRow.guesserCostPerGame).toBe(0.037);
   });
 });

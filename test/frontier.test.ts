@@ -25,7 +25,7 @@ function row(
   guesser: string,
   avgTurns: number,
   guesserCostPerGame: number,
-  opts: { effort?: ReasoningEffort; winRate?: number; costPerGame?: number } = {},
+  opts: { effort?: ReasoningEffort; winRate?: number; costPerGame?: number; guesserStandardCostPerGame?: number } = {},
 ): LeaderboardRow {
   const winRate = opts.winRate ?? Math.max(0, Math.min(1, (21 - avgTurns) / 7));
   const costPerGame = opts.costPerGame ?? guesserCostPerGame + 0.01;
@@ -43,6 +43,7 @@ function row(
     errors: 0,
     costPerGame,
     guesserCostPerGame,
+    guesserStandardCostPerGame: opts.guesserStandardCostPerGame ?? guesserCostPerGame,
     tokensPerGame: 10000,
     secondsPerGame: 60,
     invalidPerGame: 0,
@@ -85,7 +86,10 @@ describe("rowAvgTurns & formatTurns", () => {
 });
 
 describe("rowCost", () => {
-  it("prefers guesserCostPerGame and falls back to costPerGame", () => {
+  it("prefers guesserStandardCostPerGame, falling back to guesserCostPerGame then costPerGame", () => {
+    expect(rowCost({ costPerGame: 0.15, guesserCostPerGame: 0.13, guesserStandardCostPerGame: 0.2 })).toBe(0.2);
+    expect(rowCost({ costPerGame: 0.15, guesserCostPerGame: 0.13, guesserStandardCostPerGame: 0 })).toBe(0);
+    expect(rowCost({ costPerGame: 0.15, guesserCostPerGame: 0.13, guesserStandardCostPerGame: undefined })).toBe(0.13);
     expect(rowCost({ costPerGame: 0.15, guesserCostPerGame: 0.13 })).toBe(0.13);
     expect(rowCost({ costPerGame: 0.15, guesserCostPerGame: undefined })).toBe(0.15);
     expect(rowCost({ costPerGame: 0.15, guesserCostPerGame: 0 })).toBe(0);
@@ -158,6 +162,17 @@ describe("paretoFrontier", () => {
     expect(ids.has("anthropic/claude-opus-5.5@low")).toBe(true);
     expect(ids.has("anthropic/claude-opus-5.5@high")).toBe(true);
     expect(ids.has("google/gemini-4-hydrogen@medium")).toBe(false);
+  });
+
+  it("uses guesserStandardCostPerGame so flex-discounted models do not skew the frontier", () => {
+    // "flex-model" looks cheaper by billed guesserCostPerGame (0.04 vs 0.06),
+    // but at standard list pricing (0.08 vs 0.06) it is strictly dominated by "std-model".
+    const { frontier, ids } = paretoFrontier([
+      row("flex-model", 17.0, 0.04, { guesserStandardCostPerGame: 0.08 }),
+      row("std-model", 16.5, 0.06, { guesserStandardCostPerGame: 0.06 }),
+    ]);
+    expect(frontier.map((r) => r.guesser)).toEqual(["std-model"]);
+    expect(ids.has("flex-model")).toBe(false);
   });
 
   it("handles equal avgTurns ties by keeping only the cheaper model", () => {
