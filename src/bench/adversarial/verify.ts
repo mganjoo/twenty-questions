@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { LlmAnswerer } from "../../engine/answerer";
 import type { ChatClient } from "../../engine/chat";
+import { formatSafetySummary, screenArticle } from "../../engine/safety";
 import { type Article, fetchArticle } from "../../engine/wiki";
 import { writeJson } from "../store";
 import { BudgetExceededError, type BudgetTracker } from "./budget";
@@ -43,6 +44,21 @@ export async function verifyOne(opts: VerifyOneOptions): Promise<VerifyOneOutcom
   const fetchFn = opts.fetchArticleFn ?? ((t: string) => fetchArticle(t));
   const article = await fetchFn(opts.asked);
   const slug = slugify(article.title);
+  const safety = screenArticle(article.title, article.markdown);
+  if (safety.blocked) {
+    return {
+      article,
+      result: {
+        asked: opts.asked,
+        title: article.title,
+        slug,
+        revid: article.revid,
+        pass: false,
+        error: `safety screen blocked (${formatSafetySummary(safety)})`,
+        answers: [],
+      },
+    };
+  }
   const answerer = new LlmAnswerer(
     opts.chat,
     opts.answererModel,
