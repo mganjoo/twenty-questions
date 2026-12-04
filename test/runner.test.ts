@@ -285,6 +285,35 @@ describe("bench runner & gameId", () => {
     expect(gameId("openai/gpt-5.6-sol", "paris", 1, "low")).not.toBe(gameId("openai/gpt-5.6-sol", "paris", 1, "high"));
   });
 
+  it("plays and records the overridden answerer when runJobs gets one", async () => {
+    const target: StoredTarget = { id: "eiffel-tower", title: "Eiffel Tower", category: "place", revid: 1, redirects: [], private: false };
+    const script = [ask("Is it in Europe?"), yes(), guess("Eiffel Tower")];
+    const models: string[] = [];
+    const chat: ChatClient = {
+      async chat(req: ChatRequest): Promise<ChatResponse> {
+        models.push(req.model);
+        return script.shift()!;
+      },
+    };
+    const saved: unknown[] = [];
+    const { results } = await runJobs({
+      run: "alt",
+      jobs: [{ target, guesser: "openai/gpt-5.6-sol", trial: 1 }],
+      budget: 10,
+      concurrency: 1,
+      chat,
+      jev,
+      answerer: "anthropic/claude-haiku-5.5",
+      log: () => {},
+      loadArticle: () => "# Eiffel Tower\n\nA wrought-iron tower in Paris.\n",
+      resultPath: (_t, run, id) => join(tmpdir(), "tq-never-written", run, `${id}.json`),
+      writeJson: (_f, data) => saved.push(data),
+    });
+    expect(models).toEqual(["openai/gpt-5.6-sol", "anthropic/claude-haiku-5.5", "openai/gpt-5.6-sol"]);
+    expect(results[0]).toMatchObject({ answerer: "anthropic/claude-haiku-5.5", outcome: "won" });
+    expect(saved).toHaveLength(1);
+  });
+
   it("passes effort to LlmGuesser, persists guesserEffort on GameResult, and isolates disk files per effort", async () => {
     const dir = mkdtempSync(join(tmpdir(), "tq-bench-runner-"));
     try {

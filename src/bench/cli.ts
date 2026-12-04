@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -17,8 +17,10 @@ import type { GameResult } from "../engine/types";
 import { annualViews, fetchArticle, fetchRedirects } from "../engine/wiki";
 import { ANSWERER, BENCH_ROUTES, GUESSERS, SEASON, paths } from "./config";
 import { parseAdversarialArgs, runAdversarial } from "./adversarial";
+import { compareRuns, formatComparison } from "./compare";
 import { type Job, runJobs } from "./runner";
 import { articlePath, loadArticle, loadResults, loadTargets, saveTargets, writeJson } from "./store";
+import { describeSample, stratify } from "./stratify";
 
 export const PROVIDER_ENV: Record<Provider, string> = {
   openrouter: "OPENROUTER_API_KEY",
@@ -121,7 +123,17 @@ async function snapshot(force: boolean) {
 }
 
 export async function runBench(
-  args: { run: string; guessers?: string; targets?: string; trials: number; budget: number; concurrency: number; route?: string },
+  args: {
+    run: string;
+    guessers?: string;
+    targets?: string;
+    trials: number;
+    budget: number;
+    concurrency: number;
+    route?: string;
+    answerer?: string;
+    stratify?: number;
+  },
   deps: {
     loadTargets?: typeof loadTargets;
     runJobs?: typeof runJobs;
@@ -133,11 +145,15 @@ export async function runBench(
 ) {
   const log = deps.log ?? console.log;
   const envMap = deps.env ?? process.env;
+  const answerer = args.answerer ?? ANSWERER;
+  if (answerer !== ANSWERER && args.run === "main") fail("--answerer needs its own --run name, or it would reuse main's results");
   const all = (deps.loadTargets ?? loadTargets)();
-  const targets = args.targets ? args.targets.split(",").map((id) => all.find((t) => t.id === id) ?? fail(`unknown target ${id}`)) : all;
+  const listed = args.targets ? args.targets.split(",").map((id) => all.find((t) => t.id === id) ?? fail(`unknown target ${id}`)) : all;
+  const targets = args.stratify !== undefined ? stratify(listed, args.stratify) : listed;
+  if (args.stratify !== undefined) for (const line of describeSample(targets)) log(line);
   const guesserSpecs = (args.guessers ? args.guessers.split(",") : [...GUESSERS]).map(parseGuesserSpec);
   const { chat, summary } = createBenchChat({
-    models: [...guesserSpecs.map((g) => g.model), ANSWERER],
+    models: [...guesserSpecs.map((g) => g.model), answerer],
     route: args.route,
     env: envMap,
     factories: deps.factories,
@@ -150,7 +166,17 @@ export async function runBench(
       for (const g of guesserSpecs) jobs.push({ target, guesser: g.model, ...(g.effort !== undefined ? { effort: g.effort } : {}), trial });
   log(`${jobs.length} games, budget $${args.budget}, concurrency ${args.concurrency}`);
   log(`routes: ${summary}`);
-  const r = await (deps.runJobs ?? runJobs)({ run: args.run, jobs, budget: args.budget, concurrency: args.concurrency, chat, jev, log });
+  if (answerer !== ANSWERER) log(`answerer: ${answerer}`);
+  const r = await (deps.runJobs ?? runJobs)({
+    run: args.run,
+    jobs,
+    budget: args.budget,
+    concurrency: args.concurrency,
+    chat,
+    jev,
+    log,
+    ...(answerer !== ANSWERER ? { answerer } : {}),
+  });
   log(`\nspent $${r.spent.toFixed(2)} on ${r.results.length} games${r.stoppedForBudget ? " (stopped: budget reached)" : ""}`);
   return r;
 }
@@ -199,6 +225,18 @@ function aggregate(runName: string) {
   }
 }
 
+function readErrorRate(runName: string): number | null | undefined {
+  const file = join(paths.webData, SEASON, runName, "accuracy.json");
+  return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { errorRate: number | null }).errorRate : undefined;
+}
+
+function compare(base: string, alt: string) {
+  const accBase = readErrorRate(base);
+  const accAlt = readErrorRate(alt);
+  const accuracy = accBase !== undefined || accAlt !== undefined ? { base: accBase, alt: accAlt } : undefined;
+  for (const line of formatComparison(compareRuns(loadResults(base), loadResults(alt), accuracy), { base, alt })) console.log(line);
+}
+
 async function accuracy(runName: string, fraction: number) {
   const results = loadResults(runName).filter((r) => r.outcome !== "error");
   const targets = new Map(loadTargets().map((t) => [t.id, t]));
@@ -223,6 +261,10 @@ export function parseBenchArgs(argv: string[]) {
       concurrency: { type: "string", default: "4" },
       fraction: { type: "string", default: "0.1" },
       route: { type: "string" },
+      answerer: { type: "string" },
+      stratify: { type: "string" },
+      base: { type: "string" },
+      alt: { type: "string" },
       force: { type: "boolean", default: false },
     },
   });
@@ -250,7 +292,13 @@ async function main(argv = process.argv.slice(2)) {
         budget: Number(values.budget),
         concurrency: Number(values.concurrency),
         route: values.route,
+        answerer: values.answerer,
+        stratify: values.stratify !== undefined ? Number(values.stratify) : undefined,
       });
+      break;
+    case "compare":
+      if (!values.base || !values.alt) fail("--base and --alt are required");
+      compare(values.base, values.alt);
       break;
     case "aggregate":
       aggregate(values.run!);
@@ -260,7 +308,7 @@ async function main(argv = process.argv.slice(2)) {
       break;
     default:
       console.log(
-        "usage: bench snapshot | run --budget N [--run name --guessers a,b --targets x,y --trials 2 --route spec] | aggregate | accuracy | adversarial [all|pool|search|verify|screen] --budget N --run name --category cat",
+        "usage: bench snapshot | run --budget N [--run name --guessers a,b --targets x,y --trials 2 --route spec --answerer model --stratify n] | aggregate | accuracy | compare --base run --alt run | adversarial [all|pool|search|verify|screen] --budget N --run name --category cat",
       );
   }
 }

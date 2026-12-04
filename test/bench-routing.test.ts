@@ -358,6 +358,71 @@ describe("BENCH_ROUTES and CLI routing", () => {
     expect(ranOnInvalid).toBe(false);
   });
 
+  it("parses --answerer and --stratify, routes the overridden answerer, and runs a stratified subset", async () => {
+    const parsed = parseBenchArgs(["run", "--budget", "3", "--answerer", "anthropic/claude-haiku-5.5", "--stratify", "6", "--trials", "1", "--run", "alt"]);
+    expect(parsed.values.answerer).toBe("anthropic/claude-haiku-5.5");
+    expect(parsed.values.stratify).toBe("6");
+    const cmp = parseBenchArgs(["compare", "--base", "main", "--alt", "alt"]);
+    expect(cmp).toMatchObject({ cmd: "compare", values: { base: "main", alt: "alt" } });
+
+    const categories = ["animal", "creative work", "fictional character", "food", "person", "place"] as const;
+    const pool: StoredTarget[] = categories.flatMap((category) =>
+      (["easy", "hard"] as const).map((tier) => ({ id: `${category}-${tier}`, title: category, category, tier, redirects: [], private: false })),
+    );
+    const logs: string[] = [];
+    let captured: { jobs: Job[]; answerer?: string } | undefined;
+    const { created, factories } = makeFactories();
+    await runBench(
+      { run: "alt", guessers: "openai/gpt-5.6-sol", trials: 1, budget: 3, concurrency: 1, route: "anthropic=anthropic", answerer: "anthropic/claude-haiku-5.5", stratify: 6 },
+      {
+        loadTargets: () => pool,
+        env: { OPENROUTER_API_KEY: "or-key", ANTHROPIC_API_KEY: "an-key", JEV_API_KEY: "jev-key" },
+        factories,
+        jev: new TypeSafeJev("jev-key"),
+        log: (m) => logs.push(m),
+        runJobs: async (o) => {
+          captured = { jobs: o.jobs, answerer: o.answerer };
+          return { spent: 0, results: [], stoppedForBudget: false };
+        },
+      },
+    );
+    // The answerer, not hydrogen, decides which clients get built: no google route appears.
+    expect(created.map((c) => c.provider)).toEqual(["openrouter", "anthropic"]);
+    expect(captured!.answerer).toBe("anthropic/claude-haiku-5.5");
+    expect(captured!.jobs.map((j) => j.target.category)).toEqual([...categories]);
+    expect(new Set(captured!.jobs.map((j) => j.target.tier))).toEqual(new Set(["easy", "hard"]));
+    expect(logs[0]).toMatch(/^stratified sample: 6 targets/);
+    expect(logs).toContain("routes: openai=openrouter, anthropic=anthropic");
+    expect(logs).toContain("answerer: anthropic/claude-haiku-5.5");
+
+    await expect(
+      runBench(
+        { run: "main", trials: 1, budget: 3, concurrency: 1, answerer: "anthropic/claude-haiku-5.5" },
+        { loadTargets: () => pool, env: { OPENROUTER_API_KEY: "or-key", JEV_API_KEY: "jev-key" }, jev: new TypeSafeJev("jev-key"), log: () => {} },
+      ),
+    ).rejects.toThrow(/own --run name/);
+  });
+
+  it("leaves runJobs' answerer unset when --answerer is not given", async () => {
+    const target: StoredTarget = { id: "paris", title: "Paris", category: "place", redirects: [], private: false };
+    let opts: Record<string, unknown> | undefined;
+    await runBench(
+      { run: "main", guessers: "openai/gpt-5.6-sol", trials: 1, budget: 1, concurrency: 1 },
+      {
+        loadTargets: () => [target],
+        env: { OPENROUTER_API_KEY: "or-key", JEV_API_KEY: "jev-key" },
+        factories: makeFactories().factories,
+        jev: new TypeSafeJev("jev-key"),
+        log: () => {},
+        runJobs: async (o) => {
+          opts = o as unknown as Record<string, unknown>;
+          return { spent: 0, results: [], stoppedForBudget: false };
+        },
+      },
+    );
+    expect("answerer" in opts!).toBe(false);
+  });
+
   it("includes guesserEffort on replay summaries when present and formats aggregate CLI lines with avgTurns ±CI", () => {
     const mk = (id: string, targetId: string, turnsUsed: number, guesserEffort?: "low" | "high"): GameResult => ({
       id,
