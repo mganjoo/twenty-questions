@@ -2,7 +2,7 @@ import { type AnswererSnapshot, LlmAnswerer, answererSystem } from "../engine/an
 import { type PlayState, play } from "../engine/game";
 import { type GuesserSnapshot, LlmGuesser } from "../engine/guesser";
 import type { JevClient } from "../engine/jev";
-import { JevJudge } from "../engine/judge";
+import { JevJudge, evaluateHumanTurn } from "../engine/judge";
 import { type ChatClient, type ChatRequest, InfraError, KeyError, type RetryInfo, UnavailableError } from "../engine/chat";
 import { writeNote } from "../engine/notes";
 import { wantsRecap, writeRecap } from "../engine/recap";
@@ -42,6 +42,8 @@ export interface GameConfig {
   answerer: string;
   // "human" when a human player is guessing turn-by-turn; omitted or "ai" for AI vs AI.
   mode?: GameMode;
+  // Server-only distinguishing themes for human-guesser judging; never sent live.
+  themes?: string[];
   // SHA-256 hash of the per-game `tq_human` cookie token, for human games.
   playTokenHash?: string;
   // Who pays for the model calls: the site's key (capped) or the player's own
@@ -110,7 +112,6 @@ interface HumanState {
 }
 
 export interface HumanTurnInput {
-  kind: "question" | "guess";
   text: string;
   playToken?: string;
 }
@@ -553,7 +554,14 @@ export class GameRun {
       }
 
       const turn = state.turn + 1;
-      const target = { id: config.title, title: config.title, category: config.category, revid: config.revid, redirects: config.redirects };
+      const target = {
+        id: config.title,
+        title: config.title,
+        category: config.category,
+        revid: config.revid,
+        redirects: config.redirects,
+        themes: config.themes ?? [],
+      };
       const signal = AbortSignal.timeout(deps.timeoutMs ?? TURN_TIMEOUT_MS);
       const hooks: CallHooks = {
         retrying: (side, r) => {
@@ -567,32 +575,41 @@ export class GameRun {
       const answererClient = new MeteredClient(deps.chat, "answerer", deps.callsPerSide, deps.budget, state.answerer?.usage.calls ?? 0, hooks);
       const answerer = new LlmAnswerer(answererClient, config.answerer, target, config.article, true, signal);
       if (state.answerer) answerer.restore(state.answerer);
-      const judge = new JevJudge(meteredJev(deps.jev, deps.budget), target, firstParagraph(config.article));
-      judge.usage = structuredClone(state.judge);
+      const judgeUsage = structuredClone(state.judge);
+      const jev = meteredJev(deps.jev, deps.budget);
 
-      this.broadcast({ type: "thinking", side: input.kind === "question" ? "answerer" : "judge", turn, text: input.text });
+      this.broadcast({ type: "thinking", side: "answerer", turn, text: input.text });
+
+      const evaluated = await evaluateHumanTurn(jev, target, firstParagraph(config.article), state.events, input.text);
+      if (evaluated.usage) addUsage(judgeUsage, evaluated.usage);
 
       let fullEvent: QuestionEvent | GuessEvent;
       let liveEvent: QuestionEvent | GuessEvent;
       let won = false;
 
-      if (input.kind === "question") {
+      if (evaluated.kind === "guess") {
+        fullEvent = {
+          type: "guess",
+          turn,
+          guess: evaluated.guess,
+          correct: evaluated.correct,
+          method: evaluated.method,
+          ...(evaluated.probability !== undefined ? { probability: evaluated.probability } : {}),
+        };
+        liveEvent = fullEvent;
+        if (evaluated.correct) won = true;
+        else answerer.noteWrongGuess(evaluated.guess);
+      } else {
         const a = await answerer.answer(input.text);
         fullEvent = { type: "question", turn, question: input.text, ...a };
         liveEvent = sanitizeLiveQuestion(fullEvent);
-      } else {
-        const v = await judge.judge(input.text);
-        fullEvent = { type: "guess", turn, guess: input.text, ...v };
-        liveEvent = fullEvent;
-        if (v.correct) won = true;
-        else answerer.noteWrongGuess(input.text);
       }
 
       const nextState: HumanState = {
         turn,
         startedAt: state.startedAt,
         answerer: answerer.snapshot(),
-        judge: structuredClone(judge.usage),
+        judge: judgeUsage,
         events: [...state.events, fullEvent],
       };
       await this.store.put("human", nextState);
@@ -608,7 +625,7 @@ export class GameRun {
           outcome: won ? "won" : "lost",
           turnsUsed: turn,
           events: nextState.events,
-          usage: { guesser: emptyUsage(), answerer: answerer.usage, judge: judge.usage },
+          usage: { guesser: emptyUsage(), answerer: answerer.usage, judge: judgeUsage },
           durationMs: Math.max(0, now() - state.startedAt),
           startedAt: new Date(state.startedAt).toISOString(),
         };
@@ -637,7 +654,7 @@ export class GameRun {
       if (e instanceof InfraError && /out of budget/.test(e.message)) {
         return { ok: false, code: "budget", message: "Free games are out of budget for today." };
       }
-      console.error("human turn failed", { game: config.id, kind: input.kind, error: (e as Error).message });
+      console.error("human turn failed", { game: config.id, error: (e as Error).message });
       return { ok: false, code: "error", message: "Couldn't get an answer. Try again." };
     } finally {
       this.turnInFlight = false;

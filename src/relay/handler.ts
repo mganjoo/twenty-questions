@@ -4,7 +4,7 @@ import { classifyCategory, classifyMany } from "../engine/judge";
 import { fetchArticle, fetchRedirects, resolveTitle } from "../engine/wiki";
 import type { DebugGame, GameListing, GameStats, SiteStats, StumpedGame, ThingListing } from "../server/archive";
 import { MAX_REPORT_CHARS, type FeedbackKind, type FeedbackRow, type ReportSource, reportSnapshot } from "../server/feedback";
-import { pickRandomTitles } from "../server/humanPool";
+import { pickRandomTargets, type HumanTarget } from "../server/humanPool";
 import { hashPlayToken, randomPlayToken, type GameConfig, type GiveUpResult, type HumanTurnInput, type TurnErrorCode, type TurnResult } from "../server/runner";
 import type { GameMode, GameView } from "../server/events";
 import { CATEGORIES, type Category, type GameResult } from "../engine/types";
@@ -74,8 +74,8 @@ export interface RelayDeps {
   // Owner hashes (see Session) allowed into /api/debug/*. Empty locks it to everyone.
   debugOwners?: string[];
   fetch?: typeof fetch;
-  // Injectable random title picker for tests; defaults to the curated server pool.
-  pickTitles?: (category: Category, count: number) => string[];
+  // Injectable random target picker for tests; defaults to the curated server pool.
+  pickTargets?: (category: Category, count: number) => HumanTarget[];
 }
 
 const json = (status: number, data: unknown, extraHeaders?: Record<string, string>) =>
@@ -116,14 +116,14 @@ async function startHumanGame(req: Request, body: any, visitor: string, session:
     if (status.gamesLeft <= 0) return gameError(429, "visitor_limit", CAPS_MESSAGES.visitor_limit!);
   }
 
-  const candidates = (d.pickTitles ?? pickRandomTitles)(category, HUMAN_POOL_TRIES);
-  let picked: { title: string; revid: number; markdown: string; redirects: string[] } | null = null;
+  const candidates = (d.pickTargets ?? pickRandomTargets)(category, HUMAN_POOL_TRIES);
+  let picked: { title: string; revid: number; markdown: string; redirects: string[]; themes: string[] } | null = null;
   for (const candidate of candidates) {
     try {
-      const article = await fetchArticle(candidate, d.fetch);
+      const article = await fetchArticle(candidate.title, d.fetch);
       if (article.markdown.length > MAX_ARTICLE_CHARS) continue;
       const redirects = await fetchRedirects(article.title, d.fetch).catch(() => []);
-      picked = { title: article.title, revid: article.revid, markdown: article.markdown, redirects };
+      picked = { title: article.title, revid: article.revid, markdown: article.markdown, redirects, themes: [...candidate.themes] };
       break;
     } catch {
       continue;
@@ -156,6 +156,7 @@ async function startHumanGame(req: Request, body: any, visitor: string, session:
     guesser: "human",
     answerer,
     mode: "human",
+    themes: picked.themes,
     playTokenHash,
     payer: session ? { kind: "user", owner: session.owner } : { kind: "free", visitor },
   };
@@ -254,12 +255,10 @@ const TURN_ERROR_STATUS: Record<TurnErrorCode, number> = {
 
 async function humanTurn(id: string, req: Request, body: any, session: Session | null, d: RelayDeps): Promise<Response> {
   if (!d.games.turn) return gameError(404, "not_found", "Not supported.");
-  const kind = body.kind;
-  if (kind !== "question" && kind !== "guess") return gameError(400, "bad_kind", "Choose question or guess.");
   const text = typeof body.text === "string" ? body.text.trim() : "";
   if (!text || text.length > MAX_HUMAN_TEXT) return gameError(400, "bad_text", "Keep it between 1 and 300 characters.");
   const playToken = readCookie(req, HUMAN_COOKIE) ?? undefined;
-  const r = await d.games.turn(id, { kind, text, playToken }, session?.key);
+  const r = await d.games.turn(id, { text, playToken }, session?.key);
   if (!r.ok) return json(TURN_ERROR_STATUS[r.code], { error: r.code, message: r.message }, { "Cache-Control": "no-store" });
   return json(200, { event: r.event, ...(r.result ? { result: r.result } : {}) }, { "Cache-Control": "no-store" });
 }

@@ -99,7 +99,6 @@ export type StartGameResponse = { id: string } | { error: string; message: strin
 
 // POST /api/games/<id>/turn
 export interface HumanTurnRequest {
-  kind: "question" | "guess";
   text: string;
 }
 

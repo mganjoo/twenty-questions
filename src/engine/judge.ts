@@ -1,5 +1,5 @@
-import { CATEGORIES, type Category, type Target, type Usage, emptyUsage, addUsage } from "./types";
-import { JUDGE_THRESHOLD, normalizeName } from "./rules";
+import { CATEGORIES, type Category, type GameEvent, type Target, type Usage, emptyUsage, addUsage } from "./types";
+import { ANSWER_TEXT, JUDGE_THRESHOLD, normalizeName } from "./rules";
 import type { JevClient } from "./jev";
 
 export interface Verdict {
@@ -44,6 +44,126 @@ export class JevJudge implements Judge {
     const p = a?.type === "noul" ? a.noul : 0;
     return { correct: p >= JUDGE_THRESHOLD, method: "jev", probability: p };
   }
+}
+
+export const GUESS_THRESHOLD = 0.5;
+
+const GUESS_WRAPPER = /^(?:is\s+it|is\s+this|are\s+you\s+thinking\s+of|could\s+it\s+be|my\s+guess\s+is|i\s+guess)\s+/i;
+const QUESTION_OPENER = /^(?:was|were|did|does|do|has|have|can|would|should|will|who|what|where|when|why|how)\s+/i;
+const RELATIONAL_AFTER_WRAPPER =
+  /^(?:in|on|at|from|by|of|for|with|about|near|under|over|between|before|after|during|inside|outside|around|through|into|onto|part\s+of|made|located|built|written|painted|directed|created|born|set|based|related|similar|bigger|smaller|older|newer|taller|shorter|heavier|lighter|faster|slower|more|less)\b/i;
+
+export interface NormalizedGuess {
+  // Clean display text for `GuessEvent.guess` (rendered as `Is it <b>{display}</b>?`).
+  display: string;
+  // Candidate with optional leading article (a/an/the) stripped for alias matching.
+  candidate: string;
+  // False for obvious relational/interrogative questions so fast-path never misfires.
+  fastPathEligible: boolean;
+}
+
+export function normalizeGuessCandidate(raw: string): NormalizedGuess {
+  const trimmed = raw.trim().replace(/[?.!]+$/g, "").trim();
+  const hasWrapper = GUESS_WRAPPER.test(trimmed);
+  const unwrapped = hasWrapper ? trimmed.replace(GUESS_WRAPPER, "").trim() : trimmed;
+  const unquoted = unwrapped.replace(/^(["'“‘])(.*)\1$/, "$2").trim();
+  const display = unquoted || trimmed;
+  const candidate = display.replace(/^(?:the|an|a)\s+/i, "").trim();
+  const relational = hasWrapper && RELATIONAL_AFTER_WRAPPER.test(display);
+  const fastPathEligible = !!candidate && !QUESTION_OPENER.test(trimmed) && !relational;
+  return { display, candidate, fastPathEligible };
+}
+
+export type HumanHistoryEntry =
+  | { turn: number; question: string; answer: string }
+  | { turn: number; guess: string; result: "correct" | "wrong" };
+
+// Only the player-visible Q&A history (never private answerer reasoning or article quotes).
+export function formatHumanHistory(events: readonly GameEvent[]): HumanHistoryEntry[] {
+  const out: HumanHistoryEntry[] = [];
+  for (const e of events) {
+    if (e.type === "question") {
+      out.push({ turn: e.turn, question: e.question, answer: ANSWER_TEXT[e.answer] });
+    } else if (e.type === "guess") {
+      out.push({ turn: e.turn, guess: e.guess, result: e.correct ? "correct" : "wrong" });
+    }
+  }
+  return out;
+}
+
+export type HumanTurnEvaluation =
+  | { kind: "question"; isGuessProbability: number; usage: Usage }
+  | { kind: "guess"; guess: string; correct: boolean; method: "alias" | "jev"; probability?: number; isGuessProbability?: number; usage?: Usage };
+
+// Routes and judges a single-box "You vs AI" human turn:
+// 1. Fast path: non-relational alias/redirect match -> immediate GuessEvent win.
+// 2. Otherwise one Jev decide() call evaluating BOTH `is_guess` and `same` with
+//    target category, distinguishing themes, and prior Q&A history.
+// `!is_guess` never wins even if `same` is high (e.g. "Is it in Paris?" for Paris).
+export async function evaluateHumanTurn(
+  jev: JevClient,
+  target: Pick<Target, "title" | "redirects" | "category"> & { themes?: readonly string[] },
+  summary: string,
+  historyEvents: readonly GameEvent[],
+  rawText: string,
+): Promise<HumanTurnEvaluation> {
+  const normalized = normalizeGuessCandidate(rawText);
+  if (normalized.fastPathEligible && aliasMatch(normalized.candidate, target)) {
+    return { kind: "guess", guess: normalized.display, correct: true, method: "alias" };
+  }
+
+  const res = await jev.decide(
+    {
+      game: "20 Questions",
+      category: target.category,
+      target: target.title,
+      target_summary: summary,
+      themes: [...(target.themes ?? [])],
+      history: formatHumanHistory(historyEvents),
+      player_input: rawText,
+      candidate_guess: normalized.display,
+    },
+    {
+      is_guess: {
+        type: "noul",
+        instructions:
+          "In this 20 Questions game (category given in state), is `player_input` guessing a specific named candidate as the secret answer, rather than asking a yes/no question about an attribute, category, broader class, or relationship?",
+        criteria: {
+          true: "The player is naming a specific candidate entity as their guess for the secret (e.g. 'Alexander', 'Is it Napoleon?', 'Eiffel Tower?', 'Is it a tiger?', 'Mona Lisa', 'Are you thinking of Nikola Tesla?').",
+          false: "The player is asking about an attribute, property, broader class/category, or relationship (e.g. 'Is it a mammal?', 'Is it a city?', 'Is it in Paris?', 'Was it painted by Da Vinci?', 'Is it from Star Wars?', 'Is it made of chocolate?', 'Is it alive?', 'Is it a military leader?').",
+        },
+      },
+      same: {
+        type: "noul",
+        instructions:
+          "Assuming `player_input` is a guess (see `candidate_guess`), does it identify the exact same thing as `target` (the subject of the target's Wikipedia article, with `category`, `target_summary`, and distinguishing `themes`), given the prior Q&A `history`?",
+        criteria: {
+          true: "The guess names the exact same thing as `target` (including alternate spellings, common names, or redirects), OR it is a partial/shorthand name (like 'Alexander' for 'Alexander the Great' or 'Tesla' for 'Nikola Tesla') AND the prior Q&A `history` has already established enough of the target's distinguishing `themes` to unambiguously point to `target`.",
+          false: "The guess names a different entity, a broader class, a narrower sub-type, a description, a list of candidates, OR it is an ambiguous partial/shorthand name (like Turn 1 'Alexander' with empty or insufficient `history`) where the prior Q&A `history` has not yet established enough distinguishing `themes` to uniquely identify `target`.",
+        },
+      },
+    },
+  );
+
+  const usage = emptyUsage();
+  addUsage(usage, res.usage);
+  const isGuessAns = res.answers.is_guess;
+  const isGuessP = isGuessAns?.type === "noul" ? isGuessAns.noul : 0;
+  if (isGuessP < GUESS_THRESHOLD) {
+    return { kind: "question", isGuessProbability: isGuessP, usage };
+  }
+
+  const sameAns = res.answers.same;
+  const sameP = sameAns?.type === "noul" ? sameAns.noul : 0;
+  return {
+    kind: "guess",
+    guess: normalized.display,
+    correct: sameP >= JUDGE_THRESHOLD,
+    method: "jev",
+    probability: sameP,
+    isGuessProbability: isGuessP,
+    usage,
+  };
 }
 
 export const INVALID_THRESHOLD = 0.8;

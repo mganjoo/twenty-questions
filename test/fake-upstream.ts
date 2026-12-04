@@ -246,13 +246,20 @@ export class FakeUpstream {
     });
   }
 
-  private jev(body: { questions: Record<string, { type: string; criteria?: Record<string, string> }> }): Response {
+  private jev(body: { state?: Record<string, unknown>; questions: Record<string, { type: string; criteria?: Record<string, string> }> }): Response {
     const answers: Record<string, unknown> = {};
     for (const [name, q] of Object.entries(body.questions ?? {})) {
-      answers[name] =
-        q.type === "choice"
-          ? { type: "choice", choice: q.criteria && "place" in q.criteria ? "place" : Object.keys(q.criteria ?? {})[0], confidence: 0.9, probabilities: {} }
-          : { type: "noul", noul: 0.02 };
+      if (q.type === "choice") {
+        answers[name] = { type: "choice", choice: q.criteria && "place" in q.criteria ? "place" : Object.keys(q.criteria ?? {})[0], confidence: 0.9, probabilities: {} };
+      } else if (name === "is_guess") {
+        const raw = String(body.state?.player_input ?? "").trim();
+        const isQuestion =
+          /^(?:is it (?:a|an|in|on|at|from|by|made|located|alive|bigger|smaller|older|newer|famous|real|part)|does|did|was|were|can|has|have|do|would|could)\b/i.test(raw) ||
+          (/\?$/.test(raw) && !/^(?:is\s+it|is\s+this|are\s+you\s+thinking\s+of)\s+(?:the\s+)?[A-Z]/i.test(raw));
+        answers[name] = { type: "noul", noul: isQuestion ? 0.05 : 0.92 };
+      } else {
+        answers[name] = { type: "noul", noul: 0.02 };
+      }
     }
     return Response.json({ answers, usage: { input_tokens: 100, output_tokens: 1 } });
   }

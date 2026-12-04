@@ -335,6 +335,19 @@ const SendArrow = () => (
 
 const KEY_TURN_ERRORS = new Set(["needs_key", "key_invalid", "key_out_of_credit"]);
 
+function useNarrow(): boolean {
+  const [narrow, setNarrow] = useState(() => (typeof matchMedia === "function" ? matchMedia("(max-width: 640px)").matches : false));
+  useEffect(() => {
+    if (typeof matchMedia !== "function") return;
+    const mq = matchMedia("(max-width: 640px)");
+    const on = () => setNarrow(mq.matches);
+    on();
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
+  return narrow;
+}
+
 function Composer({
   id,
   sending,
@@ -345,10 +358,10 @@ function Composer({
   id: string;
   sending: boolean;
   error: { code: string; message: string } | null;
-  onSend: (kind: "question" | "guess", text: string) => Promise<{ ok: boolean; wrongGuess?: boolean }>;
+  onSend: (text: string) => Promise<boolean>;
   onGiveUp: () => Promise<void>;
 }) {
-  const [kind, setKind] = useState<"question" | "guess">("question");
+  const narrow = useNarrow();
   const [text, setText] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [givingUp, setGivingUp] = useState(false);
@@ -373,11 +386,8 @@ function Composer({
     e?.preventDefault();
     if (busy || !trimmed) return;
     setConfirming(false);
-    const r = await onSend(kind, trimmed);
-    if (r.ok) {
-      setText("");
-      if (r.wrongGuess) setKind("question");
-    }
+    const ok = await onSend(trimmed);
+    if (ok) setText("");
   }
 
   async function doGiveUp() {
@@ -388,59 +398,25 @@ function Composer({
     setConfirming(false);
   }
 
-  const switchKind = (next: "question" | "guess") => {
-    setKind(next);
-    inputRef.current?.focus({ preventScroll: true });
-  };
-
   const isKeyErr = !!error && KEY_TURN_ERRORS.has(error.code);
   const canRetry = !!error && (error.code === "unavailable" || error.code === "error") && !!trimmed;
 
   return (
     <div className="composer-wrap">
-      <form className={`composer ${kind === "guess" ? "guess" : ""} ${busy ? "busy" : ""}`} onSubmit={submit}>
-        <div className="composer-mode" role="group" aria-label="Turn type">
-          {(["question", "guess"] as const).map((m) => {
-            const active = kind === m;
-            return (
-              <button
-                key={m}
-                type="button"
-                aria-pressed={active}
-                disabled={busy}
-                className={`composer-mode-btn ${active ? "on" : ""} ${m === "guess" ? "is-guess" : ""}`}
-                onClick={() => switchKind(m)}
-              >
-                {active && (
-                  <motion.span
-                    layoutId="composer-pill"
-                    className={`composer-pill ${m === "guess" ? "is-guess" : ""}`}
-                    transition={{ type: "spring", stiffness: 460, damping: 34 }}
-                  />
-                )}
-                <span className="composer-mode-label">{m === "question" ? "Ask" : "Guess"}</span>
-              </button>
-            );
-          })}
-        </div>
+      <form className={`composer ${busy ? "busy" : ""}`} onSubmit={submit}>
         <input
           ref={inputRef}
           type="text"
           className="composer-input"
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder={kind === "question" ? "Ask a yes/no question…" : "Guess what it is…"}
+          placeholder={narrow ? "Ask a question or guess…" : "Ask a yes/no question or make a guess…"}
           maxLength={300}
           disabled={busy}
           autoComplete="off"
           enterKeyHint="send"
         />
-        <button
-          type="submit"
-          className={`composer-send ${kind === "guess" ? "is-guess" : ""}`}
-          disabled={busy || !trimmed}
-          aria-label={kind === "question" ? "Ask question" : "Submit guess"}
-        >
+        <button type="submit" className="composer-send" disabled={busy || !trimmed} aria-label="Send">
           <SendArrow />
         </button>
       </form>
@@ -510,20 +486,20 @@ function Watch({ id, view, back }: { id: string; view: GameView; back: boolean }
   const title = s.result?.target.title ?? s.start?.title;
   const canPlay = view.status === "live" && !!view.canPlay && !end && !!s.start;
 
-  async function onSend(kind: "question" | "guess", text: string): Promise<{ ok: boolean; wrongGuess?: boolean }> {
+  async function onSend(text: string): Promise<boolean> {
     const turn = turnsShown(s.events) + 1;
     setTurnError(null);
-    setPending({ turn, kind, text });
-    const r = await submitHumanTurn(id, kind, text);
+    setPending({ turn, kind: "question", text });
+    const r = await submitHumanTurn(id, text);
     setPending(null);
     if ("event" in r) {
       dispatch(r.event);
       if (r.result) dispatch({ type: "result", result: r.result });
-      return { ok: true, wrongGuess: r.event.type === "guess" && !r.event.correct };
+      return true;
     }
     dispatch({ type: "clear_pending" });
     setTurnError({ code: r.error, message: r.message });
-    return { ok: false };
+    return false;
   }
 
   async function onGiveUp() {

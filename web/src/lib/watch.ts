@@ -209,14 +209,13 @@ export async function startHumanGame(category: Category, answerer: string): Prom
 
 export async function submitHumanTurn(
   id: string,
-  kind: "question" | "guess",
   text: string,
 ): Promise<{ event: QuestionEvent | GuessEvent; result?: GameResult } | { error: string; message: string }> {
   try {
     const r = await fetch(`/api/games/${encodeURIComponent(id)}/turn`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ kind, text }),
+      body: JSON.stringify({ text }),
     });
     const body = (await r.json().catch(() => null)) as HumanTurnResponse | null;
     if (r.ok && body && "event" in body) return body;

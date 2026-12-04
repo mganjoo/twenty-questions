@@ -5,12 +5,12 @@ import { Sealer } from "../src/auth/seal";
 import { type ChatClient, KeyError, type Message } from "../src/engine/chat";
 import type { JevClient } from "../src/engine/jev";
 import { FREE_PAIR, MODELS } from "../src/engine/models";
-import { CATEGORIES, emptyUsage, type GameResult } from "../src/engine/types";
+import { CATEGORIES, type GameResult } from "../src/engine/types";
 import { Caps } from "../src/relay/caps";
 import { handleApi, type RelayDeps } from "../src/relay/handler";
 import { D1Archive } from "../src/server/archive";
 import type { StreamEvent } from "../src/server/events";
-import { HUMAN_POOL, pickRandomTitles } from "../src/server/humanPool";
+import { HUMAN_POOL, pickRandomTargets, pickRandomTitles, type HumanTarget } from "../src/server/humanPool";
 import { GameRun, type GameConfig, type RunDeps, type RunnerStore } from "../src/server/runner";
 import { modelName } from "../web/src/lib/clients";
 import { LocalD1 } from "./helpers";
@@ -31,10 +31,33 @@ class MemoryStore implements RunnerStore {
 
 const PAID_MODEL = MODELS.find((m) => m.id !== FREE_PAIR.answerer)!.id;
 
+const EIFFEL_TARGET: HumanTarget = {
+  title: "Eiffel Tower",
+  themes: ["wrought-iron lattice tower", "Paris, France / 1889 World's Fair"],
+};
+
+const ALEX_TARGET: HumanTarget = {
+  title: "Alexander the Great",
+  themes: ["ancient Greece / Macedon", "king / military conqueror"],
+};
+
+const PARIS_TARGET: HumanTarget = {
+  title: "Paris",
+  themes: ["capital of France", "Seine River / Eiffel Tower"],
+};
+
 const ARTICLES: Record<string, { extract: string; redirects?: string[] }> = {
   "Eiffel Tower": {
     extract: "The Eiffel Tower is a wrought-iron lattice tower in Paris, France.\n\n== History ==\nBuilt in 1889.",
     redirects: ["Tour Eiffel"],
+  },
+  "Alexander the Great": {
+    extract: "Alexander III of Macedon, commonly known as Alexander the Great, was a king of the ancient Greek kingdom of Macedon.\n\n== Life ==\nHe died at age 32.",
+    redirects: ["Alexander III of Macedon"],
+  },
+  Paris: {
+    extract: "Paris is the capital and largest city of France.\n\n== Geography ==\nLocated on the Seine.",
+    redirects: ["City of Light"],
   },
   "Huge Article": {
     extract: "x".repeat(410_000),
@@ -73,7 +96,7 @@ function cookiePair(setCookie: string | null): string {
 function harness(opts: {
   chat?: ChatClient;
   jev?: JevClient;
-  pickTitles?: RelayDeps["pickTitles"];
+  pickTargets?: RelayDeps["pickTargets"];
   caps?: Caps;
   sealer?: Sealer;
   rehydrateEachTurn?: boolean;
@@ -95,8 +118,16 @@ function harness(opts: {
     },
   };
   const jev: JevClient = opts.jev ?? {
-    async decide() {
-      return { answers: { same: { type: "noul", noul: 0.05 } }, usage: { calls: 1, promptTokens: 50, completionTokens: 1, cachedTokens: 0, cost: 0.0001 } };
+    async decide(state) {
+      const raw = String((state as { player_input?: string }).player_input ?? "");
+      const isGuess = !raw.endsWith("?") && !/^(?:is|was|did|does|do|has|have|can)\b/i.test(raw);
+      return {
+        answers: {
+          is_guess: { type: "noul", noul: isGuess ? 0.95 : 0.05 },
+          same: { type: "noul", noul: 0.05 },
+        },
+        usage: { calls: 1, promptTokens: 50, completionTokens: 1, cachedTokens: 0, cost: 0.0001 },
+      };
     },
   };
 
@@ -133,7 +164,7 @@ function harness(opts: {
     jev,
     fetch: wikipedia,
     auth: opts.sealer ? { sealer: opts.sealer } : undefined,
-    pickTitles: opts.pickTitles ?? (() => ["Eiffel Tower"]),
+    pickTargets: opts.pickTargets ?? (() => [EIFFEL_TARGET]),
     games: {
       start: async (config) => {
         await runFor(config.id).init(config);
@@ -168,24 +199,58 @@ function harness(opts: {
 }
 
 describe("HUMAN_POOL", () => {
-  it("covers all 6 categories with 35-45+ unique titles each and picks distinct random titles", () => {
+  it("covers all 6 categories with 35+ unique entries, each with 2-3 judicious non-empty themes", () => {
     const all = new Set<string>();
     for (const c of CATEGORIES) {
       expect(HUMAN_POOL[c].length).toBeGreaterThanOrEqual(35);
-      for (const title of HUMAN_POOL[c]) {
-        expect(title.trim()).toBe(title);
-        expect(all.has(title)).toBe(false);
-        all.add(title);
+      for (const entry of HUMAN_POOL[c]) {
+        expect(entry.title.trim()).toBe(entry.title);
+        expect(all.has(entry.title)).toBe(false);
+        all.add(entry.title);
+
+        // 2-3 judicious, non-empty, distinct distinguishing themes (no saturation)
+        expect(entry.themes.length, entry.title).toBeGreaterThanOrEqual(2);
+        expect(entry.themes.length, entry.title).toBeLessThanOrEqual(3);
+        const seenThemes = new Set<string>();
+        for (const theme of entry.themes) {
+          expect(theme.trim(), `${entry.title}: ${theme}`).toBe(theme);
+          expect(theme.length, entry.title).toBeGreaterThan(2);
+          expect(seenThemes.has(theme.toLowerCase()), `${entry.title} dup theme`).toBe(false);
+          seenThemes.add(theme.toLowerCase());
+        }
       }
-      const picked = pickRandomTitles(c, 3);
+      const picked = pickRandomTargets(c, 3);
       expect(picked).toHaveLength(3);
-      expect(new Set(picked).size).toBe(3);
+      expect(new Set(picked.map((p) => p.title)).size).toBe(3);
+      expect(pickRandomTitles(c, 3)).toHaveLength(3);
     }
+  });
+
+  it("avoids breeds, over-specific subspecies traps, ambiguous franchise titles, and disambig traps", () => {
+    const titles = new Set(CATEGORIES.flatMap((c) => HUMAN_POOL[c].map((t) => t.title)));
+    const forbidden = [
+      "Golden retriever",
+      "African elephant",
+      "Emperor penguin",
+      "Bottlenose dolphin",
+      "Honey bee",
+      "Monarch butterfly",
+      "Harry Potter and the Philosopher's Stone",
+      "Brownie",
+      "Pufferfish",
+      "Peacock",
+      "Peter Pan",
+      "Cobra",
+    ];
+    for (const bad of forbidden) expect(titles.has(bad), `unexpected trap: ${bad}`).toBe(false);
+
+    const expectedNatural = ["Elephant", "Penguin", "Dolphin", "Bee", "Butterfly", "Alexander the Great", "Chocolate brownie", "Peter Pan (character)"];
+    for (const good of expectedNatural) expect(titles.has(good), `missing natural title: ${good}`).toBe(true);
   });
 });
 
 describe("You vs AI backend", () => {
-  it("keeps the secret hidden while live across StartEvent, GET, SSE, and turn responses, then reveals on win", async () => {
+  it("keeps secret and themes hidden while live across StartEvent, GET, SSE, and turn responses, then reveals title on win", async () => {
     const seenMessages: Message[][] = [];
     const h = harness({
       rehydrateEachTurn: true,
@@ -212,40 +277,46 @@ describe("You vs AI backend", () => {
     expect(setCookie).toContain("Secure");
     const cookie = cookiePair(setCookie);
 
-    // Owner sees canPlay: true without title; other viewer sees canPlay: false without title
+    // Owner sees canPlay: true without title or themes; other viewer sees canPlay: false without title or themes
     const ownerView = await (await h.req("GET", `/api/games/${id}`, undefined, cookie)).json();
     expect(ownerView).toEqual({ status: "live", resume: "yes", mode: "human", canPlay: true });
     expect(JSON.stringify(ownerView)).not.toContain("Eiffel");
+    expect(JSON.stringify(ownerView)).not.toContain("wrought-iron");
 
     const otherView = await (await h.req("GET", `/api/games/${id}`)).json();
     expect(otherView).toEqual({ status: "live", resume: "yes", mode: "human", canPlay: false });
     expect(JSON.stringify(otherView)).not.toContain("Eiffel");
+    expect(JSON.stringify(otherView)).not.toContain("wrought-iron");
 
-    // Turn 1: question -> answerer response is sanitized (no reason/commands/title)
-    const t1Res = await h.req("POST", `/api/games/${id}/turn`, { kind: "question", text: "Is it in Europe?" }, cookie);
+    // Turn 1: question -> routed to Answerer, sanitized (no reason/commands/title/themes)
+    const t1Res = await h.req("POST", `/api/games/${id}/turn`, { text: "Is it in Europe?" }, cookie);
     expect(t1Res.status).toBe(200);
     const t1Raw = await t1Res.text();
     expect(t1Raw).not.toContain("Eiffel");
     expect(t1Raw).not.toContain("Paris");
+    expect(t1Raw).not.toContain("wrought-iron");
     const t1 = JSON.parse(t1Raw);
     expect(t1.result).toBeUndefined();
     expect(t1.event).toMatchObject({ type: "question", turn: 1, question: "Is it in Europe?", answer: "yes", reason: "", commands: [] });
 
-    // Turn 2: wrong guess -> answerer gets noteWrongGuess on next question (persisted across rehydration!)
-    const t2Res = await h.req("POST", `/api/games/${id}/turn`, { kind: "guess", text: "Big Ben" }, cookie);
+    // Turn 2: wrong guess -> skips Answerer, records noteWrongGuess persisted across rehydration
+    const answerCallsBeforeGuess = seenMessages.length;
+    const t2Res = await h.req("POST", `/api/games/${id}/turn`, { text: "Big Ben" }, cookie);
     expect(t2Res.status).toBe(200);
+    expect(seenMessages.length).toBe(answerCallsBeforeGuess);
     const t2Raw = await t2Res.text();
     expect(t2Raw).not.toContain("Eiffel");
+    expect(t2Raw).not.toContain("wrought-iron");
     expect(JSON.parse(t2Raw).event).toMatchObject({ type: "guess", turn: 2, guess: "Big Ben", correct: false });
 
     // Turn 3: another question -> verifies AnswererSnapshot kept turn 1 history + wrong guess note
-    const t3Res = await h.req("POST", `/api/games/${id}/turn`, { kind: "question", text: "Is it in France?" }, cookie);
+    const t3Res = await h.req("POST", `/api/games/${id}/turn`, { text: "Is it in France?" }, cookie);
     expect(t3Res.status).toBe(200);
     const lastMessages = seenMessages.at(-1)!;
     expect(lastMessages.some((m) => m.role === "user" && typeof m.content === "string" && m.content.includes("Is it in Europe?"))).toBe(true);
     expect(lastMessages.some((m) => m.role === "user" && typeof m.content === "string" && m.content.includes("Big Ben"))).toBe(true);
 
-    // Check live SSE stream before win: StartEvent and QuestionEvents contain zero secret leakage
+    // Check live SSE stream before win: StartEvent and QuestionEvents contain zero secret/theme leakage
     const liveStreamRes = await h.req("GET", `/api/games/${id}/events`);
     const reader = liveStreamRes.body!.getReader();
     const { value } = await reader.read();
@@ -253,15 +324,20 @@ describe("You vs AI backend", () => {
     const liveSseText = new TextDecoder().decode(value);
     expect(liveSseText).not.toContain("Eiffel");
     expect(liveSseText).not.toContain("Paris");
+    expect(liveSseText).not.toContain("wrought-iron");
+    expect(liveSseText).not.toContain("themes");
     const liveEvents = parseSse(liveSseText);
     expect(liveEvents[0]).toMatchObject({ type: "start", id, category: "place", guesser: "human", mode: "human" });
     expect("title" in liveEvents[0]!).toBe(false);
+    expect("themes" in liveEvents[0]!).toBe(false);
 
-    // Turn 4: winning guess (redirect match "Tour Eiffel") -> reveals title & archives
-    const t4Res = await h.req("POST", `/api/games/${id}/turn`, { kind: "guess", text: "Tour Eiffel" }, cookie);
+    // Turn 4: winning guess (redirect match wrapped in "Is it ...?") -> fast-path win, clean display text, reveals title & archives
+    const answerCallsBeforeWin = seenMessages.length;
+    const t4Res = await h.req("POST", `/api/games/${id}/turn`, { text: "Is it the Tour Eiffel?" }, cookie);
     expect(t4Res.status).toBe(200);
-    const t4 = (await t4Res.json()) as { event: { correct: boolean }; result: GameResult };
-    expect(t4.event.correct).toBe(true);
+    expect(seenMessages.length).toBe(answerCallsBeforeWin);
+    const t4 = (await t4Res.json()) as { event: { guess: string; correct: boolean; method: string }; result: GameResult };
+    expect(t4.event).toMatchObject({ guess: "the Tour Eiffel", correct: true, method: "alias" });
     expect(t4.result.outcome).toBe("won");
     expect(t4.result.turnsUsed).toBe(4);
     expect(t4.result.target.title).toBe("Eiffel Tower");
@@ -273,11 +349,120 @@ describe("You vs AI backend", () => {
     expect(finalView.result.events[0].reason).toContain("Eiffel Tower");
   });
 
+  it("routes single-box turns via Jev (is_guess=false && same>=0.8 never wins; Turn 1 vs Turn 13 history + themes context)", async () => {
+    const jevStates: any[] = [];
+    let answererCalls = 0;
+
+    // 1. Relational question when target IS Paris: Jev returns is_guess=false & same=0.95 -> MUST route to Answerer, NOT win.
+    const parisHarness = harness({
+      pickTargets: () => [PARIS_TARGET],
+      chat: {
+        async chat() {
+          answererCalls++;
+          return {
+            message: { role: "assistant", content: "Yes\nParis is in Paris [L1]." },
+            finishReason: "stop",
+            usage: { calls: 1, promptTokens: 50, completionTokens: 5, cachedTokens: 0, cost: 0.0001 },
+          };
+        },
+      },
+      jev: {
+        async decide(state) {
+          jevStates.push(structuredClone(state));
+          return {
+            answers: {
+              is_guess: { type: "noul", noul: 0.05 },
+              same: { type: "noul", noul: 0.95 },
+            },
+            usage: { calls: 1, promptTokens: 50, completionTokens: 1, cachedTokens: 0, cost: 0.0001 },
+          };
+        },
+      },
+    });
+    const pStart = await parisHarness.req("POST", "/api/games", { mode: "human", category: "place" });
+    const pCookie = cookiePair(pStart.headers.get("Set-Cookie"));
+    const { id: pId } = (await pStart.json()) as { id: string };
+    const pTurn = await (await parisHarness.req("POST", `/api/games/${pId}/turn`, { text: "Is it in Paris?" }, pCookie)).json();
+    expect(pTurn.event).toMatchObject({ type: "question", turn: 1, question: "Is it in Paris?", answer: "yes" });
+    expect(pTurn.result).toBeUndefined();
+    expect(answererCalls).toBe(1);
+
+    // 2. Alexander the Great: Turn 1 "Alexander" gets empty history -> rejected; Turn 13 "Alexander" gets full 12-turn history + themes -> wins & skips Answerer!
+    const alexStates: any[] = [];
+    let alexAnswerCalls = 0;
+    const alexHarness = harness({
+      rehydrateEachTurn: true,
+      pickTargets: () => [ALEX_TARGET],
+      chat: {
+        async chat() {
+          alexAnswerCalls++;
+          return {
+            message: { role: "assistant", content: "Yes\nAlexander III of Macedon was an ancient Greek king [L1]." },
+            finishReason: "stop",
+            usage: { calls: 1, promptTokens: 50, completionTokens: 5, cachedTokens: 0, cost: 0.0001 },
+          };
+        },
+      },
+      jev: {
+        async decide(state: any) {
+          alexStates.push(structuredClone(state));
+          const isGuess = state.candidate_guess === "Alexander";
+          // Only accept shorthand "Alexander" once history has >= 10 turns
+          const same = isGuess && state.history.length >= 10 ? 0.92 : 0.35;
+          return {
+            answers: {
+              is_guess: { type: "noul", noul: isGuess ? 0.96 : 0.04 },
+              same: { type: "noul", noul: same },
+            },
+            usage: { calls: 1, promptTokens: 50, completionTokens: 1, cachedTokens: 0, cost: 0.0001 },
+          };
+        },
+      },
+    });
+    const aStart = await alexHarness.req("POST", "/api/games", { mode: "human", category: "person" });
+    const aCookie = cookiePair(aStart.headers.get("Set-Cookie"));
+    const { id: aId } = (await aStart.json()) as { id: string };
+
+    // Turn 1: premature "Alexander" -> empty history, wrong guess, skips Answerer
+    const t1 = await (await alexHarness.req("POST", `/api/games/${aId}/turn`, { text: "Alexander" }, aCookie)).json();
+    expect(t1.event).toMatchObject({ type: "guess", turn: 1, guess: "Alexander", correct: false, method: "jev" });
+    expect(alexAnswerCalls).toBe(0);
+    expect(alexStates[0]).toMatchObject({
+      category: "person",
+      target: "Alexander the Great",
+      themes: ["ancient Greece / Macedon", "king / military conqueror"],
+      history: [],
+    });
+
+    // Turns 2..12: 11 questions establishing ancient Greece / military conqueror
+    for (let turn = 2; turn <= 12; turn++) {
+      const r = await (await alexHarness.req("POST", `/api/games/${aId}/turn`, { text: `Question ${turn}?` }, aCookie)).json();
+      expect(r.event.type).toBe("question");
+    }
+    expect(alexAnswerCalls).toBe(11);
+
+    // Turn 13: "Is it Alexander?" -> sends full 12-turn history + themes + category, wins, skips Answerer
+    const t13 = await (await alexHarness.req("POST", `/api/games/${aId}/turn`, { text: "Is it Alexander?" }, aCookie)).json();
+    expect(alexAnswerCalls).toBe(11);
+    expect(t13.event).toMatchObject({ type: "guess", turn: 13, guess: "Alexander", correct: true, method: "jev" });
+    expect(t13.result).toMatchObject({ outcome: "won", turnsUsed: 13, target: { title: "Alexander the Great" } });
+    const t13State = alexStates.at(-1)!;
+    expect(t13State.category).toBe("person");
+    expect(t13State.themes).toEqual(["ancient Greece / Macedon", "king / military conqueror"]);
+    expect(t13State.history).toHaveLength(12);
+    expect(t13State.history[0]).toEqual({ turn: 1, guess: "Alexander", result: "wrong" });
+    expect(t13State.history[1]).toEqual({ turn: 2, question: "Question 2?", answer: "Yes" });
+  });
+
   it("retries up to 3 titles when Wikipedia fails or exceeds MAX_ARTICLE_CHARS and does not hold AI concurrency slots", async () => {
     const caps = new Caps();
     const h = harness({
       caps,
-      pickTitles: () => ["Missing Title", "Huge Article", "Eiffel Tower"],
+      pickTargets: () => [
+        { title: "Missing Title", themes: ["a", "b"] },
+        { title: "Huge Article", themes: ["a", "b"] },
+        EIFFEL_TARGET,
+      ],
     });
     const res = await h.req("POST", "/api/games", { mode: "human", category: "place" });
     expect(res.status).toBe(200);
@@ -313,19 +498,18 @@ describe("You vs AI backend", () => {
     const { id } = (await startRes.json()) as { id: string };
 
     // Missing / wrong cookie -> 403
-    expect((await h.req("POST", `/api/games/${id}/turn`, { kind: "question", text: "Hi?" })).status).toBe(403);
-    expect((await h.req("POST", `/api/games/${id}/turn`, { kind: "question", text: "Hi?" }, "tq_human=wrong")).status).toBe(403);
+    expect((await h.req("POST", `/api/games/${id}/turn`, { text: "Hi?" })).status).toBe(403);
+    expect((await h.req("POST", `/api/games/${id}/turn`, { text: "Hi?" }, "tq_human=wrong")).status).toBe(403);
     expect((await h.req("POST", `/api/games/${id}/give-up`, undefined, "tq_human=wrong")).status).toBe(403);
 
     // Invalid inputs -> 400
-    expect((await h.req("POST", `/api/games/${id}/turn`, { kind: "other", text: "Hi?" }, cookie)).status).toBe(400);
-    expect((await h.req("POST", `/api/games/${id}/turn`, { kind: "question", text: "   " }, cookie)).status).toBe(400);
-    expect((await h.req("POST", `/api/games/${id}/turn`, { kind: "question", text: "a".repeat(301) }, cookie)).status).toBe(400);
+    expect((await h.req("POST", `/api/games/${id}/turn`, { text: "   " }, cookie)).status).toBe(400);
+    expect((await h.req("POST", `/api/games/${id}/turn`, { text: "a".repeat(301) }, cookie)).status).toBe(400);
 
     // Concurrent turn -> 409 busy
-    const first = h.req("POST", `/api/games/${id}/turn`, { kind: "question", text: "Turn 1?" }, cookie);
+    const first = h.req("POST", `/api/games/${id}/turn`, { text: "Turn 1?" }, cookie);
     await new Promise((r) => setTimeout(r, 10));
-    const concurrent = await h.req("POST", `/api/games/${id}/turn`, { kind: "question", text: "Turn 1b?" }, cookie);
+    const concurrent = await h.req("POST", `/api/games/${id}/turn`, { text: "Turn 1b?" }, cookie);
     expect(concurrent.status).toBe(409);
     releaseSlow();
     expect((await first).status).toBe(200);
@@ -333,14 +517,14 @@ describe("You vs AI backend", () => {
     // Play turns 2..20 -> 20th turn ends with outcome "lost" and reveals title
     let lastBody: any;
     for (let turn = 2; turn <= 20; turn++) {
-      const r = await h.req("POST", `/api/games/${id}/turn`, { kind: "question", text: `Turn ${turn}?` }, cookie);
+      const r = await h.req("POST", `/api/games/${id}/turn`, { text: `Turn ${turn}?` }, cookie);
       expect(r.status).toBe(200);
       lastBody = await r.json();
     }
     expect(lastBody.result).toMatchObject({ outcome: "lost", turnsUsed: 20, target: { title: "Eiffel Tower" } });
 
     // Further turns after game finished -> 409
-    expect((await h.req("POST", `/api/games/${id}/turn`, { kind: "question", text: "Turn 21?" }, cookie)).status).toBe(409);
+    expect((await h.req("POST", `/api/games/${id}/turn`, { text: "Turn 21?" }, cookie)).status).toBe(409);
   });
 
   it("supports give-up revealing the secret and archiving", async () => {
@@ -349,7 +533,7 @@ describe("You vs AI backend", () => {
     const cookie = cookiePair(startRes.headers.get("Set-Cookie"));
     const { id } = (await startRes.json()) as { id: string };
 
-    await h.req("POST", `/api/games/${id}/turn`, { kind: "question", text: "Is it tall?" }, cookie);
+    await h.req("POST", `/api/games/${id}/turn`, { text: "Is it tall?" }, cookie);
     const giveUpRes = await h.req("POST", `/api/games/${id}/give-up`, undefined, cookie);
     expect(giveUpRes.status).toBe(200);
     const { result } = (await giveUpRes.json()) as { result: GameResult };
@@ -395,19 +579,19 @@ describe("You vs AI backend", () => {
     const { id } = (await started.json()) as { id: string };
 
     // Missing session cookie on turn -> 401 needs_key, game stays alive
-    const noSession = await h.req("POST", `/api/games/${id}/turn`, { kind: "question", text: "Is it old?" }, playCookie);
+    const noSession = await h.req("POST", `/api/games/${id}/turn`, { text: "Is it old?" }, playCookie);
     expect(noSession.status).toBe(401);
     expect(await noSession.json()).toMatchObject({ error: "needs_key" });
 
     // Out-of-credit key -> 402 key_out_of_credit, game stays alive
     failKey = true;
-    const broke = await h.req("POST", `/api/games/${id}/turn`, { kind: "question", text: "Is it old?" }, `${playCookie}; ${sessionCookie}`);
+    const broke = await h.req("POST", `/api/games/${id}/turn`, { text: "Is it old?" }, `${playCookie}; ${sessionCookie}`);
     expect(broke.status).toBe(402);
     expect(await broke.json()).toMatchObject({ error: "key_out_of_credit" });
 
     // Reconnected / working key -> turn 1 succeeds cleanly without losing the game
     failKey = false;
-    const ok = await h.req("POST", `/api/games/${id}/turn`, { kind: "question", text: "Is it old?" }, `${playCookie}; ${sessionCookie}`);
+    const ok = await h.req("POST", `/api/games/${id}/turn`, { text: "Is it old?" }, `${playCookie}; ${sessionCookie}`);
     expect(ok.status).toBe(200);
     expect((await ok.json()).event).toMatchObject({ turn: 1, answer: "yes" });
   });
