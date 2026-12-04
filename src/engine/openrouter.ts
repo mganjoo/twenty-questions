@@ -91,11 +91,22 @@ export function withCacheMarker(model: string, messages: Message[]): unknown[] {
 
 export const DEFAULT_OPENROUTER_MAX_TOKENS = 16384;
 
+// Explicitly disable OpenRouter's general-purpose plugins so account- or workspace-level
+// defaults (especially web search) cannot fire during a game. Omitting a plugin or passing
+// `plugins: []` lets account defaults apply; each plugin must be disabled with `enabled: false`.
+export const DISABLED_OPENROUTER_PLUGINS = [
+  { id: "web", enabled: false },
+  { id: "file-parser", enabled: false },
+  { id: "response-healing", enabled: false },
+  { id: "context-compression", enabled: false },
+] as const;
+
 export function buildBody(req: ChatRequest, provider: ProviderPin | undefined = providerFor(req.model, req.tier)): Record<string, unknown> {
   const body: Record<string, unknown> = {
     model: req.model,
     messages: withCacheMarker(req.model, req.messages),
     max_tokens: DEFAULT_OPENROUTER_MAX_TOKENS,
+    plugins: DISABLED_OPENROUTER_PLUGINS.map((p) => ({ ...p })),
   };
   if (req.tools) {
     body.tools = req.tools;

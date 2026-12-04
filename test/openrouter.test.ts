@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { InfraError, KeyError, ModelError, REASONING_EFFORTS, type RetryInfo, UnavailableError, retryAfterMs } from "../src/engine/chat";
-import { DEFAULT_OPENROUTER_MAX_TOKENS, OpenRouterClient, buildBody } from "../src/engine/openrouter";
+import { DEFAULT_OPENROUTER_MAX_TOKENS, DISABLED_OPENROUTER_PLUGINS, OpenRouterClient, buildBody } from "../src/engine/openrouter";
 import { providerFor } from "../src/engine/providers";
 
 const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
@@ -33,6 +33,7 @@ describe("OpenRouterClient", () => {
     expect(new Headers(sent[0]!.headers).get("authorization")).toBe("Bearer k");
     expect(JSON.parse(sent[0]!.body as string).provider).toEqual({ order: ["openai/flex", "openai"], allow_fallbacks: false });
     expect(JSON.parse(sent[0]!.body as string).max_tokens).toBe(DEFAULT_OPENROUTER_MAX_TOKENS);
+    expect(JSON.parse(sent[0]!.body as string).plugins).toEqual(DISABLED_OPENROUTER_PLUGINS);
   });
 
   it("fails closed with a non-zero cost estimate if OpenRouter omits usage.cost", async () => {
@@ -249,6 +250,37 @@ describe("buildBody", () => {
     expect(DEFAULT_OPENROUTER_MAX_TOKENS).toBe(16384);
     expect(buildBody(req).max_tokens).toBe(16384);
     expect(buildBody({ model: "openai/gpt-6.2-astra", messages: [{ role: "user", content: "hi" }] }).max_tokens).toBe(16384);
+  });
+
+  it("explicitly disables OpenRouter default plugins on every request without enabling web search", () => {
+    const expected = [
+      { id: "web", enabled: false },
+      { id: "file-parser", enabled: false },
+      { id: "response-healing", enabled: false },
+      { id: "context-compression", enabled: false },
+    ];
+    expect(DISABLED_OPENROUTER_PLUGINS).toEqual(expected);
+
+    const requests = [
+      req,
+      googleReq,
+      { ...req, model: "anthropic/claude-opus-5.5", reasoningEffort: "high" as const },
+      {
+        ...req,
+        tools: [{ type: "function" as const, function: { name: "ask_question", description: "Ask", parameters: {} } }],
+      },
+      { model: "unknown/model", messages: [] },
+    ];
+    for (const r of requests) {
+      const body = buildBody(r);
+      expect(body.plugins).toEqual(expected);
+      expect(String(body.model)).not.toContain(":online");
+      expect(JSON.stringify(body.tools ?? [])).not.toContain("openrouter:web_search");
+    }
+
+    const first = buildBody(req);
+    (first.plugins as Array<{ id: string; enabled: boolean }>)[0]!.enabled = true;
+    expect(buildBody(req).plugins).toEqual(expected);
   });
 
   it("caches Anthropic with a request-level marker and Gemini with a marker on the newest message", () => {
