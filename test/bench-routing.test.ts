@@ -185,7 +185,7 @@ describe("BENCH_ROUTES and CLI routing", () => {
         route: DIRECT,
         env: { OPENROUTER_API_KEY: "or-key" },
       }),
-    ).toThrow(/GEMINI_API_KEY.*"google".*google\/gemini-3\.8-flash/);
+    ).toThrow(/GEMINI_API_KEY.*"google".*google\/gemini-4-hydrogen/);
 
     expect(() =>
       createBenchChat({

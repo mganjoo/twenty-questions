@@ -249,10 +249,10 @@ describe("bench runner & gameId", () => {
       // Guesser calls carry reasoningEffort; answerer calls never carry guesser's effort; bare job omits it.
       expect(seenRequests).toEqual([
         { model: "openai/gpt-5.6-sol", reasoningEffort: "low" },
-        { model: "google/gemini-3.8-flash", reasoningEffort: undefined },
+        { model: "google/gemini-4-hydrogen", reasoningEffort: undefined },
         { model: "openai/gpt-5.6-sol", reasoningEffort: "low" },
         { model: "openai/gpt-5.6-sol", reasoningEffort: "high" },
-        { model: "google/gemini-3.8-flash", reasoningEffort: undefined },
+        { model: "google/gemini-4-hydrogen", reasoningEffort: undefined },
         { model: "openai/gpt-5.6-sol", reasoningEffort: "high" },
         { model: "openai/gpt-5.6-sol", reasoningEffort: undefined },
       ]);

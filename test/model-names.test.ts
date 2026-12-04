@@ -45,7 +45,7 @@ describe("Season 3 models and display names", () => {
     };
 
     const bareSeason3 = [...new Set(GUESSERS.map((g) => parseGuesserSpec(g).model))];
-    expect(bareSeason3).toHaveLength(17);
+    expect(bareSeason3).toHaveLength(16);
 
     for (const id of bareSeason3) {
       expect(modelName(id)).toBe(expected[id]);
@@ -77,11 +77,11 @@ describe("Season 3 models and display names", () => {
     expect(shortModelName("DeepSeek V4.1 Flash")).toBe("DeepSeek V4.1");
   });
 
-  it("configures Season 3 with 20 valid model@effort guesser specs and supports easy/medium/hard target tiers", () => {
+  it("configures Season 3 with 19 valid model@effort guesser specs and supports easy/medium/hard target tiers", () => {
     expect(SEASON).toBe("season-3");
-    expect(ANSWERER).toBe("google/gemini-3.8-flash");
+    expect(ANSWERER).toBe("google/gemini-4-hydrogen");
     expect(BENCH_ROUTES).toEqual({ "*": "openrouter" });
-    expect(GUESSERS).toHaveLength(20);
+    expect(GUESSERS).toHaveLength(19);
 
     for (const spec of GUESSERS) {
       const parsed = parseGuesserSpec(spec);

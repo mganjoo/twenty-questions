@@ -73,9 +73,9 @@ describe("tCritical95", () => {
 });
 
 describe("standardPricingFor", () => {
-  it("resolves standard non-flex list pricing for all 17 Season 3 models and all Play MODELS", () => {
+  it("resolves standard non-flex list pricing for all Season 3 models and all Play MODELS", () => {
     const bareSeason3 = [...new Set(GUESSERS.map((g) => parseGuesserSpec(g).model))];
-    expect(bareSeason3).toHaveLength(17);
+    expect(bareSeason3).toHaveLength(16);
     expect(Object.keys(STANDARD_PRICING)).toHaveLength(17);
 
     for (const id of bareSeason3) {

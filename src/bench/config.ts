@@ -4,7 +4,7 @@ import type { RouteTable } from "../engine/router";
 export const ROOT = join(import.meta.dirname, "../..");
 export const SEASON = "season-3";
 
-export const ANSWERER = "google/gemini-3.8-flash";
+export const ANSWERER = "google/gemini-4-hydrogen";
 
 export const GUESSERS = [
   "anthropic/claude-fable-5.2@medium",
@@ -20,7 +20,6 @@ export const GUESSERS = [
   "google/gemini-4-neon@low",
   "google/gemini-4-neon@high",
   "google/gemini-4-hydrogen@high",
-  "google/gemini-3.8-flash@medium",
   "x-ai/grok-4.7@high",
   "meta/muse-wonder@high",
   "meta/muse-ember@high",
