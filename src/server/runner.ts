@@ -4,7 +4,7 @@ import { type GuesserSnapshot, LlmGuesser } from "../engine/guesser";
 import type { JevClient } from "../engine/jev";
 import { JevJudge, evaluateHumanTurn } from "../engine/judge";
 import { type ChatClient, type ChatRequest, InfraError, KeyError, type RetryInfo, UnavailableError } from "../engine/chat";
-import { AUTO_ANSWERER } from "../engine/models";
+import { AUTO_MODEL } from "../engine/models";
 import { wantsRecap, writeRecap } from "../engine/recap";
 import { MAX_TURNS } from "../engine/rules";
 import { firstParagraph } from "../engine/wiki";
@@ -40,7 +40,9 @@ export interface GameConfig {
   revealCategory: boolean;
   guesser: string;
   answerer: string;
-  // True when a human game selected "auto"; `answerer` holds the pinned concrete model.
+  // True when an AI game resolved its guesser automatically; `guesser` holds the pinned concrete model.
+  guesserAuto?: boolean;
+  // True when a game resolved its answerer automatically; `answerer` holds the pinned concrete model.
   answererAuto?: boolean;
   // "human" when a human player is guessing turn-by-turn; omitted or "ai" for AI vs AI.
   mode?: GameMode;
@@ -254,7 +256,7 @@ export class GameRun {
         category: config.category,
         revealCategory: config.revealCategory,
         guesser: config.guesser,
-        answerer: config.answererAuto ? AUTO_ANSWERER : config.answerer,
+        answerer: config.answererAuto ? AUTO_MODEL : config.answerer,
         mode: "human",
       });
       await Promise.all(this.writes);
@@ -353,7 +355,12 @@ export class GameRun {
       if (status === "resuming") this.emit({ type: "resumed" });
       const session = this.session(config, deps, status === "resuming" ? paused : undefined);
       try {
-        const result = await session.play();
+        const raw = await session.play();
+        const result: GameResult = {
+          ...raw,
+          ...(config.guesserAuto ? { guesserAuto: true } : {}),
+          ...(config.answererAuto ? { answererAuto: true } : {}),
+        };
         await this.finish(config, result, session.recap, session.transcript());
       } catch (e) {
         const reason = pauseReason(config, e, session.timedOut());
@@ -421,7 +428,10 @@ export class GameRun {
       },
       gaveUp: (side, model, e) => console.error("model call gave up", { game: config.id, side, turn: turn(), model, attempts: e.attempts }),
     };
-    const metered = (side: CallSide, done = 0) => new MeteredClient(deps.chat, side, deps.callsPerSide, deps.budget, done, hooks);
+    // Auto games check per-model daily budgets at game start only; once started,
+    // let them finish cleanly while still billing every turn via addCost.
+    const enforceBudget = !(config.guesserAuto || config.answererAuto);
+    const metered = (side: CallSide, done = 0) => new MeteredClient(deps.chat, side, deps.callsPerSide, deps.budget, done, hooks, enforceBudget);
     const guesser = new LlmGuesser(metered("guesser", from?.guesser.usage.calls), config.guesser, signal);
     const answerer = new LlmAnswerer(metered("answerer", from?.answerer.usage.calls), config.answerer, target, article, true, signal);
     const judge = new JevJudge(meteredJev(deps.jev, deps.budget), target, firstParagraph(article));
@@ -450,8 +460,8 @@ export class GameRun {
             title: config.title,
             category: config.category,
             revealCategory: config.revealCategory,
-            guesser: config.guesser,
-            answerer: config.answerer,
+            guesser: config.guesserAuto ? AUTO_MODEL : config.guesser,
+            answerer: config.answererAuto ? AUTO_MODEL : config.answerer,
           });
         return play({
           id: config.id,
@@ -481,6 +491,7 @@ export class GameRun {
       id: config.id,
       target: { id: config.title, title: config.title, category: config.category, revid: config.revid },
       guesser: config.guesser,
+      ...(config.guesserAuto ? { guesserAuto: true } : {}),
       answerer: config.answerer,
       ...(config.answererAuto ? { answererAuto: true } : {}),
       revealCategory: config.revealCategory,

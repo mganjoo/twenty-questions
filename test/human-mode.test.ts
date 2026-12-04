@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { Sealer } from "../src/auth/seal";
 import { type ChatClient, KeyError, type Message } from "../src/engine/chat";
 import type { JevClient } from "../src/engine/jev";
-import { AUTO_ANSWERER, FREE_PAIR, HUMAN_AUTO_TIERS, MODELS } from "../src/engine/models";
+import { ANSWERER_TIERS, AUTO_ANSWERER, FREE_PAIR, MODELS } from "../src/engine/models";
 import { CATEGORIES, type GameResult } from "../src/engine/types";
 import { Caps } from "../src/relay/caps";
 import { handleApi, type RelayDeps } from "../src/relay/handler";
@@ -99,6 +99,7 @@ function harness(opts: {
   pickTargets?: RelayDeps["pickTargets"];
   caps?: Caps;
   sealer?: Sealer;
+  connectEnabled?: boolean;
   rehydrateEachTurn?: boolean;
 } = {}) {
   const caps = opts.caps ?? new Caps();
@@ -163,6 +164,7 @@ function harness(opts: {
     jev,
     fetch: wikipedia,
     auth: opts.sealer ? { sealer: opts.sealer } : undefined,
+    connectEnabled: opts.connectEnabled,
     pickTargets: opts.pickTargets ?? (() => [EIFFEL_TARGET]),
     feedback: {
       source: async (id) => (await runFor(id).reportSource()) ?? (await archive.reportSource(id)),
@@ -346,14 +348,14 @@ describe("You vs AI backend", () => {
     expect(t4.result.outcome).toBe("won");
     expect(t4.result.turnsUsed).toBe(4);
     expect(t4.result.target.title).toBe("Eiffel Tower");
-    expect(t4.result.answerer).toBe(HUMAN_AUTO_TIERS[0].model);
+    expect(t4.result.answerer).toBe(ANSWERER_TIERS[0]);
     expect(t4.result.answererAuto).toBe(true);
 
     // Finished GET returns archived result with full reason preserved, real answerer + answererAuto: true
     const finalView = await (await h.req("GET", `/api/games/${id}`)).json();
     expect(finalView.status).toBe("finished");
     expect(finalView.result.target.title).toBe("Eiffel Tower");
-    expect(finalView.result.answerer).toBe(HUMAN_AUTO_TIERS[0].model);
+    expect(finalView.result.answerer).toBe(ANSWERER_TIERS[0]);
     expect(finalView.result.answererAuto).toBe(true);
     expect(finalView.result.events[0].reason).toContain("Eiffel Tower");
   });
@@ -640,21 +642,21 @@ describe("You vs AI backend", () => {
       title: "Eiffel Tower",
       revid: 99,
       guesser: "human",
-      answerer: FREE_PAIR.answerer,
+      answerer: ANSWERER_TIERS[0],
       turn: { turn: 1, kind: "question", question: "Is it in Europe?", answer: "yes", reason: "The Eiffel Tower is in Paris [L1]." },
     });
     expect(byTurn.get(2)).toEqual({
       title: "Eiffel Tower",
       revid: 99,
       guesser: "human",
-      answerer: FREE_PAIR.answerer,
+      answerer: ANSWERER_TIERS[0],
       turn: { turn: 2, kind: "guess", question: "Big Ben", answer: "wrong" },
     });
     expect(byTurn.get(null)).toEqual({
       title: "Eiffel Tower",
       revid: 99,
       guesser: "human",
-      answerer: FREE_PAIR.answerer,
+      answerer: ANSWERER_TIERS[0],
     });
 
     // Finish the game and verify reporting still succeeds after archival
@@ -664,7 +666,7 @@ describe("You vs AI backend", () => {
     expect(await h.archive.feedback(id)).toHaveLength(4);
   });
 
-  it("rolls human Auto from Hydrogen ($2) to Haiku ($3) to 429, masks live StartEvent, keeps real model in D1/debug, and gates concrete models", async () => {
+  it("rolls human Auto from Haiku ($3) to Hydrogen ($2) to 429, masks live StartEvent, keeps real model in D1/debug, and gates concrete models when Connect is enabled", async () => {
     const sealer = await Sealer.from("test-secret-that-is-longer-than-32-characters!");
     const sessionToken = await sealer.seal({ k: "sk-user-key", kexp: Date.now() + 60_000, o: "owner_hash", u: 1 }, "session", Date.now() + 60_000);
     const sessionCookie = `__Host-tq_session=${sessionToken}`;
@@ -675,6 +677,7 @@ describe("You vs AI backend", () => {
     const h = harness({
       caps,
       sealer,
+      connectEnabled: true,
       rehydrateEachTurn: true,
       chat: {
         async chat(req) {
@@ -688,8 +691,8 @@ describe("You vs AI backend", () => {
       },
     });
 
-    // Without session: any concrete model (including Hydrogen and Haiku) -> 402 needs_key
-    for (const model of ["google/gemini-4-hydrogen", "anthropic/claude-haiku-5.5", PAID_MODEL]) {
+    // Without session (Connect enabled): any concrete model (including Haiku and Hydrogen) -> 402 needs_key
+    for (const model of ["anthropic/claude-haiku-5.5", "google/gemini-4-hydrogen", PAID_MODEL]) {
       const blocked = await h.req("POST", "/api/games", { mode: "human", category: "place", answerer: model });
       expect(blocked.status, model).toBe(402);
       expect(await blocked.json()).toMatchObject({ error: "needs_key" });
@@ -697,58 +700,58 @@ describe("You vs AI backend", () => {
     // Unknown answerer -> 400 bad_model
     expect((await h.req("POST", "/api/games", { mode: "human", category: "place", answerer: "unknown/model" })).status).toBe(400);
 
-    // Tier 1: free Auto starts on Hydrogen ($2/day)
+    // Tier 1: free Auto starts on Haiku ($3/day)
     const g1Res = await h.req("POST", "/api/games", { mode: "human", category: "place", answerer: AUTO_ANSWERER });
     expect(g1Res.status).toBe(200);
     const g1Cookie = cookiePair(g1Res.headers.get("Set-Cookie"));
     const { id: g1Id } = (await g1Res.json()) as { id: string };
     expect((await h.req("POST", `/api/games/${g1Id}/turn`, { text: "Is it in Europe?" }, g1Cookie)).status).toBe(200);
-    expect(seenModels).toEqual(["google/gemini-4-hydrogen"]);
+    expect(seenModels).toEqual(["anthropic/claude-haiku-5.5"]);
 
-    // Exhaust Hydrogen's $2/day tier -> AI global cap is now exhausted, while Haiku still has $3/day
-    caps.addCost(2.0, "google/gemini-4-hydrogen");
-    // Already-started Hydrogen Auto game keeps playing on Hydrogen without mid-game budget abort (still billed)
+    // Exhaust Haiku's $3/day tier -> Hydrogen still has $2/day
+    caps.addCost(3.0, "anthropic/claude-haiku-5.5");
+    // Already-started Haiku Auto game keeps playing on Haiku without mid-game budget abort (still billed)
     const g1AfterExhaust = await h.req("POST", `/api/games/${g1Id}/turn`, { text: "Is it metal?" }, g1Cookie);
     expect(g1AfterExhaust.status).toBe(200);
-    expect(seenModels.at(-1)).toBe("google/gemini-4-hydrogen");
-    expect(caps.snapshot().spentByModel?.["google/gemini-4-hydrogen"]).toBeCloseTo(2.02, 6);
+    expect(seenModels.at(-1)).toBe("anthropic/claude-haiku-5.5");
+    expect(caps.snapshot().spentByModel?.["anthropic/claude-haiku-5.5"]).toBeCloseTo(3.02, 6);
 
-    // Give up g1 -> D1 & debug show real model ("google/gemini-4-hydrogen") and result has answererAuto: true
+    // Give up g1 -> D1 & debug show real model ("anthropic/claude-haiku-5.5") and result has answererAuto: true
     const g1GiveUp = await h.req("POST", `/api/games/${g1Id}/give-up`, undefined, g1Cookie);
     expect(g1GiveUp.status).toBe(200);
     const g1Result = ((await g1GiveUp.json()) as { result: GameResult }).result;
-    expect(g1Result.answerer).toBe("google/gemini-4-hydrogen");
+    expect(g1Result.answerer).toBe("anthropic/claude-haiku-5.5");
     expect(g1Result.answererAuto).toBe(true);
     const g1Debug = await h.archive.game(g1Id);
-    expect(g1Debug?.game.answerer).toBe("google/gemini-4-hydrogen");
-    expect(g1Debug?.result.answerer).toBe("google/gemini-4-hydrogen");
+    expect(g1Debug?.game.answerer).toBe("anthropic/claude-haiku-5.5");
+    expect(g1Debug?.result.answerer).toBe("anthropic/claude-haiku-5.5");
     expect(g1Debug?.result.answererAuto).toBe(true);
 
-    // Tier 2: new free Auto game rolls over to Haiku ($3/day) despite global AI $2 cap being exhausted
+    // Tier 2: new free Auto game rolls over to Hydrogen ($2/day)
     const g2Res = await h.req("POST", "/api/games", { mode: "human", category: "place" });
     expect(g2Res.status).toBe(200);
     const g2Cookie = cookiePair(g2Res.headers.get("Set-Cookie"));
     const { id: g2Id } = (await g2Res.json()) as { id: string };
 
-    // Live SSE StartEvent masks Haiku as "auto"
+    // Live SSE StartEvent masks Hydrogen as "auto"
     const sseRes = await h.req("GET", `/api/games/${g2Id}/events`);
     const reader = sseRes.body!.getReader();
     const { value } = await reader.read();
     await reader.cancel();
     const sseText = new TextDecoder().decode(value);
-    expect(sseText).not.toContain("haiku");
-    expect(sseText).not.toContain("anthropic");
+    expect(sseText).not.toContain("hydrogen");
+    expect(sseText).not.toContain("google");
     expect(parseSse(sseText)[0]).toMatchObject({ type: "start", id: g2Id, answerer: AUTO_ANSWERER, mode: "human" });
 
-    // Haiku turns succeed mid-game even though global spent >= $2
-    callCost = 1.5;
+    // Hydrogen turns succeed mid-game
+    callCost = 1.0;
     expect((await h.req("POST", `/api/games/${g2Id}/turn`, { text: "Is it tall?" }, g2Cookie)).status).toBe(200);
-    expect(seenModels.at(-1)).toBe("anthropic/claude-haiku-5.5");
+    expect(seenModels.at(-1)).toBe("google/gemini-4-hydrogen");
     expect((await h.req("POST", `/api/games/${g2Id}/turn`, { text: "Is it in France?" }, g2Cookie)).status).toBe(200);
-    expect(seenModels.at(-1)).toBe("anthropic/claude-haiku-5.5");
+    expect(seenModels.at(-1)).toBe("google/gemini-4-hydrogen");
 
-    // Haiku has now spent $3.00 -> new free Auto games hit 429 daily_budget,
-    // while the already-started Haiku game keeps playing on Haiku and still bills cost
+    // Hydrogen has now spent $2.00 -> new free Auto games hit 429 daily_budget,
+    // while the already-started Hydrogen game keeps playing on Hydrogen and still bills cost
     const g3Blocked = await h.req("POST", "/api/games", { mode: "human", category: "place" });
     expect(g3Blocked.status).toBe(429);
     expect(await g3Blocked.json()).toMatchObject({ error: "daily_budget" });
@@ -756,25 +759,25 @@ describe("You vs AI backend", () => {
     callCost = 0.05;
     const g2Continue = await h.req("POST", `/api/games/${g2Id}/turn`, { text: "Is it iron?" }, g2Cookie);
     expect(g2Continue.status).toBe(200);
-    expect(seenModels.at(-1)).toBe("anthropic/claude-haiku-5.5");
-    expect(caps.snapshot().spentByModel?.["anthropic/claude-haiku-5.5"]).toBeCloseTo(3.05, 6);
+    expect(seenModels.at(-1)).toBe("google/gemini-4-hydrogen");
+    expect(caps.snapshot().spentByModel?.["google/gemini-4-hydrogen"]).toBeCloseTo(2.05, 6);
 
-    // Finish g2 and verify D1 & debug record Haiku + answererAuto: true
+    // Finish g2 and verify D1 & debug record Hydrogen + answererAuto: true
     const g2End = await h.req("POST", `/api/games/${g2Id}/give-up`, undefined, g2Cookie);
     expect(g2End.status).toBe(200);
     const g2Debug = await h.archive.game(g2Id);
-    expect(g2Debug?.game.answerer).toBe("anthropic/claude-haiku-5.5");
-    expect(g2Debug?.result.answerer).toBe("anthropic/claude-haiku-5.5");
+    expect(g2Debug?.game.answerer).toBe("google/gemini-4-hydrogen");
+    expect(g2Debug?.result.answerer).toBe("google/gemini-4-hydrogen");
     expect(g2Debug?.result.answererAuto).toBe(true);
 
-    // Connected user leaving "auto" runs on primary tier (Hydrogen) on their own key even when site caps are exhausted
+    // Connected user leaving "auto" runs on primary answerer tier (Haiku) on their own key even when site caps are exhausted
     callCost = 0.01;
     const uAutoRes = await h.req("POST", "/api/games", { mode: "human", category: "place" }, sessionCookie);
     expect(uAutoRes.status).toBe(200);
     const uAutoCookie = cookiePair(uAutoRes.headers.get("Set-Cookie"));
     const { id: uAutoId } = (await uAutoRes.json()) as { id: string };
     expect((await h.req("POST", `/api/games/${uAutoId}/turn`, { text: "Is it famous?" }, `${uAutoCookie}; ${sessionCookie}`)).status).toBe(200);
-    expect(seenModels.at(-1)).toBe(HUMAN_AUTO_TIERS[0].model);
+    expect(seenModels.at(-1)).toBe(ANSWERER_TIERS[0]);
     const uAutoSseRes = await h.req("GET", `/api/games/${uAutoId}/events`);
     const uAutoReader = uAutoSseRes.body!.getReader();
     const uAutoChunk = await uAutoReader.read();
@@ -782,7 +785,7 @@ describe("You vs AI backend", () => {
     expect(parseSse(new TextDecoder().decode(uAutoChunk.value))[0]).toMatchObject({ type: "start", answerer: AUTO_ANSWERER });
     const uAutoEnd = await h.req("POST", `/api/games/${uAutoId}/give-up`, undefined, uAutoCookie);
     const uAutoResult = ((await uAutoEnd.json()) as { result: GameResult }).result;
-    expect(uAutoResult.answerer).toBe(HUMAN_AUTO_TIERS[0].model);
+    expect(uAutoResult.answerer).toBe(ANSWERER_TIERS[0]);
     expect(uAutoResult.answererAuto).toBe(true);
 
     // Connected user picking a concrete model gets that concrete model with answererAuto unset/false
@@ -799,6 +802,40 @@ describe("You vs AI backend", () => {
     const uConcreteResult = ((await uConcreteEnd.json()) as { result: GameResult }).result;
     expect(uConcreteResult.answerer).toBe(PAID_MODEL);
     expect(uConcreteResult.answererAuto).toBeUndefined();
+  });
+
+  it("ignores client model overrides and user sessions in human mode when Connect is disabled", async () => {
+    const sealer = await Sealer.from("test-secret-that-is-longer-than-32-characters!");
+    const sessionToken = await sealer.seal({ k: "sk-user-key", kexp: Date.now() + 60_000, o: "owner_hash", u: 1 }, "session", Date.now() + 60_000);
+    const sessionCookie = `__Host-tq_session=${sessionToken}`;
+
+    const seenModels: string[] = [];
+    const h = harness({
+      sealer,
+      connectEnabled: false,
+      chat: {
+        async chat(req) {
+          seenModels.push(req.model);
+          return {
+            message: { role: "assistant", content: "Yes\nThe Eiffel Tower is in Paris [L1]." },
+            finishReason: "stop",
+            usage: { calls: 1, promptTokens: 100, completionTokens: 10, cachedTokens: 0, cost: 0.01 },
+          };
+        },
+      },
+    });
+
+    // Stale client passing a concrete paid model + session cookie still plays on free Auto (Haiku)
+    const res = await h.req("POST", "/api/games", { mode: "human", category: "place", answerer: PAID_MODEL }, sessionCookie);
+    expect(res.status).toBe(200);
+    const cookie = cookiePair(res.headers.get("Set-Cookie"));
+    const { id } = (await res.json()) as { id: string };
+    expect((await h.req("POST", `/api/games/${id}/turn`, { text: "Is it in Europe?" }, `${cookie}; ${sessionCookie}`)).status).toBe(200);
+    expect(seenModels).toEqual([ANSWERER_TIERS[0]]);
+    // User's key was never passed to depsFor; game billed against site's free caps
+    expect(h.seenKeys).toEqual([undefined]);
+    expect(h.caps.status("1.2.3.4").humanGamesLeft).toBe(4);
+    expect(h.caps.snapshot().spentByModel?.[ANSWERER_TIERS[0]]).toBeCloseTo(0.01, 6);
   });
 });
 

@@ -1,4 +1,4 @@
-import { type AutoTier, HUMAN_AUTO_TIERS } from "../engine/models";
+import { ANSWERER_TIERS, GUESSER_TIERS, MODEL_DAILY_BUDGETS } from "../engine/models";
 
 export interface Limits {
   dailyBudget: number;
@@ -7,11 +7,12 @@ export interface Limits {
   judgeCallsPerVisitor: number;
   reportsPerVisitor: number;
   maxConcurrentFreeGames?: number;
-  reservePerGame?: number;
   gamesPerOwner?: number;
   statsCallsPerVisitor?: number;
   maxDailyJudgeCalls?: number;
-  humanAutoTiers?: readonly AutoTier[];
+  modelDailyBudgets?: Readonly<Record<string, number>>;
+  answererTiers?: readonly string[];
+  guesserTiers?: readonly string[];
 }
 
 export const DEFAULT_LIMITS: Required<Limits> = {
@@ -21,12 +22,19 @@ export const DEFAULT_LIMITS: Required<Limits> = {
   judgeCallsPerVisitor: 80,
   reportsPerVisitor: 10,
   maxConcurrentFreeGames: 4,
-  reservePerGame: 0.15,
   gamesPerOwner: 50,
   statsCallsPerVisitor: 120,
   maxDailyJudgeCalls: 5000,
-  humanAutoTiers: HUMAN_AUTO_TIERS,
+  modelDailyBudgets: MODEL_DAILY_BUDGETS,
+  answererTiers: ANSWERER_TIERS,
+  guesserTiers: GUESSER_TIERS,
 };
+
+export interface ClaimGameOptions {
+  holdSlot?: boolean;
+  model?: string;
+  models?: readonly string[];
+}
 
 // Free-game concurrency reservations expire after 15 minutes so a crashed runner never leaks a slot.
 export const ACTIVE_GAME_TTL_MS = 15 * 60_000;
@@ -173,28 +181,49 @@ export class Caps {
     }
   }
 
-  private effectiveSpent(): number {
-    return this.spent + this.active.size * this.limits.reservePerGame;
+  private hasModelBudget(model: string): boolean {
+    if (!Object.hasOwn(this.limits.modelDailyBudgets, model)) {
+      return this.spent < this.limits.dailyBudget;
+    }
+    return (this.spentByModel.get(model) ?? 0) < this.limits.modelDailyBudgets[model]!;
   }
 
-  private findHumanAutoModel(): string | null {
-    for (const tier of this.limits.humanAutoTiers) {
-      if ((this.spentByModel.get(tier.model) ?? 0) < tier.dailyBudget) return tier.model;
+  private pickFrom(tiers: readonly string[]): string | null {
+    for (const model of tiers) {
+      if (this.hasModelBudget(model)) return model;
     }
     return null;
   }
 
-  private hasModelBudget(model: string): boolean {
-    const tier = this.limits.humanAutoTiers.find((t) => t.model === model);
-    if (!tier) return this.spent < this.limits.dailyBudget;
-    return (this.spentByModel.get(tier.model) ?? 0) < tier.dailyBudget;
+  private findAnswererModel(): string | null {
+    return this.pickFrom(this.limits.answererTiers);
+  }
+
+  private findGuesserModel(): string | null {
+    return this.pickFrom(this.limits.guesserTiers);
+  }
+
+  private findAiModels(): { guesser: string; answerer: string } | null {
+    const guesser = this.findGuesserModel();
+    const answerer = this.findAnswererModel();
+    return guesser && answerer ? { guesser, answerer } : null;
+  }
+
+  private withinBudgetFor(opts?: ClaimGameOptions): boolean {
+    if (opts?.models !== undefined) {
+      return opts.models.length > 0 && opts.models.every((m) => this.hasModelBudget(m));
+    }
+    if (opts?.model !== undefined) {
+      return this.hasModelBudget(opts.model);
+    }
+    return this.findAiModels() !== null;
   }
 
   status(visitor: string): CapsStatus {
     this.roll();
     const key = visitorBucket(visitor);
-    const aiAvailable = this.effectiveSpent() < this.limits.dailyBudget;
-    const humanAvailable = this.findHumanAutoModel() !== null;
+    const aiAvailable = this.findAiModels() !== null;
+    const humanAvailable = this.findAnswererModel() !== null;
     const left = Math.max(0, this.limits.gamesPerVisitor - (this.games.get(key) ?? 0));
     return {
       available: aiAvailable,
@@ -204,11 +233,10 @@ export class Caps {
     };
   }
 
-  claimGame(visitor: string, gameId?: string, opts?: { holdSlot?: boolean; model?: string }): { ok: true } | { error: string } {
+  claimGame(visitor: string, gameId?: string, opts?: ClaimGameOptions): { ok: true } | { error: string } {
     this.roll();
     const holdSlot = opts?.holdSlot !== false;
-    const withinBudget = opts?.model !== undefined ? this.hasModelBudget(opts.model) : this.effectiveSpent() < this.limits.dailyBudget;
-    if (!withinBudget) return { error: "daily_budget" };
+    if (!this.withinBudgetFor(opts)) return { error: "daily_budget" };
     if (holdSlot && this.active.size >= this.limits.maxConcurrentFreeGames) return { error: "busy" };
     const key = visitorBucket(visitor);
     const played = this.games.get(key) ?? 0;
@@ -272,9 +300,19 @@ export class Caps {
     return this.spent < this.limits.dailyBudget;
   }
 
-  pickHumanAutoModel(): string | null {
+  pickAnswererModel(): string | null {
     this.roll();
-    return this.findHumanAutoModel();
+    return this.findAnswererModel();
+  }
+
+  pickGuesserModel(): string | null {
+    this.roll();
+    return this.findGuesserModel();
+  }
+
+  pickAiModels(): { guesser: string; answerer: string } | null {
+    this.roll();
+    return this.findAiModels();
   }
 
   modelBudgetLeft(model: string): boolean {
@@ -423,28 +461,49 @@ export class SplitCaps {
     return row;
   }
 
-  private effectiveSpent(): number {
-    return this.spent + this.active.size * this.limits.reservePerGame;
+  private hasModelBudget(model: string): boolean {
+    if (!Object.hasOwn(this.limits.modelDailyBudgets, model)) {
+      return this.spent < this.limits.dailyBudget;
+    }
+    return (this.spentByModel.get(model) ?? 0) < this.limits.modelDailyBudgets[model]!;
   }
 
-  private findHumanAutoModel(): string | null {
-    for (const tier of this.limits.humanAutoTiers) {
-      if ((this.spentByModel.get(tier.model) ?? 0) < tier.dailyBudget) return tier.model;
+  private pickFrom(tiers: readonly string[]): string | null {
+    for (const model of tiers) {
+      if (this.hasModelBudget(model)) return model;
     }
     return null;
   }
 
-  private hasModelBudget(model: string): boolean {
-    const tier = this.limits.humanAutoTiers.find((t) => t.model === model);
-    if (!tier) return this.spent < this.limits.dailyBudget;
-    return (this.spentByModel.get(tier.model) ?? 0) < tier.dailyBudget;
+  private findAnswererModel(): string | null {
+    return this.pickFrom(this.limits.answererTiers);
+  }
+
+  private findGuesserModel(): string | null {
+    return this.pickFrom(this.limits.guesserTiers);
+  }
+
+  private findAiModels(): { guesser: string; answerer: string } | null {
+    const guesser = this.findGuesserModel();
+    const answerer = this.findAnswererModel();
+    return guesser && answerer ? { guesser, answerer } : null;
+  }
+
+  private withinBudgetFor(opts?: ClaimGameOptions): boolean {
+    if (opts?.models !== undefined) {
+      return opts.models.length > 0 && opts.models.every((m) => this.hasModelBudget(m));
+    }
+    if (opts?.model !== undefined) {
+      return this.hasModelBudget(opts.model);
+    }
+    return this.findAiModels() !== null;
   }
 
   async status(visitor: string): Promise<CapsStatus> {
     await this.roll();
     const bucket = visitorBucket(visitor);
-    const aiAvailable = this.effectiveSpent() < this.limits.dailyBudget;
-    const humanAvailable = this.findHumanAutoModel() !== null;
+    const aiAvailable = this.findAiModels() !== null;
+    const humanAvailable = this.findAnswererModel() !== null;
     if (!aiAvailable && !humanAvailable) {
       return { available: false, gamesLeft: 0, humanAvailable: false, humanGamesLeft: 0 };
     }
@@ -458,11 +517,10 @@ export class SplitCaps {
     };
   }
 
-  async claimGame(visitor: string, gameId?: string, opts?: { holdSlot?: boolean; model?: string }): Promise<{ ok: true } | { error: string }> {
+  async claimGame(visitor: string, gameId?: string, opts?: ClaimGameOptions): Promise<{ ok: true } | { error: string }> {
     await this.roll();
     const holdSlot = opts?.holdSlot !== false;
-    const withinBudget = opts?.model !== undefined ? this.hasModelBudget(opts.model) : this.effectiveSpent() < this.limits.dailyBudget;
-    if (!withinBudget) return { error: "daily_budget" };
+    if (!this.withinBudgetFor(opts)) return { error: "daily_budget" };
     if (holdSlot && this.active.size >= this.limits.maxConcurrentFreeGames) return { error: "busy" };
     const bucket = visitorBucket(visitor);
     const row = await this.getVisitor(bucket);
@@ -534,9 +592,19 @@ export class SplitCaps {
     return this.spent < this.limits.dailyBudget;
   }
 
-  async pickHumanAutoModel(): Promise<string | null> {
+  async pickAnswererModel(): Promise<string | null> {
     await this.roll();
-    return this.findHumanAutoModel();
+    return this.findAnswererModel();
+  }
+
+  async pickGuesserModel(): Promise<string | null> {
+    await this.roll();
+    return this.findGuesserModel();
+  }
+
+  async pickAiModels(): Promise<{ guesser: string; answerer: string } | null> {
+    await this.roll();
+    return this.findAiModels();
   }
 
   async modelBudgetLeft(model: string): Promise<boolean> {

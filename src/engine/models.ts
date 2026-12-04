@@ -142,19 +142,27 @@ export interface Pair {
 // The only pair the site's key pays for.
 export const FREE_PAIR: Pair = { guesser: "google/gemini-4-hydrogen", answerer: "google/gemini-4-hydrogen" };
 
-// Human-mode automatic answerer selection: plays free on the first tier with
-// daily budget left, rolling over in preference order without exposing the model.
-export const AUTO_ANSWERER = "auto" as const;
+// Automatic per-role model selection: plays free on the first model in preference
+// order with daily budget remaining, without exposing concrete model identities.
+export const AUTO_MODEL = "auto" as const;
+export const AUTO_ANSWERER = AUTO_MODEL;
 
-export interface AutoTier {
-  readonly model: string;
-  readonly dailyBudget: number;
-}
+export const MODEL_DAILY_BUDGETS: Readonly<Record<string, number>> = {
+  "anthropic/claude-haiku-5.5": 3,
+  "google/gemini-4-hydrogen": 2,
+  "anthropic/claude-opus-5.5": 2,
+};
 
-export const HUMAN_AUTO_TIERS = [
-  { model: "google/gemini-4-hydrogen", dailyBudget: 2 },
-  { model: "anthropic/claude-haiku-5.5", dailyBudget: 3 },
-] as const satisfies readonly AutoTier[];
+export const ANSWERER_TIERS = [
+  "anthropic/claude-haiku-5.5",
+  "google/gemini-4-hydrogen",
+] as const;
+
+export const GUESSER_TIERS = [
+  "google/gemini-4-hydrogen",
+  "anthropic/claude-opus-5.5",
+  "anthropic/claude-haiku-5.5",
+] as const;
 
 // Default provider routing for free site games; explicit and never inferred from env keys.
 export const FREE_ROUTES: RouteTable = { "*": "openrouter" };

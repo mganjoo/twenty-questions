@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { Sealer } from "../src/auth/seal";
 import type { JevClient } from "../src/engine/jev";
 import { emptyUsage } from "../src/engine/types";
-import { FREE_PAIR } from "../src/engine/models";
+import { ANSWERER_TIERS, FREE_PAIR, GUESSER_TIERS } from "../src/engine/models";
 import { Caps, DEFAULT_LIMITS } from "../src/relay/caps";
-import { handleApi } from "../src/relay/handler";
+import { handleApi, type RelayDeps } from "../src/relay/handler";
 import type { GameConfig } from "../src/server/runner";
 
 const ARTICLES: Record<string, { extract: string; ns?: number }> = {
@@ -33,7 +34,7 @@ const jev: JevClient = {
   },
 };
 
-function setup(caps = new Caps()) {
+function setup(caps = new Caps(), extra: Partial<RelayDeps> = {}) {
   const started: GameConfig[] = [];
   const post = (body: unknown) =>
     handleApi(new Request("https://x/api/games", { method: "POST", headers: { Origin: "https://x" }, body: JSON.stringify(body) }), "1.2.3.4", {
@@ -41,14 +42,22 @@ function setup(caps = new Caps()) {
       jev,
       fetch: wikipedia,
       games: { start: async (c) => void started.push(c), resume: async () => "not_paused", events: async () => new Response(""), access: async () => null, finished: async () => null },
+      ...extra,
     });
   return { post, started, caps };
 }
 
 describe("POST /api/games", () => {
-  it("starts a free game from the server's own copy of the article", async () => {
+  it("starts a free auto game from the server's own copy of the article and ignores client model overrides when Connect is off", async () => {
     const { post, started, caps } = setup();
-    const res = await post({ title: "Eiffel Tower", reveal: true, summary: "ignored", category: "person", ...FREE_PAIR });
+    const res = await post({
+      title: "Eiffel Tower",
+      reveal: true,
+      summary: "ignored",
+      category: "person",
+      guesser: "openai/gpt-5.6-sol",
+      answerer: "stale/unknown-model",
+    });
     expect(res.status).toBe(200);
     const { id } = await res.json();
     expect(id).toMatch(/^[0-9a-f-]{36}$/);
@@ -60,13 +69,40 @@ describe("POST /api/games", () => {
         category: "place",
         redirects: ["Tour Eiffel"],
         revealCategory: true,
-        guesser: FREE_PAIR.guesser,
-        answerer: FREE_PAIR.answerer,
+        guesser: GUESSER_TIERS[0],
+        answerer: ANSWERER_TIERS[0],
+        guesserAuto: true,
+        answererAuto: true,
         payer: { kind: "free", visitor: "1.2.3.4" },
       }),
     ]);
     expect(started[0]!.article).toContain("wrought-iron lattice tower");
     expect(caps.status("1.2.3.4").gamesLeft).toBe(4);
+  });
+
+  it("rolls AI guesser and answerer independently as per-model budgets fill when Connect is off", async () => {
+    const caps = new Caps({ ...DEFAULT_LIMITS, gamesPerVisitor: 10 });
+    const { post, started } = setup(caps);
+
+    // 1. Default: guesser=Hydrogen, answerer=Haiku
+    expect((await post({ title: "Eiffel Tower", reveal: true })).status).toBe(200);
+    expect(started.at(-1)).toMatchObject({ guesser: "google/gemini-4-hydrogen", answerer: "anthropic/claude-haiku-5.5", guesserAuto: true, answererAuto: true });
+
+    // 2. Exhaust Hydrogen ($2) -> guesser rolls to Opus, answerer stays Haiku
+    caps.addCost(2, "google/gemini-4-hydrogen");
+    expect((await post({ title: "Eiffel Tower", reveal: true })).status).toBe(200);
+    expect(started.at(-1)).toMatchObject({ guesser: "anthropic/claude-opus-5.5", answerer: "anthropic/claude-haiku-5.5", guesserAuto: true, answererAuto: true });
+
+    // 3. Exhaust Opus ($2) -> guesser rolls to Haiku, answerer stays Haiku
+    caps.addCost(2, "anthropic/claude-opus-5.5");
+    expect((await post({ title: "Eiffel Tower", reveal: true })).status).toBe(200);
+    expect(started.at(-1)).toMatchObject({ guesser: "anthropic/claude-haiku-5.5", answerer: "anthropic/claude-haiku-5.5", guesserAuto: true, answererAuto: true });
+
+    // 4. Exhaust Haiku ($3) -> 429 daily_budget
+    caps.addCost(3, "anthropic/claude-haiku-5.5");
+    const exhausted = await post({ title: "Eiffel Tower", reveal: true });
+    expect(exhausted.status).toBe(429);
+    expect(await exhausted.json()).toMatchObject({ error: "daily_budget" });
   });
 
   it("rejects a title Jev won't classify, without using up a game", async () => {
@@ -93,13 +129,15 @@ describe("POST /api/games", () => {
     expect(await third.json()).toMatchObject({ error: "visitor_limit" });
 
     const other = setup();
-    other.caps.addCost(5);
+    other.caps.addCost(3, "anthropic/claude-haiku-5.5");
+    other.caps.addCost(2, "google/gemini-4-hydrogen");
     expect(await (await other.post({ title: "Eiffel Tower" })).json()).toMatchObject({ error: "daily_budget" });
     expect(caps.status("1.2.3.4").gamesLeft).toBe(0);
   });
 
-  it("refuses any pair but the free one without a key, without using up a game", async () => {
-    const { post, started, caps } = setup();
+  it("when Connect is enabled, refuses any pair but the free one without a key, without using up a game", async () => {
+    const sealer = await Sealer.from("a".repeat(40));
+    const { post, started, caps } = setup(new Caps(), { auth: { sealer }, connectEnabled: true });
     for (const pair of [
       { guesser: "anthropic/claude-opus-5.5", answerer: FREE_PAIR.answerer },
       { guesser: FREE_PAIR.guesser, answerer: "google/gemini-3.8-flash" },
@@ -156,8 +194,9 @@ describe("POST /api/games", () => {
     expect((await handleApi(new Request("https://x/api/stats/site"), "1.2.3.4", deps)).status).toBe(429);
   });
 
-  it("refuses model ids that aren't in the list", async () => {
-    const { post, started } = setup();
+  it("when Connect is enabled, refuses model ids that aren't in the list", async () => {
+    const sealer = await Sealer.from("a".repeat(40));
+    const { post, started } = setup(new Caps(), { auth: { sealer }, connectEnabled: true });
     for (const pair of [
       { guesser: "openai/gpt-4o", answerer: FREE_PAIR.answerer },
       { guesser: FREE_PAIR.guesser, answerer: 7 },

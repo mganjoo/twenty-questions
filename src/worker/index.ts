@@ -2,8 +2,8 @@ import { DurableObject } from "cloudflare:workers";
 import { type AccessCache, hasSuspiciousPath, resolveDebugAccess } from "../auth/access";
 import { Sealer } from "../auth/seal";
 import type { AuthDeps } from "../auth/session";
-import { SplitCaps } from "../relay/caps";
-import { handleApi } from "../relay/handler";
+import { type ClaimGameOptions, SplitCaps } from "../relay/caps";
+import { handleApi, isConnectEnabled } from "../relay/handler";
 import { D1Archive } from "../server/archive";
 import { depsFor, devUpstream, isLocal, jevFor, openrouterBase } from "../server/deps";
 import { GameRun, type GameConfig, type HumanTurnInput, type RunnerStore } from "../server/runner";
@@ -24,6 +24,9 @@ interface Env {
   // move the old value to SESSION_SECRET_PREVIOUS and set a new one.
   SESSION_SECRET?: string;
   SESSION_SECRET_PREVIOUS?: string;
+  // Optional feature flag ("1" or "true") enabling OpenRouter Connect sign-in
+  // and manual model selection. Default off: all games run on free auto budgets.
+  OPENROUTER_CONNECT?: string;
   // Local dev only: base URL of a fake upstream (<base>/openrouter, <base>/openai, <base>/anthropic, <base>/google, <base>/auth, <base>/jev).
   DEV_UPSTREAM?: string;
   // Optional Worker secrets/vars for Cloudflare Access JWT verification on /api/debug/*.
@@ -37,8 +40,10 @@ const DEV_SESSION_SECRET = "local dev only, not a secret, 32+ chars";
 
 let sealer: { id: string; sealer: Promise<Sealer> } | undefined;
 const accessCache: { current: AccessCache | undefined } = { current: undefined };
-// Sign-in is off (auth routes answer 503) without a usable secret; the rest of the API carries on.
+// Sign-in is off (auth routes answer 503) unless OPENROUTER_CONNECT is enabled
+// and a usable session secret is configured; the rest of the API carries on.
 async function authFor(env: Env, req: Request): Promise<AuthDeps | undefined> {
+  if (!isConnectEnabled(env.OPENROUTER_CONNECT)) return undefined;
   const dev = devUpstream(env);
   // The fixed dev secret only for a local fake upstream and a request to this machine.
   const current = env.SESSION_SECRET || (dev && isLocal(req.url) ? DEV_SESSION_SECRET : undefined);
@@ -69,7 +74,7 @@ export class CapsStore extends DurableObject<Env> {
   status(visitor: string) {
     return this.caps.status(visitor);
   }
-  claimGame(visitor: string, gameId?: string, opts?: { holdSlot?: boolean; model?: string }) {
+  claimGame(visitor: string, gameId?: string, opts?: ClaimGameOptions) {
     return this.caps.claimGame(visitor, gameId, opts);
   }
   releaseGame(gameId: string) {
@@ -93,8 +98,14 @@ export class CapsStore extends DurableObject<Env> {
   modelBudgetLeft(model: string) {
     return this.caps.modelBudgetLeft(model);
   }
-  pickHumanAutoModel() {
-    return this.caps.pickHumanAutoModel();
+  pickAnswererModel() {
+    return this.caps.pickAnswererModel();
+  }
+  pickGuesserModel() {
+    return this.caps.pickGuesserModel();
+  }
+  pickAiModels() {
+    return this.caps.pickAiModels();
   }
   addCost(dollars: number, model?: string) {
     return this.caps.addCost(dollars, model);
@@ -192,11 +203,14 @@ async function api(req: Request, env: Env, ctx: ExecutionContext): Promise<Respo
   const caps = ctx.exports.CapsStore.getByName("global");
   const games = ctx.exports.GameRunner;
   const visitor = req.headers.get("CF-Connecting-IP") ?? "local";
+  const auth = await authFor(env, req);
+  const connectEnabled = Boolean(auth);
   try {
     return await handleApi(req, visitor, {
       caps,
       jev: jevFor(env),
-      auth: await authFor(env, req),
+      auth,
+      connectEnabled,
       stats: (title) => archiveFor(env).stats(title),
       site: { stats: () => archiveFor(env).siteStats(), stumped: (before) => archiveFor(env).stumped(before) },
       debug: archiveFor(env),

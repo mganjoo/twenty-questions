@@ -76,8 +76,10 @@ export interface GameResult {
   target: Pick<Target, "id" | "title" | "category" | "revid">;
   guesser: string;
   guesserEffort?: ReasoningEffort;
+  // True when an AI game used automatic guesser selection; `guesser` holds the resolved model id for D1/debug.
+  guesserAuto?: boolean;
   answerer: string;
-  // True when a human game used Auto answerer; `answerer` holds the resolved model id for D1/debug.
+  // True when a game used automatic answerer selection; `answerer` holds the resolved model id for D1/debug.
   answererAuto?: boolean;
   revealCategory: boolean;
   outcome: "won" | "lost" | "forfeit" | "error";

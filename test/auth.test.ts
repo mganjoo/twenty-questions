@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import { Sealer } from "../src/auth/seal";
 import { type AuthDeps, readSession, returnPath } from "../src/auth/session";
 import type { JevClient } from "../src/engine/jev";
-import { FREE_PAIR } from "../src/engine/models";
+import { ANSWERER_TIERS, FREE_PAIR, GUESSER_TIERS } from "../src/engine/models";
 import { emptyUsage } from "../src/engine/types";
 import { Caps } from "../src/relay/caps";
-import { type GamesApi, type RelayDeps, handleApi } from "../src/relay/handler";
+import { type GamesApi, type RelayDeps, handleApi, isConnectEnabled } from "../src/relay/handler";
 import type { GameConfig } from "../src/server/runner";
 import { FakeUpstream, type KeyTerms } from "./fake-upstream";
 
@@ -412,6 +412,60 @@ describe("without a session secret", () => {
     const res = await call("/api/games", { method: "POST", headers: { Origin: SITE }, body: JSON.stringify({ title: "Paris", ...FREE_PAIR }) });
     expect(res.status).toBe(200);
     expect(started[0]!.payer).toEqual({ kind: "free", visitor: "ip" });
+  });
+});
+
+describe("OPENROUTER_CONNECT feature flag", () => {
+  it("parses OPENROUTER_CONNECT strictly (only '1' or 'true' enables it)", () => {
+    for (const off of [undefined, "", "0", "false", "FALSE", "yes", "on", "2"]) {
+      expect(isConnectEnabled(off), String(off)).toBe(false);
+    }
+    for (const on of ["1", "true", "TRUE", " true ", " 1 "]) {
+      expect(isConnectEnabled(on), on).toBe(true);
+    }
+  });
+
+  it("disables /api/auth/*, ignores sessions, and forces free auto budgets when connectEnabled is false", async () => {
+    // First obtain a real sealed session cookie while Connect is enabled.
+    const enabled = await setup({ extra: { connectEnabled: true } });
+    expect(await (await enabled.call("/api/free/status")).json()).toMatchObject({ connectEnabled: true });
+    await enabled.signIn();
+    const cookie = enabled.browser.cookie;
+    expect(cookie).toContain("__Host-tq_session=");
+
+    // Now run against a handler with connectEnabled: false (even with auth wired and a valid cookie).
+    const disabled = await setup({ extra: { connectEnabled: false } });
+    disabled.browser.jar.set("__Host-tq_session", enabled.browser.jar.get("__Host-tq_session")!);
+
+    expect(await (await disabled.call("/api/free/status")).json()).toEqual({
+      connectEnabled: false,
+      available: true,
+      gamesLeft: 5,
+      humanAvailable: true,
+      humanGamesLeft: 5,
+    });
+    expect((await disabled.call("/api/auth/start")).status).toBe(503);
+    expect((await disabled.call("/api/auth/me")).status).toBe(503);
+    expect((await disabled.post("/api/auth/signout", {})).status).toBe(503);
+
+    // AI game ignores session + client-supplied paid models and starts on free auto tiers.
+    const aiRes = await disabled.post("/api/games", {
+      title: "Paris",
+      reveal: true,
+      guesser: "openai/gpt-5.6-sol",
+      answerer: "anthropic/claude-opus-5.5",
+    });
+    expect(aiRes.status).toBe(200);
+    expect(disabled.started).toHaveLength(1);
+    expect(disabled.started[0]!.key).toBeUndefined();
+    expect(disabled.started[0]!.config).toMatchObject({
+      guesser: GUESSER_TIERS[0],
+      answerer: ANSWERER_TIERS[0],
+      guesserAuto: true,
+      answererAuto: true,
+      payer: { kind: "free", visitor: "1.2.3.4" },
+    });
+    expect(disabled.caps.status("1.2.3.4").gamesLeft).toBe(4);
   });
 });
 

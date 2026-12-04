@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { handleApi, type CapsApi, type GamesApi } from "../src/relay/handler";
+import { Sealer } from "../src/auth/seal";
+import { handleApi, type CapsApi, type GamesApi, type RelayDeps } from "../src/relay/handler";
 import { Caps } from "../src/relay/caps";
 import type { JevClient } from "../src/engine/jev";
 import { emptyUsage } from "../src/engine/types";
@@ -18,43 +19,58 @@ const jev: JevClient = {
   },
 };
 
-function setup(caps: CapsApi = new Caps()) {
+function setup(caps: CapsApi = new Caps(), extra: Partial<RelayDeps> = {}) {
   return (path: string, body?: unknown) =>
-    handleApi(new Request(`https://x${path}`, body === undefined ? { method: "GET" } : { method: "POST", headers: { Origin: "https://x" }, body: JSON.stringify(body) }), "1.2.3.4", { caps, games, jev });
+    handleApi(new Request(`https://x${path}`, body === undefined ? { method: "GET" } : { method: "POST", headers: { Origin: "https://x" }, body: JSON.stringify(body) }), "1.2.3.4", { caps, games, jev, ...extra });
 }
 
 describe("handleApi", () => {
-  it("reports free games left for AI and human modes independently", async () => {
+  it("reports connectEnabled and free games left for AI and human modes across tier rollover", async () => {
     const caps = new Caps();
     const call = setup(caps);
     expect(await (await call("/api/free/status")).json()).toEqual({
+      connectEnabled: false,
       available: true,
       gamesLeft: 5,
       humanAvailable: true,
       humanGamesLeft: 5,
     });
 
-    // Exhausting Hydrogen ($2) closes AI free mode while human Auto remains open on Haiku ($3).
+    // Exhausting Hydrogen ($2) rolls AI guesser to Opus ($2) while answerer stays on Haiku ($3).
     caps.addCost(2, "google/gemini-4-hydrogen");
     expect(await (await call("/api/free/status")).json()).toEqual({
-      available: false,
-      gamesLeft: 0,
+      connectEnabled: false,
+      available: true,
+      gamesLeft: 5,
       humanAvailable: true,
       humanGamesLeft: 5,
     });
 
-    // Exhausting Haiku ($3) closes human Auto as well.
+    // Exhausting Haiku ($3) as well leaves no answerer tier -> closes both AI and Me modes even though Opus has $2.
     caps.addCost(3, "anthropic/claude-haiku-5.5");
     expect(await (await call("/api/free/status")).json()).toEqual({
+      connectEnabled: false,
       available: false,
       gamesLeft: 0,
       humanAvailable: false,
       humanGamesLeft: 0,
     });
+
+    // With Connect enabled (auth present), connectEnabled is true.
+    const sealer = await Sealer.from("a".repeat(40));
+    const callConnected = setup(new Caps(), { auth: { sealer }, connectEnabled: true });
+    expect(await (await callConnected("/api/free/status")).json()).toEqual({
+      connectEnabled: true,
+      available: true,
+      gamesLeft: 5,
+      humanAvailable: true,
+      humanGamesLeft: 5,
+    });
   });
 
-  it("rejects auto as a model in AI mode", async () => {
-    const call = setup();
+  it("rejects auto as a model in AI mode when Connect is enabled", async () => {
+    const sealer = await Sealer.from("a".repeat(40));
+    const call = setup(new Caps(), { auth: { sealer }, connectEnabled: true });
     const r1 = await call("/api/games", { title: "Paris", reveal: true, answerer: "auto" });
     expect(r1.status).toBe(400);
     expect(await r1.json()).toMatchObject({ error: "bad_model" });
@@ -88,11 +104,12 @@ describe("Caps snapshot", () => {
     const now = () => Date.UTC(2026, 10, 27);
     const a = new Caps(undefined, now);
     a.claimGame("ip");
-    a.addCost(0.4);
+    a.addCost(0.4, "google/gemini-4-hydrogen");
     const b = new Caps(undefined, now).restore(JSON.parse(JSON.stringify(a.snapshot())));
     expect(b.status("ip")).toEqual({ available: true, gamesLeft: 4, humanAvailable: true, humanGamesLeft: 4 });
-    b.addCost(1.7);
+    b.addCost(1.7, "google/gemini-4-hydrogen");
+    b.addCost(3.0, "anthropic/claude-haiku-5.5");
     expect(b.status("other").available).toBe(false);
-    expect(b.status("other").humanAvailable).toBe(true);
+    expect(b.status("other").humanAvailable).toBe(false);
   });
 });

@@ -89,7 +89,7 @@ describe("GameRun", () => {
 
     expect(await run.result()).toMatchObject({ outcome: "error", reason: "free games are out of budget for today", turnsUsed: 2 });
     expect(chat.requests).toHaveLength(3);
-    expect(caps.status("anyone").available).toBe(false);
+    expect(caps.budgetLeft()).toBe(false);
   });
 
   it("caps model calls per side", async () => {
@@ -186,31 +186,69 @@ describe("GameRun", () => {
     expect(await new GameRun(new MemoryStore()).stream(-1)).toBeNull();
   });
 
-  it("lets an already-started human Auto game finish after its tier budget is exhausted while billing per-model spend", async () => {
-    // 1. AI free game records Hydrogen spend into both global spent and spentByModel.
-    const aiCaps = new Caps();
+  it("masks StartEvent and lets already-started AI and human Auto games finish after tier budgets fill while billing per-model spend", async () => {
+    // 1. AI Auto game masks StartEvent to "auto"/"auto", finishes cleanly even when both tier budgets
+    //    are crossed mid-game, bills per-model spend to both guesser and answerer, and keeps real models on GameResult.
+    const aiCaps = new Caps({
+      dailyBudget: 0.001,
+      gamesPerVisitor: 5,
+      callsPerGame: 45,
+      judgeCallsPerVisitor: 10,
+      reportsPerVisitor: 10,
+      modelDailyBudgets: {
+        "google/gemini-4-hydrogen": 0.0005,
+        "anthropic/claude-haiku-5.5": 0.0005,
+        "anthropic/claude-opus-5.5": 0.0005,
+      },
+    });
     const aiRun = new GameRun(new MemoryStore());
-    await aiRun.init({ ...config, id: "ai-h", guesser: "google/gemini-4-hydrogen", answerer: "google/gemini-4-hydrogen" });
+    await aiRun.init({
+      ...config,
+      id: "ai-auto",
+      guesser: "google/gemini-4-hydrogen",
+      answerer: "anthropic/claude-haiku-5.5",
+      guesserAuto: true,
+      answererAuto: true,
+    });
     const aiChat = new ScriptedClient([ask("Is it in Europe?"), yes(), guess("Eiffel Tower")]);
     await aiRun.run(() => ({ chat: aiChat, jev, budget: aiCaps, callsPerSide: 45 }));
-    expect(aiCaps.snapshot().spentByModel?.["google/gemini-4-hydrogen"]).toBeCloseTo(0.003, 6);
 
-    // 2. Human Auto game pinned to Haiku keeps playing even after both global ($2) and Haiku's tier budget
-    //    are exhausted mid-game (including multi-step bash tool calls), while still billing addCost(cost, model).
+    const aiEvents = (await readSse((await aiRun.stream(-1))!)).map((m) => m.event);
+    expect(aiEvents[0]).toMatchObject({ type: "start", id: "ai-auto", guesser: "auto", answerer: "auto" });
+    expect(JSON.stringify(aiEvents[0])).not.toContain("hydrogen");
+    expect(JSON.stringify(aiEvents[0])).not.toContain("haiku");
+
+    const aiResult = await aiRun.result();
+    expect(aiResult).toMatchObject({
+      outcome: "won",
+      turnsUsed: 2,
+      guesser: "google/gemini-4-hydrogen",
+      answerer: "anthropic/claude-haiku-5.5",
+      guesserAuto: true,
+      answererAuto: true,
+    });
+    expect(aiCaps.snapshot().spentByModel?.["google/gemini-4-hydrogen"]).toBeCloseTo(0.002, 6);
+    expect(aiCaps.snapshot().spentByModel?.["anthropic/claude-haiku-5.5"]).toBeCloseTo(0.001, 6);
+    expect(aiCaps.modelBudgetLeft("google/gemini-4-hydrogen")).toBe(false);
+    expect(aiCaps.modelBudgetLeft("anthropic/claude-haiku-5.5")).toBe(false);
+
+    // 2. Human Auto game pinned to Hydrogen (after Haiku is exhausted) keeps playing even after both
+    //    global and Hydrogen's tier budget are exhausted mid-game (including multi-step bash tool calls),
+    //    while still billing addCost(cost, model).
     const caps = new Caps({
       dailyBudget: 2,
       gamesPerVisitor: 5,
       callsPerGame: 45,
       judgeCallsPerVisitor: 10,
       reportsPerVisitor: 10,
-      humanAutoTiers: [
-        { model: "google/gemini-4-hydrogen", dailyBudget: 2 },
-        { model: "anthropic/claude-haiku-5.5", dailyBudget: 0.0015 },
-      ],
+      modelDailyBudgets: {
+        "anthropic/claude-haiku-5.5": 3,
+        "google/gemini-4-hydrogen": 0.0015,
+      },
     });
-    caps.addCost(2.1, "google/gemini-4-hydrogen");
+    caps.addCost(3.1, "anthropic/claude-haiku-5.5");
     expect(caps.budgetLeft()).toBe(false);
-    expect(caps.pickHumanAutoModel()).toBe("anthropic/claude-haiku-5.5");
+    expect(caps.pickAnswererModel()).toBe("google/gemini-4-hydrogen");
 
     const token = "secret-play-token";
     const humanRun = new GameRun(new MemoryStore());
@@ -218,7 +256,7 @@ describe("GameRun", () => {
       ...config,
       id: "h-auto",
       guesser: "human",
-      answerer: "anthropic/claude-haiku-5.5",
+      answerer: "google/gemini-4-hydrogen",
       answererAuto: true,
       mode: "human",
       playTokenHash: await hashPlayToken(token),
@@ -237,12 +275,12 @@ describe("GameRun", () => {
       },
     };
     const humanChat = new ScriptedClient([
-      // Turn 1: single answer call ($0.001) -> Haiku spent = 0.001 < 0.0015
+      // Turn 1: single answer call ($0.001) -> Hydrogen spent = 0.001 < 0.0015
       yes(),
       // Turn 2: bash tool call ($0.001 -> crosses 0.0015 mid-turn) + answer call ($0.001) -> still completes
       reply(null, [toolCall("bash", { command: "cat /article.md" })]),
       yes(),
-      // Turn 3: starts after Haiku's tier budget is already exhausted -> still completes
+      // Turn 3: starts after Hydrogen's tier budget is already exhausted -> still completes
       yes(),
     ]);
 
@@ -261,8 +299,8 @@ describe("GameRun", () => {
       callsPerSide: 45,
     }));
     expect(t2.ok).toBe(true);
-    expect(caps.modelBudgetLeft("anthropic/claude-haiku-5.5")).toBe(false);
-    expect(caps.pickHumanAutoModel()).toBeNull();
+    expect(caps.modelBudgetLeft("google/gemini-4-hydrogen")).toBe(false);
+    expect(caps.pickAnswererModel()).toBeNull();
 
     const t3 = await humanRun.playTurn({ text: "Is it metal?", playToken: token }, () => ({
       chat: humanChat,
@@ -272,7 +310,7 @@ describe("GameRun", () => {
     }));
     expect(t3.ok).toBe(true);
     expect(humanChat.requests).toHaveLength(4);
-    expect(caps.snapshot().spentByModel?.["anthropic/claude-haiku-5.5"]).toBeCloseTo(0.004, 6);
+    expect(caps.snapshot().spentByModel?.["google/gemini-4-hydrogen"]).toBeCloseTo(0.004, 6);
   });
 });
 

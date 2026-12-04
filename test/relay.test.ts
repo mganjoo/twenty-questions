@@ -42,78 +42,108 @@ describe("Caps", () => {
     expect([1, 2, 3].map(() => caps.useJudge("ip1"))).toEqual([true, true, false]);
   });
 
-  it("caps concurrent free games, reserves estimated cost, and frees slots on release or expiry", () => {
+  it("caps concurrent free games and frees slots on release or expiry", () => {
     let now = Date.UTC(2026, 10, 27, 12);
-    const caps = new Caps({ ...limits, dailyBudget: 1, gamesPerVisitor: 5, maxConcurrentFreeGames: 2, reservePerGame: 0.4 }, () => now);
+    const caps = new Caps({ ...limits, gamesPerVisitor: 5, maxConcurrentFreeGames: 2 }, () => now);
     expect(caps.claimGame("ip1", "g1")).toEqual({ ok: true });
     expect(caps.claimGame("ip2", "g2")).toEqual({ ok: true });
     // Concurrency cap reached
     expect(caps.claimGame("ip3", "g3")).toEqual({ error: "busy" });
-    // Release g1 -> slot opens, and 1 active * 0.4 < 1.0
+    // Release g1 -> slot opens
     caps.releaseGame("g1");
     expect(caps.claimGame("ip3", "g3")).toEqual({ ok: true });
-    // Reserve blocks overshoot: 0.3 spent + 2 * 0.4 reserved = 1.1 >= 1.0
-    caps.addCost(0.3);
-    expect(caps.status("ip4")).toEqual({ available: false, gamesLeft: 0, humanAvailable: true, humanGamesLeft: 5 });
+    // Still full with g2 and g3 active
+    expect(caps.claimGame("ip4", "g4")).toEqual({ error: "busy" });
     // Stale active reservations expire automatically
     now += ACTIVE_GAME_TTL_MS + 1000;
-    expect(caps.status("ip4")).toEqual({ available: true, gamesLeft: 5, humanAvailable: true, humanGamesLeft: 5 });
+    expect(caps.claimGame("ip4", "g4")).toEqual({ ok: true });
   });
 
-  it("stops everything once the daily budget is spent, and resets the next day", () => {
+  it("stops everything once per-model budgets are spent, and resets the next day", () => {
     let now = Date.UTC(2026, 10, 27, 23);
-    const caps = new Caps(limits, () => now);
+    const caps = new Caps(
+      {
+        ...limits,
+        modelDailyBudgets: { "anthropic/claude-haiku-5.5": 1, "google/gemini-4-hydrogen": 1, "anthropic/claude-opus-5.5": 1 },
+      },
+      () => now,
+    );
     caps.claimGame("ip1", "g1");
-    caps.addCost(1.01);
-    expect(caps.budgetLeft()).toBe(false);
+    caps.addCost(1.01, "anthropic/claude-haiku-5.5");
+    caps.addCost(1.01, "google/gemini-4-hydrogen");
     expect(caps.claimGame("ip2", "g2")).toEqual({ error: "daily_budget" });
-    expect(caps.status("ip2")).toEqual({ available: false, gamesLeft: 0, humanAvailable: true, humanGamesLeft: 2 });
+    expect(caps.status("ip2")).toEqual({ available: false, gamesLeft: 0, humanAvailable: false, humanGamesLeft: 0 });
     now += 2 * 3600_000;
     expect(caps.status("ip1")).toEqual({ available: true, gamesLeft: 2, humanAvailable: true, humanGamesLeft: 2 });
   });
 
-  it("tracks per-model daily budgets for human Auto rollover independently from AI's $2 global cap", () => {
+  it("tracks per-model daily budgets and resolves guesser and answerer tiers independently", () => {
     let now = Date.UTC(2026, 10, 27, 23);
     const caps = new Caps(undefined, () => now);
 
-    // Initially picks Hydrogen ($2/day) and both AI and human modes are available.
-    expect(caps.pickHumanAutoModel()).toBe("google/gemini-4-hydrogen");
-    expect(caps.modelBudgetLeft("google/gemini-4-hydrogen")).toBe(true);
+    // Initially: guesser=Hydrogen ($2), answerer=Haiku ($3) for both AI and Me modes.
+    expect(caps.pickGuesserModel()).toBe("google/gemini-4-hydrogen");
+    expect(caps.pickAnswererModel()).toBe("anthropic/claude-haiku-5.5");
+    expect(caps.pickAiModels()).toEqual({ guesser: "google/gemini-4-hydrogen", answerer: "anthropic/claude-haiku-5.5" });
     expect(caps.modelBudgetLeft("anthropic/claude-haiku-5.5")).toBe(true);
+    expect(caps.modelBudgetLeft("google/gemini-4-hydrogen")).toBe(true);
+    expect(caps.modelBudgetLeft("anthropic/claude-opus-5.5")).toBe(true);
     expect(caps.status("ip1")).toEqual({ available: true, gamesLeft: 5, humanAvailable: true, humanGamesLeft: 5 });
 
-    // Hydrogen spend counts against both global AI $2 cap and Hydrogen's $2 human tier.
+    // Exhausting Hydrogen ($2) rolls AI guesser to Opus ($2) while answerer stays on Haiku ($3).
     caps.addCost(2.0, "google/gemini-4-hydrogen");
-    expect(caps.budgetLeft()).toBe(false);
     expect(caps.modelBudgetLeft("google/gemini-4-hydrogen")).toBe(false);
-    expect(caps.modelBudgetLeft("anthropic/claude-haiku-5.5")).toBe(true);
-    expect(caps.pickHumanAutoModel()).toBe("anthropic/claude-haiku-5.5");
-    expect(caps.status("ip1")).toEqual({ available: false, gamesLeft: 0, humanAvailable: true, humanGamesLeft: 5 });
+    expect(caps.pickGuesserModel()).toBe("anthropic/claude-opus-5.5");
+    expect(caps.pickAnswererModel()).toBe("anthropic/claude-haiku-5.5");
+    expect(caps.pickAiModels()).toEqual({ guesser: "anthropic/claude-opus-5.5", answerer: "anthropic/claude-haiku-5.5" });
+    expect(caps.status("ip1")).toEqual({ available: true, gamesLeft: 5, humanAvailable: true, humanGamesLeft: 5 });
+    expect(caps.claimGame("ip1", "ai-blocked", { models: ["google/gemini-4-hydrogen", "anthropic/claude-haiku-5.5"] })).toEqual({ error: "daily_budget" });
+    expect(caps.claimGame("ip1", "ai1", { models: ["anthropic/claude-opus-5.5", "anthropic/claude-haiku-5.5"] })).toEqual({ ok: true });
+    expect(caps.status("ip1")).toEqual({ available: true, gamesLeft: 4, humanAvailable: true, humanGamesLeft: 4 });
 
-    // AI claimGame is blocked by global $2 cap, while human claimGame on Haiku succeeds.
-    expect(caps.claimGame("ip1", "ai1")).toEqual({ error: "daily_budget" });
-    expect(caps.claimGame("ip1", "h1", { holdSlot: false, model: "anthropic/claude-haiku-5.5" })).toEqual({ ok: true });
-    expect(caps.status("ip1")).toEqual({ available: false, gamesLeft: 0, humanAvailable: true, humanGamesLeft: 4 });
+    // Exhausting Opus ($2) rolls AI guesser to Haiku ($3); Haiku now serves both roles.
+    caps.addCost(2.0, "anthropic/claude-opus-5.5");
+    expect(caps.modelBudgetLeft("anthropic/claude-opus-5.5")).toBe(false);
+    expect(caps.pickGuesserModel()).toBe("anthropic/claude-haiku-5.5");
+    expect(caps.pickAiModels()).toEqual({ guesser: "anthropic/claude-haiku-5.5", answerer: "anthropic/claude-haiku-5.5" });
 
-    // Haiku keeps working up to $3/day, then human Auto is exhausted.
+    // Haiku works up to $3/day, then both AI and Me modes close.
     caps.addCost(2.5, "anthropic/claude-haiku-5.5");
-    expect(caps.pickHumanAutoModel()).toBe("anthropic/claude-haiku-5.5");
-    expect(caps.modelBudgetLeft("anthropic/claude-haiku-5.5")).toBe(true);
+    expect(caps.pickAnswererModel()).toBe("anthropic/claude-haiku-5.5");
     caps.addCost(0.5, "anthropic/claude-haiku-5.5");
     expect(caps.modelBudgetLeft("anthropic/claude-haiku-5.5")).toBe(false);
-    expect(caps.pickHumanAutoModel()).toBeNull();
+    expect(caps.pickAnswererModel()).toBeNull();
+    expect(caps.pickGuesserModel()).toBeNull();
+    expect(caps.pickAiModels()).toBeNull();
     expect(caps.status("ip1")).toEqual({ available: false, gamesLeft: 0, humanAvailable: false, humanGamesLeft: 0 });
-    expect(caps.claimGame("ip1", "h2", { holdSlot: false, model: "anthropic/claude-haiku-5.5" })).toEqual({ error: "daily_budget" });
+    expect(caps.claimGame("ip1", "h2", { holdSlot: false, models: ["anthropic/claude-haiku-5.5"] })).toEqual({ error: "daily_budget" });
 
     // Snapshot round-trips spentByModel.
     const restored = new Caps(undefined, () => now).restore(JSON.parse(JSON.stringify(caps.snapshot())));
-    expect(restored.pickHumanAutoModel()).toBeNull();
+    expect(restored.pickAnswererModel()).toBeNull();
+    expect(restored.pickAiModels()).toBeNull();
     expect(restored.status("ip2")).toEqual({ available: false, gamesLeft: 0, humanAvailable: false, humanGamesLeft: 0 });
 
     // UTC midnight resets spentByModel alongside spent and visitor counters.
     now += 2 * 3600_000;
-    expect(caps.pickHumanAutoModel()).toBe("google/gemini-4-hydrogen");
+    expect(caps.pickAiModels()).toEqual({ guesser: "google/gemini-4-hydrogen", answerer: "anthropic/claude-haiku-5.5" });
     expect(caps.status("ip1")).toEqual({ available: true, gamesLeft: 5, humanAvailable: true, humanGamesLeft: 5 });
+  });
+
+  it("closes AI mode when all answerer tiers are exhausted even if Opus still has guesser budget", () => {
+    const caps = new Caps(undefined, () => Date.UTC(2026, 10, 27, 12));
+    // Exhaust Haiku ($3) first -> answerer rolls to Hydrogen ($2), guesser stays on Hydrogen ($2).
+    caps.addCost(3.0, "anthropic/claude-haiku-5.5");
+    expect(caps.pickAnswererModel()).toBe("google/gemini-4-hydrogen");
+    expect(caps.pickAiModels()).toEqual({ guesser: "google/gemini-4-hydrogen", answerer: "google/gemini-4-hydrogen" });
+
+    // Now exhaust Hydrogen ($2): Opus still has $2 as guesser, but no answerer remains -> both modes closed.
+    caps.addCost(2.0, "google/gemini-4-hydrogen");
+    expect(caps.pickGuesserModel()).toBe("anthropic/claude-opus-5.5");
+    expect(caps.pickAnswererModel()).toBeNull();
+    expect(caps.pickAiModels()).toBeNull();
+    expect(caps.status("ip1")).toEqual({ available: false, gamesLeft: 0, humanAvailable: false, humanGamesLeft: 0 });
+    expect(caps.claimGame("ip1", "ai1")).toEqual({ error: "daily_budget" });
   });
 });
 
@@ -183,33 +213,39 @@ describe("SplitCaps", () => {
     await expect(caps.addCost(0.1)).resolves.toBeUndefined();
   });
 
-  it("persists per-model spend in DO meta across restarts, rolls Hydrogen -> Haiku -> exhausted, and resets at UTC midnight", async () => {
+  it("persists per-model spend in DO meta across restarts, rolls role tiers cleanly, and resets at UTC midnight", async () => {
     let now = Date.UTC(2026, 10, 27, 23);
     const kv = new MemoryKV();
     const caps = new SplitCaps(kv, undefined, () => now);
 
-    expect(await caps.pickHumanAutoModel()).toBe("google/gemini-4-hydrogen");
+    expect(await caps.pickAnswererModel()).toBe("anthropic/claude-haiku-5.5");
+    expect(await caps.pickAiModels()).toEqual({ guesser: "google/gemini-4-hydrogen", answerer: "anthropic/claude-haiku-5.5" });
     await caps.addCost(2.0, "google/gemini-4-hydrogen");
 
     // Simulate Durable Object cold restart: new SplitCaps over same KV preserves spentByModel.
     const restarted = new SplitCaps(kv, undefined, () => now);
-    expect(await restarted.budgetLeft()).toBe(false);
     expect(await restarted.modelBudgetLeft("google/gemini-4-hydrogen")).toBe(false);
+    expect(await restarted.modelBudgetLeft("anthropic/claude-opus-5.5")).toBe(true);
     expect(await restarted.modelBudgetLeft("anthropic/claude-haiku-5.5")).toBe(true);
-    expect(await restarted.pickHumanAutoModel()).toBe("anthropic/claude-haiku-5.5");
-    expect(await restarted.status("1.2.3.4")).toEqual({ available: false, gamesLeft: 0, humanAvailable: true, humanGamesLeft: 5 });
+    expect(await restarted.pickAnswererModel()).toBe("anthropic/claude-haiku-5.5");
+    expect(await restarted.pickAiModels()).toEqual({ guesser: "anthropic/claude-opus-5.5", answerer: "anthropic/claude-haiku-5.5" });
+    expect(await restarted.status("1.2.3.4")).toEqual({ available: true, gamesLeft: 5, humanAvailable: true, humanGamesLeft: 5 });
 
-    expect(await restarted.claimGame("1.2.3.4", "h1", { holdSlot: false, model: "anthropic/claude-haiku-5.5" })).toEqual({ ok: true });
-    expect(await restarted.status("1.2.3.4")).toEqual({ available: false, gamesLeft: 0, humanAvailable: true, humanGamesLeft: 4 });
+    expect(await restarted.claimGame("1.2.3.4", "h1", { holdSlot: false, models: ["anthropic/claude-haiku-5.5"] })).toEqual({ ok: true });
+    expect(await restarted.status("1.2.3.4")).toEqual({ available: true, gamesLeft: 4, humanAvailable: true, humanGamesLeft: 4 });
 
     await restarted.addCost(3.0, "anthropic/claude-haiku-5.5");
     const restarted2 = new SplitCaps(kv, undefined, () => now);
-    expect(await restarted2.pickHumanAutoModel()).toBeNull();
+    // Haiku and Hydrogen are both exhausted; Opus alone cannot supply an answerer.
+    expect(await restarted2.pickAnswererModel()).toBeNull();
+    expect(await restarted2.pickGuesserModel()).toBe("anthropic/claude-opus-5.5");
+    expect(await restarted2.pickAiModels()).toBeNull();
     expect(await restarted2.status("1.2.3.4")).toEqual({ available: false, gamesLeft: 0, humanAvailable: false, humanGamesLeft: 0 });
 
     // Day rollover resets spentByModel along with spent.
     now += 2 * 3600_000;
-    expect(await restarted2.pickHumanAutoModel()).toBe("google/gemini-4-hydrogen");
+    expect(await restarted2.pickAnswererModel()).toBe("anthropic/claude-haiku-5.5");
+    expect(await restarted2.pickAiModels()).toEqual({ guesser: "google/gemini-4-hydrogen", answerer: "anthropic/claude-haiku-5.5" });
     expect(await restarted2.status("1.2.3.4")).toEqual({ available: true, gamesLeft: 5, humanAvailable: true, humanGamesLeft: 5 });
   });
 });

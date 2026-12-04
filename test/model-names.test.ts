@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ANSWERER, BENCH_ROUTES, GUESSERS, SEASON } from "../src/bench/config";
-import { AUTO_ANSWERER, BENCH_MODEL_NAMES, FREE_ROUTES, HUMAN_AUTO_TIERS, MODELS, isModel } from "../src/engine/models";
+import { ANSWERER_TIERS, AUTO_ANSWERER, AUTO_MODEL, BENCH_MODEL_NAMES, FREE_ROUTES, GUESSER_TIERS, MODEL_DAILY_BUDGETS, MODELS, isModel } from "../src/engine/models";
 import { parseGuesserSpec } from "../src/engine/scoring";
 import type { Target } from "../src/engine/types";
 import { modelName } from "../web/src/lib/clients";
@@ -54,11 +54,15 @@ describe("Season 3 models and display names", () => {
     expect(modelName("openai/gpt-5.6-luna")).toBe("GPT-5.6 Luna");
     expect(modelName("human")).toBe("You");
     expect(modelName(AUTO_ANSWERER)).toBe("Auto");
+    expect(AUTO_ANSWERER).toBe(AUTO_MODEL);
     expect(isModel(AUTO_ANSWERER)).toBe(false);
-    expect(HUMAN_AUTO_TIERS).toEqual([
-      { model: "google/gemini-4-hydrogen", dailyBudget: 2 },
-      { model: "anthropic/claude-haiku-5.5", dailyBudget: 3 },
-    ]);
+    expect(MODEL_DAILY_BUDGETS).toEqual({
+      "anthropic/claude-haiku-5.5": 3,
+      "google/gemini-4-hydrogen": 2,
+      "anthropic/claude-opus-5.5": 2,
+    });
+    expect(ANSWERER_TIERS).toEqual(["anthropic/claude-haiku-5.5", "google/gemini-4-hydrogen"]);
+    expect(GUESSER_TIERS).toEqual(["google/gemini-4-hydrogen", "anthropic/claude-opus-5.5", "anthropic/claude-haiku-5.5"]);
     expect(FREE_ROUTES).toEqual({ "*": "openrouter" });
     expect(modelName("vendor/unknown-model")).toBe("unknown-model");
     expect(modelName("toString")).toBe("toString");
