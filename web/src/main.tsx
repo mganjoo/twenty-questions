@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "motion/react";
 import "./styles.css";
 import { initAuth } from "./lib/auth";
 import { here, navigate } from "./lib/nav";
-import { Link, Sky } from "./ui";
+import { Link, SiteFooter, Sky } from "./ui";
 import { Leaderboard } from "./screens/Leaderboard";
 import { Replay } from "./screens/Replay";
 import { Game, Play } from "./screens/Play";
@@ -76,6 +76,7 @@ function App() {
             {screen}
           </motion.div>
         </AnimatePresence>
+        <SiteFooter />
       </div>
     </>
   );
