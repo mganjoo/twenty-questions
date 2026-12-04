@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
+import { freeStatus } from "./clients";
 import { navigate } from "./nav";
+import type { FreeStatus } from "./picker";
 
 // Whether this browser is connected to OpenRouter. The key itself stays on the
 // server, sealed in an HttpOnly cookie; the page only ever learns this much.
@@ -19,8 +21,30 @@ const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((l) => l());
 const subscribe = (l: () => void) => (listeners.add(l), () => listeners.delete(l));
 
+let freeState: FreeStatus | null = null;
+let freeInFlight: Promise<FreeStatus> | null = null;
+const freeListeners = new Set<() => void>();
+const notifyFree = () => freeListeners.forEach((l) => l());
+const subscribeFree = (l: () => void) => (freeListeners.add(l), () => freeListeners.delete(l));
+
 export const useAuth = () => useSyncExternalStore(subscribe, () => state);
 export const useConnectError = () => useSyncExternalStore(subscribe, () => connectError);
+export const useFreeStatus = () => useSyncExternalStore(subscribeFree, () => freeState);
+
+export function refreshFreeStatus(): Promise<FreeStatus> {
+  if (!freeInFlight) {
+    freeInFlight = freeStatus()
+      .then((next) => {
+        freeState = next;
+        notifyFree();
+        return next;
+      })
+      .finally(() => {
+        freeInFlight = null;
+      });
+  }
+  return freeInFlight;
+}
 
 export async function refreshAuth(): Promise<void> {
   try {
@@ -32,8 +56,9 @@ export async function refreshAuth(): Promise<void> {
   notify();
 }
 
-// Picks up the callback's verdict and tidies the URL, then asks the server.
-export function initAuth() {
+// Picks up the callback's verdict and tidies the URL, checks feature status,
+// and only asks `/api/auth/me` when OpenRouter Connect is enabled.
+export async function initAuth() {
   const q = new URLSearchParams(location.search);
   const c = q.get("connect");
   if (c) {
@@ -41,6 +66,12 @@ export function initAuth() {
     q.delete("connect");
     const rest = q.toString();
     navigate(`${location.pathname}${rest ? `?${rest}` : ""}`, { replace: true });
+  }
+  const free = await refreshFreeStatus();
+  if (!free.connectEnabled) {
+    state = { connected: false, limitRemaining: null, expiresAt: null };
+    notify();
+    return;
   }
   return refreshAuth();
 }

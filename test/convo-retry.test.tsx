@@ -1,7 +1,8 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { ReportError, Turn } from "../web/src/convo";
+import { EndCard, ReportError, Turn, WatchHeader } from "../web/src/convo";
+import { watchLabels } from "../web/src/lib/watch";
 
 describe("RetryNote copy", () => {
   it("renders provider-neutral retry text for both guesser and answerer", () => {
@@ -30,5 +31,72 @@ describe("ReportError", () => {
     expect(standalone).toContain('class="report-link"');
     expect(standalone).not.toContain("watch-actions");
     expect(standalone).not.toContain("Give up");
+  });
+});
+
+describe("WatchHeader & EndCard model masking", () => {
+  it("renders single-line You / AI in masked Me mode with zero Auto or role clutter", () => {
+    const labels = watchLabels({ guesser: "human", answerer: "anthropic/claude-haiku-5.5", isHuman: true, answererAuto: true });
+    const html = renderToStaticMarkup(
+      createElement(WatchHeader, { guesser: labels.guesser, answerer: labels.answerer, turns: [], result: null, secret: null }),
+    );
+    expect(html).toContain('<div class="wh-model">You</div>');
+    expect(html).toContain('<div class="wh-model">AI</div>');
+    expect(html).not.toContain("wh-role");
+    expect(html).not.toContain("Auto");
+    expect(html).not.toContain("Haiku");
+  });
+
+  it("renders single-line Guesser / Answerer and 'Guesser looks back' in masked AI mode", () => {
+    const labels = watchLabels({
+      guesser: "google/gemini-4-hydrogen",
+      answerer: "anthropic/claude-haiku-5.5",
+      guesserAuto: true,
+      answererAuto: true,
+    });
+    const headHtml = renderToStaticMarkup(
+      createElement(WatchHeader, { guesser: labels.guesser, answerer: labels.answerer, turns: [], result: null, secret: null }),
+    );
+    expect(headHtml).toContain('<div class="wh-model">Guesser</div>');
+    expect(headHtml).toContain('<div class="wh-model">Answerer</div>');
+    expect(headHtml).not.toContain("wh-role");
+    expect(headHtml).not.toContain("Auto");
+    expect(headHtml).not.toContain("Gemini");
+    expect(headHtml).not.toContain("Haiku");
+
+    const endHtml = renderToStaticMarkup(
+      createElement(EndCard, {
+        win: true,
+        text: "Got it in 4",
+        title: "Eiffel Tower",
+        recap: { heading: labels.recapHeading, text: "Geography narrowed it down." },
+      }),
+    );
+    expect(endHtml).toContain("Guesser looks back");
+    expect(endHtml).not.toContain("Gemini");
+    expect(endHtml).not.toContain("Auto");
+  });
+
+  it("preserves role + concrete model names when unmasked (connectEnabled / benchmark replay)", () => {
+    const labels = watchLabels({
+      guesser: "google/gemini-4-hydrogen",
+      answerer: "anthropic/claude-haiku-5.5",
+      hideModels: false,
+    });
+    const headHtml = renderToStaticMarkup(
+      createElement(WatchHeader, { guesser: labels.guesser, answerer: labels.answerer, turns: [], result: null, secret: null }),
+    );
+    expect(headHtml).toContain('<div class="wh-role">Guesser</div><div class="wh-model">Gemini 4 Hydrogen</div>');
+    expect(headHtml).toContain('<div class="wh-role">Answerer</div><div class="wh-model">Claude Haiku 5.5</div>');
+
+    const endHtml = renderToStaticMarkup(
+      createElement(EndCard, {
+        win: true,
+        text: "Got it in 4",
+        title: "Eiffel Tower",
+        recap: { heading: labels.recapHeading, text: "Geography narrowed it down." },
+      }),
+    );
+    expect(endHtml).toContain("Gemini 4 Hydrogen looks back");
   });
 });

@@ -22,6 +22,8 @@ describe("Home categories", () => {
     for (const c of CATEGORIES) expect(searchPlaceholder(c, false)).toBe(want[c]);
     expect(withArticle("animal")).toBe("an animal");
     expect(searchPlaceholder("animal", true)).toBe("Connect OpenRouter to play");
+    expect(searchPlaceholder("animal", true, true)).toBe("Connect OpenRouter to play");
+    expect(searchPlaceholder("animal", true, false)).toBe("Type an animal for the bot to guess");
   });
 
   it("names the category in the plural when nothing matches", () => {

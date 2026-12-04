@@ -1,25 +1,37 @@
 import { AUTO_ANSWERER, isFreePair, type Pair } from "../../../src/engine/models";
 
 export type FreeStatus = {
+  connectEnabled?: boolean;
   available: boolean;
   gamesLeft: number;
   humanAvailable: boolean;
-  humanGamesLeft: number;
+  humanGamesLeft?: number;
 };
+
+export type PickerBeside = "rounds" | "connect" | "connected" | "exhausted" | "none";
+
+export const EXHAUSTED_MESSAGE = "No free games left today. Back tomorrow.";
 
 /** Free rounds left for display: 0 once the mode's daily budget is gone. */
 export const roundsLeft = (free: FreeStatus | null, mode: "ai" | "human" = "ai") => {
   if (!free) return 0;
-  return mode === "human" ? (free.humanAvailable ? free.humanGamesLeft : 0) : free.available ? free.gamesLeft : 0;
+  return mode === "human"
+    ? free.humanAvailable
+      ? (free.humanGamesLeft ?? free.gamesLeft)
+      : 0
+    : free.available
+      ? free.gamesLeft
+      : 0;
 };
 
 /** "1 round left", "3 rounds left". */
 export const roundsLabel = (n: number) => `${n} ${n === 1 ? "round" : "rounds"} left`;
 
 /**
- * What sits beside the model dropdowns, and whether starting/searching is locked.
- * In AI vs AI, only the exact free pair plays without a key.
- * In You vs AI, only the Auto answerer plays without a key.
+ * What sits beside the controls, and whether starting/searching is locked.
+ * When OpenRouter Connect is off, every game plays on the site's free auto budgets:
+ * no Connect button, no model locking, just rounds left or exhausted.
+ * When Connect is on, only the exact free pair (AI) or Auto answerer (Me) plays without a key.
  * Free status still loading counts as playable, so the box doesn't flash locked on load.
  * `connected` is null until the server has said; a paid pick then waits, without a Connect button.
  */
@@ -28,7 +40,12 @@ export function pickerState(
   pair: Pair,
   free: FreeStatus | null,
   mode: "ai" | "human" = "ai",
-): { beside: "rounds" | "connect" | "connected" | "none"; locked: boolean } {
+  connectEnabled: boolean = free?.connectEnabled ?? false,
+): { beside: PickerBeside; locked: boolean } {
+  if (!connectEnabled) {
+    if (!free) return { beside: "none", locked: false };
+    return roundsLeft(free, mode) > 0 ? { beside: "rounds", locked: false } : { beside: "exhausted", locked: true };
+  }
   const isFree = mode === "human" ? pair.answerer === AUTO_ANSWERER : isFreePair(pair);
   if (connected) return { beside: "connected", locked: false };
   if (connected === null && !isFree) return { beside: "none", locked: true };

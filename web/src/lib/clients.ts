@@ -1,9 +1,10 @@
-import { AUTO_ANSWERER, BENCH_MODEL_NAMES, MODELS } from "../../../src/engine/models";
+import { AUTO_ANSWERER, AUTO_MODEL, BENCH_MODEL_NAMES, MODELS } from "../../../src/engine/models";
 import type { Category } from "../../../src/engine/types";
 import type { SiteStats, StumpedGame } from "../../../src/server/archive";
+import type { FreeStatus } from "./picker";
 
 export type { ModelStats, SiteStats, StumpedGame } from "../../../src/server/archive";
-export { AUTO_ANSWERER, FREE_PAIR, MODELS, isFreePair, isModel, type Pair } from "../../../src/engine/models";
+export { AUTO_ANSWERER, AUTO_MODEL, FREE_PAIR, MODELS, isFreePair, isModel, type Pair } from "../../../src/engine/models";
 
 export const modelName = (id: string) =>
   id === "human"
@@ -13,13 +14,15 @@ export const modelName = (id: string) =>
       : (MODELS.find((m) => m.id === id)?.name ??
         (Object.hasOwn(BENCH_MODEL_NAMES, id) ? BENCH_MODEL_NAMES[id]! : id.split("/").pop()!));
 
-export async function freeStatus(): Promise<{ available: boolean; gamesLeft: number; humanAvailable: boolean; humanGamesLeft: number }> {
+export async function freeStatus(): Promise<FreeStatus> {
   try {
     const r = await fetch("/api/free/status");
-    return r.ok ? r.json() : { available: false, gamesLeft: 0, humanAvailable: false, humanGamesLeft: 0 };
-  } catch {
-    return { available: false, gamesLeft: 0, humanAvailable: false, humanGamesLeft: 0 };
-  }
+    if (r.ok) {
+      const data = (await r.json()) as FreeStatus;
+      return { ...data, connectEnabled: Boolean(data.connectEnabled) };
+    }
+  } catch {}
+  return { connectEnabled: false, available: false, gamesLeft: 0, humanAvailable: false, humanGamesLeft: 0 };
 }
 
 async function post<T>(path: string, body: unknown): Promise<T> {

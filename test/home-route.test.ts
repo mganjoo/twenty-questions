@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AUTO_ANSWERER, FREE_PAIR, MODELS } from "../src/engine/models";
+import { AUTO_ANSWERER, AUTO_MODEL, FREE_PAIR, MODELS } from "../src/engine/models";
 import { HUMAN_DEFAULT_PAIR, homeUrl, pairHome, parseHome } from "../web/src/lib/homeRoute";
 
 const paid = { guesser: MODELS.find((m) => m.id !== FREE_PAIR.guesser)!.id, answerer: MODELS.find((m) => m.id !== FREE_PAIR.answerer)!.id };
@@ -58,9 +58,11 @@ describe("Home in the URL", () => {
 });
 
 describe("Again after a game", () => {
-  it("keeps a paid pair in the link, and is plain Home for the free pair or unknown models", () => {
+  it("keeps a paid pair in the link, and is plain Home for the free pair, auto, or unknown models", () => {
     expect(parseHome(pairHome(paid.guesser, paid.answerer))).toEqual({ mode: "ai", category: null, q: "", pair: paid, title: null });
     expect(pairHome(FREE_PAIR.guesser, FREE_PAIR.answerer)).toBe("/");
+    expect(pairHome(AUTO_MODEL, AUTO_MODEL)).toBe("/");
+    expect(pairHome(AUTO_MODEL, paid.answerer)).toBe("/");
     expect(pairHome("gone/model", paid.answerer)).toBe("/");
   });
   it("returns to You vs AI with Auto for Auto/unknown games and keeps concrete models", () => {

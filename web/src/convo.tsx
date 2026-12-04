@@ -1,7 +1,7 @@
 import { motion } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ANSWER_TEXT } from "../../src/engine/rules";
-import { headStatus, sendReport, stripCells, wikiUrl, type TurnView } from "./lib/watch";
+import { headStatus, sendReport, stripCells, wikiUrl, type TurnView, type WatchSide } from "./lib/watch";
 import type { Category, GameResult } from "../../src/engine/types";
 import { parseReasoning } from "./reasoning";
 import { categoryColor } from "./ui";
@@ -68,7 +68,19 @@ function useCompact(head: React.RefObject<HTMLElement | null>) {
   return compact;
 }
 
-export function WatchHeader({ guesser, answerer, turns, result, secret }: { guesser: string; answerer: string; turns: TurnView[]; result: GameResult | null; secret: ReactNode }) {
+export function WatchHeader({
+  guesser,
+  answerer,
+  turns,
+  result,
+  secret,
+}: {
+  guesser: string | WatchSide;
+  answerer: string | WatchSide;
+  turns: TurnView[];
+  result: GameResult | null;
+  secret: ReactNode;
+}) {
   const head = useRef<HTMLElement>(null);
   const full = useRef(0);
   const compact = useCompact(head);
@@ -81,6 +93,8 @@ export function WatchHeader({ guesser, answerer, turns, result, secret }: { gues
     else el.style.marginBottom = `${parseFloat(getComputedStyle(el).marginBottom) + Math.max(0, full.current - el.offsetHeight)}px`;
   });
 
+  const gSide: WatchSide = typeof guesser === "string" ? { role: "Guesser", label: guesser } : guesser;
+  const aSide: WatchSide = typeof answerer === "string" ? { role: "Answerer", label: answerer } : answerer;
   const done = turns.filter((t) => t.answer !== null);
   const cells = stripCells(done, !!result);
   const st = headStatus(turns, result);
@@ -94,12 +108,12 @@ export function WatchHeader({ guesser, answerer, turns, result, secret }: { gues
     <header ref={head} className={`wh ${compact ? "compact" : ""}`}>
       <div className="wh-sides">
         <div>
-          <div className="wh-role">Guesser</div>
-          <div className="wh-model">{guesser}</div>
+          {gSide.role && <div className="wh-role">{gSide.role}</div>}
+          <div className="wh-model">{gSide.label}</div>
         </div>
         <div className="wh-a">
-          <div className="wh-role">Answerer</div>
-          <div className="wh-model">{answerer}</div>
+          {aSide.role && <div className="wh-role">{aSide.role}</div>}
+          <div className="wh-model">{aSide.label}</div>
         </div>
       </div>
       <div className="strip">
@@ -230,7 +244,7 @@ export function EndCard({
   text: string;
   title: string;
   showWinTitle?: boolean;
-  recap?: { by: string; text: string | null };
+  recap?: { by?: string; heading?: string; text: string | null };
   children?: ReactNode;
 }) {
   return (
@@ -253,7 +267,7 @@ export function EndCard({
       )}
       {recap && (
         <div className="recap">
-          <div className="wh-role">{recap.by} looks back</div>
+          <div className="wh-role">{recap.heading ?? `${recap.by} looks back`}</div>
           {recap.text === null ? <Dots /> : <p className="rise">{recap.text}</p>}
         </div>
       )}

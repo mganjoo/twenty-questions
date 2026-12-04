@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { signOut } from "../lib/auth";
 import { AUTO_ANSWERER, FREE_PAIR, MODELS, modelName, type Pair } from "../lib/clients";
-import { roundsLabel, roundsLeft, type FreeStatus } from "../lib/picker";
+import { roundsLabel, roundsLeft, type FreeStatus, type PickerBeside } from "../lib/picker";
 
 const Chevron = ({ size = 14 }: { size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -109,7 +109,7 @@ export function ModelPicker({
   pair: Pair;
   onPair: (p: Pair) => void;
   free: FreeStatus | null;
-  beside: "rounds" | "connect" | "connected" | "none";
+  beside: PickerBeside;
   onConnect: () => void;
 }) {
   return (
@@ -148,7 +148,7 @@ export function HumanModelPicker({
   model: string;
   onModel: (id: string) => void;
   free: FreeStatus | null;
-  beside: "rounds" | "connect" | "connected" | "none";
+  beside: PickerBeside;
 }) {
   const [open, setOpen] = useState(false);
   const [placement, setPlacement] = useState<{ up: boolean; maxHeight: number }>({ up: false, maxHeight: 380 });

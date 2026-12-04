@@ -1,8 +1,9 @@
-import { AUTO_ANSWERER, type Pair } from "../../../src/engine/models";
+import { AUTO_MODEL, type Pair } from "../../../src/engine/models";
 import { stripCites } from "../../../src/engine/notes";
 import type { GameView, GiveUpResponse, HumanTurnResponse, PausedEvent, RetryingEvent, StartEvent, StartGameResponse, StreamEvent, ThinkingEvent } from "../../../src/server/events";
 import type { Category, GameEvent, GameResult, GuessEvent, QuestionEvent } from "../../../src/engine/types";
 import { MAX_TURNS, type Answer } from "../../../src/engine/rules";
+import { modelName } from "./clients";
 
 // The question or guess the answerer or judge is working on, from its thinking event.
 export interface Asked {
@@ -177,6 +178,69 @@ export function endLabel(r: GameResult): { text: string; win: boolean } {
   return { text: "Game over", win: false };
 }
 
+export interface WatchSide {
+  /** Small uppercase role label above the primary label (omitted when models are hidden). */
+  role?: string;
+  /** Primary display label in the header. */
+  label: string;
+}
+
+export interface WatchLabels {
+  guesser: WatchSide;
+  answerer: WatchSide;
+  recapHeading: string;
+}
+
+/**
+ * Header labels and EndCard recap heading for Watch and Replay.
+ * For auto/masked games or when OpenRouter Connect is off (`hideModels`), never show
+ * concrete model names or "Auto": Me mode shows You / AI; AI mode shows Guesser / Answerer
+ * and "Guesser looks back".
+ */
+export function watchLabels(opts: {
+  guesser?: string;
+  answerer?: string;
+  isHuman?: boolean;
+  guesserAuto?: boolean;
+  answererAuto?: boolean;
+  hideModels?: boolean;
+}): WatchLabels {
+  const isHuman = Boolean(opts.isHuman || opts.guesser === "human");
+  const guesserMasked = Boolean(opts.hideModels || opts.guesserAuto || opts.guesser === AUTO_MODEL);
+  const answererMasked = Boolean(opts.hideModels || opts.answererAuto || opts.answerer === AUTO_MODEL);
+
+  if (isHuman) {
+    if (answererMasked) {
+      return {
+        guesser: { label: "You" },
+        answerer: { label: "AI" },
+        recapHeading: "Guesser looks back",
+      };
+    }
+    return {
+      guesser: { role: "Guesser", label: "You" },
+      answerer: { role: "Answerer", label: opts.answerer ? modelName(opts.answerer) : "\u00a0" },
+      recapHeading: "Guesser looks back",
+    };
+  }
+
+  if (guesserMasked && answererMasked) {
+    return {
+      guesser: { label: "Guesser" },
+      answerer: { label: "Answerer" },
+      recapHeading: "Guesser looks back",
+    };
+  }
+
+  const guesserLabel = guesserMasked ? "AI" : opts.guesser ? modelName(opts.guesser) : "\u00a0";
+  const answererLabel = answererMasked ? "AI" : opts.answerer ? modelName(opts.answerer) : "\u00a0";
+  return {
+    guesser: { role: "Guesser", label: guesserLabel },
+    answerer: { role: "Answerer", label: answererLabel },
+    recapHeading: guesserMasked || !opts.guesser ? "Guesser looks back" : `${modelName(opts.guesser)} looks back`,
+  };
+}
+
 // A finished game, whole, as the end of a live one leaves it.
 export function finishedWatch(r: GameResult): WatchState {
   const start: StartEvent = {
@@ -185,8 +249,8 @@ export function finishedWatch(r: GameResult): WatchState {
     title: r.target.title,
     category: r.target.category,
     revealCategory: r.revealCategory,
-    guesser: r.guesser,
-    answerer: r.answererAuto ? AUTO_ANSWERER : r.answerer,
+    guesser: r.guesserAuto ? AUTO_MODEL : r.guesser,
+    answerer: r.answererAuto ? AUTO_MODEL : r.answerer,
     ...(r.guesser === "human" ? { mode: "human" as const } : {}),
   };
   return { ...emptyWatch(), start, events: r.events, result: r };

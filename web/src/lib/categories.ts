@@ -15,7 +15,8 @@ const PLURAL: Record<Category, string> = {
 /** "an animal", "a city". */
 export const withArticle = (c: Category) => `${/^[aeiou]/.test(c) ? "an" : "a"} ${c}`;
 
-export const searchPlaceholder = (c: Category, locked: boolean) => (locked ? "Connect OpenRouter to play" : `Type ${withArticle(c)} for the bot to guess`);
+export const searchPlaceholder = (c: Category, locked: boolean, connectEnabled = true) =>
+  locked && connectEnabled ? "Connect OpenRouter to play" : `Type ${withArticle(c)} for the bot to guess`;
 
 /** "No animals match “tig”". */
 export const noMatches = (c: Category, q: string) => `No ${PLURAL[c]} match “${q.trim()}”`;

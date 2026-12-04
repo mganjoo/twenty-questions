@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { GameResult } from "../../../src/engine/types";
-import { modelName } from "../lib/clients";
-import { endLabel, turnViews } from "../lib/watch";
+import { endLabel, turnViews, watchLabels } from "../lib/watch";
 import { Back, CategoryPill, Confetti, Thinking } from "../ui";
 import { EndCard, SecretPill, Turn, WatchHeader } from "../convo";
 
@@ -37,13 +36,20 @@ export function Replay({ path }: { path: string }) {
   const turns = turnViews(events.slice(0, shown), { hideNotes: !done });
   const won = done && game.outcome === "won";
   const end = endLabel(game);
+  const labels = watchLabels({
+    guesser: game.guesser,
+    answerer: game.answerer,
+    isHuman: game.guesser === "human",
+    guesserAuto: game.guesserAuto,
+    answererAuto: game.answererAuto,
+  });
 
   return (
     <div className="watch">
       <Back to="/leaderboard" />
       <WatchHeader
-        guesser={modelName(game.guesser)}
-        answerer={modelName(game.answerer)}
+        guesser={labels.guesser}
+        answerer={labels.answerer}
         turns={turns}
         result={done ? game : null}
         // The viewer didn't pick it, so the secret stays hidden until the end.
@@ -54,7 +60,7 @@ export function Replay({ path }: { path: string }) {
           <Turn key={t.turn} t={t} />
         ))}
       </div>
-      {done && <EndCard win={end.win} text={end.text} title={game.target.title} recap={game.recap ? { by: modelName(game.guesser), text: game.recap } : undefined} />}
+      {done && <EndCard win={end.win} text={end.text} title={game.target.title} recap={game.recap ? { heading: labels.recapHeading, text: game.recap } : undefined} />}
       {won && <Confetti />}
       <div className="replay-controls">
         {done ? (

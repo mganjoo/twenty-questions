@@ -1,10 +1,10 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useReducer, useRef, useState } from "react";
 import { fetchArticle, searchArticles, type SearchHit } from "../../../src/engine/wiki";
-import { signIn, signInTo, signOut, useAuth, useConnectError } from "../lib/auth";
-import { AUTO_ANSWERER, FREE_PAIR, classify, classifyHits, fetchStats, freeStatus, statsLine, isFreePair, modelName, type Pair, type StatsPart } from "../lib/clients";
-import { keyNote, keyWorks, pickerState, type FreeStatus, type KeyNote } from "../lib/picker";
-import { emptyWatch, endLabel, fetchGame, finishedWatch, giveUpGame, liveTurns, recapView, resumeGame, startGame, startHumanGame, submitHumanTurn, turnsShown, watchGame, watchReducer, type Asked } from "../lib/watch";
+import { refreshFreeStatus, signIn, signInTo, signOut, useAuth, useConnectError, useFreeStatus } from "../lib/auth";
+import { AUTO_ANSWERER, AUTO_MODEL, FREE_PAIR, classify, classifyHits, fetchStats, statsLine, isFreePair, type Pair, type StatsPart } from "../lib/clients";
+import { EXHAUSTED_MESSAGE, keyNote, keyWorks, pickerState, roundsLabel, roundsLeft, type FreeStatus, type KeyNote, type PickerBeside } from "../lib/picker";
+import { emptyWatch, endLabel, fetchGame, finishedWatch, giveUpGame, liveTurns, recapView, resumeGame, startGame, startHumanGame, submitHumanTurn, turnsShown, watchGame, watchLabels, watchReducer, type Asked } from "../lib/watch";
 import { Confetti, Link, Thinking, categoryColor } from "../ui";
 import { EndCard, MysteryPill, ReportError, SecretPill, Turn, WatchHeader } from "../convo";
 import type { Category } from "../../../src/engine/types";
@@ -42,6 +42,28 @@ type Secret = { title: string; thumbnail?: string; category: Category };
 // Filtering to one category leaves fewer rows, so ask for more; the server classifies up to 8 at once.
 const SEARCH_LIMIT = 8;
 
+function FreeRounds({ beside, rounds, id }: { beside: PickerBeside; rounds: number; id?: string }) {
+  if (beside === "exhausted") {
+    return (
+      <p id={id} className="rounds-status warn">
+        {EXHAUSTED_MESSAGE}
+      </p>
+    );
+  }
+  if (beside === "rounds") {
+    return (
+      <p id={id} className="rounds-status">
+        {roundsLabel(rounds)}
+      </p>
+    );
+  }
+  return (
+    <p className="rounds-status" aria-hidden="true">
+      {"\u00a0"}
+    </p>
+  );
+}
+
 function Pick({
   mode,
   onMode,
@@ -54,6 +76,7 @@ function Pick({
   pair,
   onPair,
   free,
+  connectEnabled,
 }: {
   mode: HomeMode;
   onMode: (m: HomeMode) => void;
@@ -66,10 +89,12 @@ function Pick({
   pair: Pair;
   onPair: (p: Pair) => void;
   free: FreeStatus | null;
+  connectEnabled: boolean;
 }) {
   const auth = useAuth();
-  const { beside, locked } = pickerState(keyWorks(auth), pair, free, mode);
-  const note = keyNote(auth, useConnectError(), beside);
+  const connectError = useConnectError();
+  const { beside, locked } = pickerState(keyWorks(auth), pair, free, mode, connectEnabled);
+  const note = connectEnabled ? keyNote(auth, connectError, beside) : null;
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [searchedFor, setSearchedFor] = useState("");
   const [failed, setFailed] = useState(false);
@@ -193,19 +218,26 @@ function Pick({
             ref={box}
             className={`search ${locked ? "locked" : ""}`}
             disabled={locked}
-            placeholder={searchPlaceholder(category, locked)}
+            aria-describedby={!connectEnabled && beside === "exhausted" ? "ai-rounds-status" : undefined}
+            placeholder={searchPlaceholder(category, locked, connectEnabled)}
             value={locked ? "" : q}
             onChange={(e) => onQ(e.target.value)}
           />
-          <ModelPicker pair={pair} onPair={onPair} free={free} beside={beside} onConnect={signIn} />
-          {note && <p className={`key-note ${KEY_NOTES[note].bad ? "bad" : ""}`}>{KEY_NOTES[note].text}</p>}
+          {connectEnabled ? (
+            <>
+              <ModelPicker pair={pair} onPair={onPair} free={free} beside={beside} onConnect={signIn} />
+              {note && <p className={`key-note ${KEY_NOTES[note].bad ? "bad" : ""}`}>{KEY_NOTES[note].text}</p>}
+            </>
+          ) : (
+            <FreeRounds id="ai-rounds-status" beside={beside} rounds={roundsLeft(free, "ai")} />
+          )}
           {results}
         </>
       )}
       {category && mode === "human" && (
         <div className="human-controls">
           <div className="cta-row human-start">
-            {beside === "connect" ? (
+            {connectEnabled && beside === "connect" ? (
               <button type="button" className="connect connect-primary" onClick={signIn}>
                 Connect OpenRouter
               </button>
@@ -217,7 +249,11 @@ function Pick({
           </div>
           {note && <p className={`key-note ${KEY_NOTES[note].bad ? "bad" : ""}`}>{KEY_NOTES[note].text}</p>}
           {startError && <div className="start-error">{startError}</div>}
-          <HumanModelPicker model={pair.answerer} onModel={(answerer) => onPair({ ...pair, answerer })} free={free} beside={beside} />
+          {connectEnabled ? (
+            <HumanModelPicker model={pair.answerer} onModel={(answerer) => onPair({ ...pair, answerer })} free={free} beside={beside} />
+          ) : (
+            <FreeRounds beside={beside} rounds={roundsLeft(free, "human")} />
+          )}
         </div>
       )}
     </Home>
@@ -297,7 +333,7 @@ function Setup({ secret: picked, pair, onStart, onBack }: { secret: Secret; pair
 
 // `resume` is what this viewer may do (see GameView): anyone with a free game,
 // only the owner with a player's game.
-function Paused({ id, reason, resume }: { id: string; reason: PauseReason; resume: "yes" | "no" | "connect" }) {
+function Paused({ id, reason, resume, connectEnabled }: { id: string; reason: PauseReason; resume: "yes" | "no" | "connect"; connectEnabled: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const connectError = useConnectError();
@@ -313,7 +349,7 @@ function Paused({ id, reason, resume }: { id: string; reason: PauseReason; resum
   const down = reason === "model_unavailable";
   const mine = resume === "yes";
   // With no session we can't tell the owner from anyone else; an expired key leaves the owner with none.
-  const canConnect = !down && (mine || (resume === "connect" && reason === "key_invalid"));
+  const canConnect = connectEnabled && !down && (mine || (resume === "connect" && reason === "key_invalid"));
   const text = (canConnect && connectError ? KEY_NOTES[connectError].text : null) ?? error ?? (down ? "The model isn't responding." : `${mine ? "Your" : "The player's"} key ${reason === "key_out_of_credit" ? "is out of credit" : "has expired"}.`);
   return (
     <motion.div className="paused" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
@@ -388,11 +424,13 @@ export function Composer({
   sending,
   error,
   onSend,
+  connectEnabled = false,
 }: {
   id: string;
   sending: boolean;
   error: { code: string; message: string } | null;
   onSend: (text: string) => Promise<boolean>;
+  connectEnabled?: boolean;
 }) {
   const narrow = useNarrow();
   const [text, setText] = useState("");
@@ -452,7 +490,7 @@ export function Composer({
       {error && (
         <div className="composer-err rise">
           <p className={isKeyErr ? "key-note" : "start-error"}>{error.message}</p>
-          {isKeyErr && (
+          {isKeyErr && connectEnabled && (
             <button type="button" className="connect" onClick={() => signInTo(`/game/${id}`)}>
               Connect OpenRouter
             </button>
@@ -478,6 +516,7 @@ function Watch({ id, view, back }: { id: string; view: GameView; back: boolean }
   const [givingUp, setGivingUp] = useState(false);
   const [turnError, setTurnError] = useState<{ code: string; message: string } | null>(null);
   const works = keyWorks(useAuth());
+  const connectEnabled = Boolean(useFreeStatus()?.connectEnabled);
   // Back from reconnecting with a fresh key: carry on once without another click.
   const autoResume = useRef(back);
   useEffect(() => {
@@ -535,13 +574,29 @@ function Watch({ id, view, back }: { id: string; view: GameView; back: boolean }
     }
   }
 
-  const watchAnswerer = s.result?.answererAuto ? AUTO_ANSWERER : s.start?.answerer;
+  const watchGuesser = s.result?.guesserAuto ? AUTO_MODEL : s.start?.guesser;
+  const watchAnswerer = s.result?.answererAuto ? AUTO_MODEL : s.start?.answerer;
+  const labels = watchLabels({
+    guesser: watchGuesser,
+    answerer: watchAnswerer,
+    isHuman,
+    guesserAuto: s.result?.guesserAuto || s.start?.guesser === AUTO_MODEL,
+    answererAuto: s.result?.answererAuto || s.start?.answerer === AUTO_MODEL,
+    hideModels: !connectEnabled,
+  });
+  const againHref = s.start
+    ? !connectEnabled
+      ? isHuman
+        ? "/?m=you"
+        : "/"
+      : pairHome(watchGuesser ?? s.start.guesser, watchAnswerer ?? s.start.answerer)
+    : "/";
 
   return (
     <div className="watch">
       <WatchHeader
-        guesser={s.start ? modelName(s.start.guesser) : "\u00a0"}
-        answerer={watchAnswerer ? modelName(watchAnswerer) : "\u00a0"}
+        guesser={labels.guesser}
+        answerer={labels.answerer}
         turns={turns}
         result={s.result}
         secret={
@@ -559,7 +614,7 @@ function Watch({ id, view, back }: { id: string; view: GameView; back: boolean }
       </div>
       {canPlay && (
         <div className="play-controls">
-          <Composer id={id} sending={busy} error={turnError} onSend={onSend} />
+          <Composer id={id} sending={busy} error={turnError} onSend={onSend} connectEnabled={connectEnabled} />
           <div className="give-up-bar">
             {!confirming ? (
               <button type="button" className="give-up-btn" onClick={() => setConfirming(true)} disabled={busy}>
@@ -579,16 +634,16 @@ function Watch({ id, view, back }: { id: string; view: GameView; back: boolean }
           </div>
         </div>
       )}
-      {!end && s.paused && view.status === "live" && <Paused id={id} reason={s.paused} resume={view.resume} />}
+      {!end && s.paused && view.status === "live" && <Paused id={id} reason={s.paused} resume={view.resume} connectEnabled={connectEnabled} />}
       {end && (
         <EndCard
           win={end.win}
           text={end.text}
           title={title ?? ""}
           showWinTitle={isHuman}
-          recap={recap === undefined ? undefined : { by: modelName(s.result!.guesser), text: recap }}
+          recap={recap === undefined ? undefined : { heading: labels.recapHeading, text: recap }}
         >
-          <Link className="btn primary" href={s.start ? pairHome(s.start.guesser, watchAnswerer ?? s.start.answerer) : "/"}>
+          <Link className="btn primary" href={againHref}>
             Again
           </Link>
         </EndCard>
@@ -638,18 +693,19 @@ export function Play({ route }: { route: string }) {
   const thumbs = useRef(new Map<string, string>());
   const secret: Secret | null = home.mode === "ai" && home.category && home.title ? { title: home.title, category: home.category, thumbnail: thumbs.current.get(home.title) } : null;
   const auth = useAuth();
+  const free = useFreeStatus();
+  const connectEnabled = Boolean(free?.connectEnabled);
   const connected = !!keyWorks(auth);
   const { pair } = home;
   const busy = !!secret;
   const isFree = home.mode === "human" ? pair.answerer === AUTO_ANSWERER : isFreePair(pair);
   // An out-of-credit key would pay for the free option too and stall at once; drop it.
   useEffect(() => {
-    if (auth?.error === "key_out_of_credit" && isFree && !busy) signOut();
-  }, [auth, isFree, busy]);
-  const [free, setFree] = useState<FreeStatus | null>(null);
+    if (connectEnabled && auth?.error === "key_out_of_credit" && isFree && !busy) signOut();
+  }, [connectEnabled, auth, isFree, busy]);
   // Refresh on the way back to Home so the count reflects the round just played.
   useEffect(() => {
-    if (!connected && !busy) freeStatus().then(setFree);
+    if (!busy && (!connected || !free)) refreshFreeStatus();
   }, [connected, busy]);
 
   return (
@@ -670,6 +726,7 @@ export function Play({ route }: { route: string }) {
           pair={pair}
           onPair={(p) => to({ pair: p }, false)}
           free={free}
+          connectEnabled={connectEnabled}
         />
       )}
       {secret && <Setup key={secret.title} secret={secret} pair={pair} onBack={() => to({ title: null }, true)} onStart={(id) => navigate(`/game/${id}`)} />}
