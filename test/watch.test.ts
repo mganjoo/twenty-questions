@@ -97,9 +97,15 @@ describe("liveTurns", () => {
     expect(liveTurns(paused, false)[0]!.retrying).toBeUndefined();
   });
 
-  it("picks up a stored article note", () => {
-    expect(turnViews([{ ...q(1), note: "Born in Cardiff." } as QuestionEvent])[0]!.note).toBe("Born in Cardiff.");
-    expect(turnViews([q(1)])[0]!.note).toBeUndefined();
+  it("shows stripCites(reason) by default, falling back to legacy note only when stripped reason is empty", () => {
+    expect(turnViews([{ ...q(1), reason: "Born in Cardiff [L5]." }])[0]!.note).toBe("Born in Cardiff.");
+    expect(turnViews([{ ...q(1), reason: "Born in Cardiff [L5].", note: "Legacy note." }])[0]!.note).toBe("Born in Cardiff.");
+    expect(turnViews([{ ...q(1), reason: "", note: "Legacy note." }])[0]!.note).toBe("Legacy note.");
+    expect(turnViews([{ ...q(1), reason: "[L3]", note: "Legacy note." }])[0]!.note).toBe("Legacy note.");
+    expect(turnViews([{ ...q(1), reason: "[L3]" }])[0]!.note).toBeUndefined();
+    expect(turnViews([{ ...q(1), reason: "" }])[0]!.note).toBeUndefined();
+    // Hidden while secret is concealed (e.g., live human games or in-progress replays).
+    expect(turnViews([{ ...q(1), reason: "Born in Cardiff [L5].", note: "Legacy note." }], { hideNotes: true })[0]!.note).toBeUndefined();
   });
 
   it("omits the AI guesser-thinking bubble in human mode and merges optimistic pending turns", () => {
@@ -115,21 +121,21 @@ describe("liveTurns", () => {
     expect(liveTurns(s, false)).toEqual([{ turn: 1, kind: "question", text: "Q1?", answer: "yes", thinking: undefined, note: undefined }]);
   });
 
-  it("reveals stripCites(reason) on finished human games only, never while live, leaving AI vs AI unchanged", () => {
+  it("shows stripCites(reason) live & finished on AI games, post-game only on You games, and on done Replays", () => {
     const humanStart: StreamEvent = { type: "start", id: "h", category: "place", revealCategory: true, guesser: "human", answerer: "a/b", mode: "human" };
     const liveQ: QuestionEvent = { ...q(1), reason: "" };
     const leakedQ: QuestionEvent = { ...q(2), reason: "Located in Paris [L4].", note: "Should stay hidden while live." };
     let live = watchReducer(emptyWatch(), humanStart);
     live = watchReducer(live, liveQ);
     live = watchReducer(live, leakedQ);
-    // Strictly free of reason/note while live.
+    // Strictly free of reason/note while live in You mode.
     expect(liveTurns(live, false).map((t) => t.note)).toEqual([undefined, undefined]);
 
-    // Once ResultEvent arrives, hydrate full events and reveal stripCites(reason).
+    // Once ResultEvent arrives, hydrate full events and reveal stripCites(reason) (legacy note only if reason empty).
     const fullEvents = [
       { ...q(1), reason: "It is a wrought-iron lattice tower in Paris [L1] built in 1889 [L12-L14]." },
       { ...q(2, "no"), reason: "[L7]" },
-      { ...q(3), reason: "Named after Gustave Eiffel [L2].", note: "Explicit note wins." },
+      { ...q(3), reason: "", note: "Legacy fallback note." },
       g(4, true),
     ];
     const done = watchReducer(live, {
@@ -148,7 +154,7 @@ describe("liveTurns", () => {
     expect(liveTurns(done, true).map((t) => t.note)).toEqual([
       "It is a wrought-iron lattice tower in Paris built in 1889.",
       undefined,
-      "Explicit note wins.",
+      "Legacy fallback note.",
       undefined,
     ]);
 
@@ -157,11 +163,21 @@ describe("liveTurns", () => {
     expect(liveTurns(reloaded, true).map((t) => t.note)).toEqual([
       "It is a wrought-iron lattice tower in Paris built in 1889.",
       undefined,
-      "Explicit note wins.",
+      "Legacy fallback note.",
       undefined,
     ]);
 
-    // AI vs AI games remain unchanged (never fall back to reason, live or finished).
+    // AI vs AI games show stripCites(reason) live as answers arrive and on finished views.
+    let aiLive = watchReducer(emptyWatch(), { type: "start", id: "ai", title: "Eiffel Tower", category: "place", revealCategory: true, guesser: "a/g", answerer: "a/b" });
+    aiLive = watchReducer(aiLive, { ...q(1), reason: "Located in Paris [L3]." });
+    aiLive = watchReducer(aiLive, { ...q(2), reason: "Built in 1889 [L5].", note: "Old summary." });
+    aiLive = watchReducer(aiLive, { ...q(3, "no"), reason: "[L9]" });
+    expect(liveTurns(aiLive, false).filter((t) => !t.pending).map((t) => t.note)).toEqual([
+      "Located in Paris.",
+      "Built in 1889.",
+      undefined,
+    ]);
+
     const aiResult = {
       id: "ai",
       target: { id: "Eiffel Tower", title: "Eiffel Tower", category: "place", revid: 1 },
@@ -169,15 +185,15 @@ describe("liveTurns", () => {
       answerer: "a/b",
       revealCategory: true,
       outcome: "won",
-      turnsUsed: 2,
-      events: [
-        { ...q(1), reason: "Located in Paris [L3]." },
-        { ...q(2), reason: "Built in 1889 [L5].", note: "Completed for the 1889 World's Fair." },
-      ],
+      turnsUsed: 3,
+      events: aiLive.events,
     } as GameResult;
     const aiFinished = finishedWatch(aiResult);
-    expect(liveTurns(aiFinished, false).filter((t) => !t.pending).map((t) => t.note)).toEqual([undefined, "Completed for the 1889 World's Fair."]);
-    expect(liveTurns(aiFinished, true).map((t) => t.note)).toEqual([undefined, "Completed for the 1889 World's Fair."]);
+    expect(liveTurns(aiFinished, true).map((t) => t.note)).toEqual(["Located in Paris.", "Built in 1889.", undefined]);
+
+    // Replays hide notes while playing (hideNotes: true) and surface stripCites(reason) once done (hideNotes: false).
+    expect(turnViews(aiResult.events, { hideNotes: true }).map((t) => t.note)).toEqual([undefined, undefined, undefined]);
+    expect(turnViews(aiResult.events, { hideNotes: false }).map((t) => t.note)).toEqual(["Located in Paris.", "Built in 1889.", undefined]);
   });
 });
 
@@ -218,15 +234,6 @@ describe("wikiUrl", () => {
   });
 });
 
-describe("note events", () => {
-  it("put the note on its turn", () => {
-    let s = watchReducer(emptyWatch(), q(1));
-    s = watchReducer(s, q(2));
-    s = watchReducer(s, { type: "note", turn: 1, text: "Welsh, born in Cardiff." });
-    expect(turnViews(s.events).map((t) => t.note)).toEqual(["Welsh, born in Cardiff.", undefined]);
-  });
-});
-
 describe("recap events", () => {
   it("show dots until the recap lands, then the text, or nothing", () => {
     const r = { outcome: "won", turnsUsed: 2 } as GameResult;
@@ -239,17 +246,19 @@ describe("recap events", () => {
 });
 
 describe("a finished game opened from its link", () => {
-  it("shows whole: every turn with its note, the end and the look-back, nothing pending", () => {
-    const q = { type: "question", turn: 1, question: "Is it in Europe?", answer: "yes", note: "It's in Paris." } as QuestionEvent;
-    const g = { type: "guess", turn: 2, guess: "Eiffel Tower", correct: true } as GuessEvent;
-    const r = { id: "g", target: { id: "t", title: "Eiffel Tower", category: "place", revid: 1 }, guesser: "a/g", answerer: "a/a", revealCategory: true, outcome: "won", turnsUsed: 2, events: [q, g], recap: "Europe first paid off." } as GameResult;
+  it("shows whole: every turn with its stripped reason or legacy note, the end and the look-back, nothing pending", () => {
+    const q1 = { type: "question", turn: 1, question: "Is it in Europe?", answer: "yes", reason: "It is in Paris [L1]." } as QuestionEvent;
+    const q2 = { type: "question", turn: 2, question: "Is it tall?", answer: "yes", note: "Legacy archived note." } as QuestionEvent;
+    const g1 = { type: "guess", turn: 3, guess: "Eiffel Tower", correct: true } as GuessEvent;
+    const r = { id: "g", target: { id: "t", title: "Eiffel Tower", category: "place", revid: 1 }, guesser: "a/g", answerer: "a/a", revealCategory: true, outcome: "won", turnsUsed: 3, events: [q1, q2, g1], recap: "Europe first paid off." } as GameResult;
     const s = finishedWatch(r);
     expect(s.start).toMatchObject({ title: "Eiffel Tower", category: "place", guesser: "a/g", answerer: "a/a" });
     expect(liveTurns(s, true)).toEqual([
-      { turn: 1, kind: "question", text: "Is it in Europe?", answer: "yes", note: "It's in Paris." },
-      { turn: 2, kind: "guess", text: "Eiffel Tower", answer: "correct" },
+      { turn: 1, kind: "question", text: "Is it in Europe?", answer: "yes", note: "It is in Paris." },
+      { turn: 2, kind: "question", text: "Is it tall?", answer: "yes", note: "Legacy archived note." },
+      { turn: 3, kind: "guess", text: "Eiffel Tower", answer: "correct" },
     ]);
     expect(recapView(s)).toBe("Europe first paid off.");
-    expect(headStatus(liveTurns(s, true), s.result)).toEqual({ kind: "won", turns: 2, wrong: 0 });
+    expect(headStatus(liveTurns(s, true), s.result)).toEqual({ kind: "won", turns: 3, wrong: 0 });
   });
 });

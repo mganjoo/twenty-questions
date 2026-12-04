@@ -4,12 +4,11 @@ import { type GuesserSnapshot, LlmGuesser } from "../engine/guesser";
 import type { JevClient } from "../engine/jev";
 import { JevJudge, evaluateHumanTurn } from "../engine/judge";
 import { type ChatClient, type ChatRequest, InfraError, KeyError, type RetryInfo, UnavailableError } from "../engine/chat";
-import { writeNote } from "../engine/notes";
 import { wantsRecap, writeRecap } from "../engine/recap";
 import { MAX_TURNS } from "../engine/rules";
 import { firstParagraph } from "../engine/wiki";
 import { type Category, type GameEvent, type GameResult, type GuessEvent, type QuestionEvent, type Side, type Transcript, type Usage, addUsage, emptyUsage } from "../engine/types";
-import type { GameMode, NoteEvent, PauseReason, StreamEvent } from "./events";
+import type { GameMode, PauseReason, StreamEvent } from "./events";
 import type { ReportSource } from "./feedback";
 
 type Awaitable<T> = T | Promise<T>;
@@ -66,9 +65,6 @@ export interface RunDeps {
   budget?: Budget;
   callsPerSide: number;
   timeoutMs?: number;
-  // Write a short article note after each answer (site games). Billed and capped like the players' calls.
-  notes?: boolean;
-  noteTimeoutMs?: number;
   // Have the guesser look back on a won or lost game, after the result. Billed like the rest.
   recap?: boolean;
   recapTimeoutMs?: number;
@@ -99,7 +95,6 @@ interface Paused {
   guesser: GuesserSnapshot;
   answerer: AnswererSnapshot;
   judge: Usage;
-  notes?: Usage;
 }
 
 // Persisted across turns of an interactive human-guesser game.
@@ -159,7 +154,7 @@ function sanitizeLiveQuestion(e: QuestionEvent): QuestionEvent {
   };
 }
 
-type CallSide = Side | "notes" | "recap";
+type CallSide = Side | "recap";
 interface CallHooks {
   retrying?: (side: CallSide, r: RetryInfo) => void;
   // A call that had to be retried got through.
@@ -216,7 +211,6 @@ function pauseReason(config: GameConfig, e: unknown, timedOut = false): PauseRea
 }
 
 const isMove = (e: StreamEvent): e is Extract<GameEvent, { turn: number }> => e.type === "question" || e.type === "guess";
-const isNote = (e: StreamEvent): e is NoteEvent => e.type === "note";
 type Recapper = (r: GameResult) => Promise<{ text: string | null; usage?: Usage }>;
 // The stream ends after the result, or after the recap when one is coming.
 const isEnd = (e: StreamEvent | undefined) => (e?.type === "result" && !e.recap) || e?.type === "recap";
@@ -294,7 +288,7 @@ export class GameRun {
     const gaveUp = result.guesser === "human" && result.outcome === "forfeit" && result.reason === "gave up";
     if ((result.outcome === "error" || result.outcome === "forfeit") && !gaveUp)
       console.error("game ended", { game: config.id, outcome: result.outcome, forfeitBy: result.forfeitBy, turn: result.turnsUsed, guesser: config.guesser, answerer: config.answerer, reason: result.reason });
-    result = this.withNotes(this.redact(config, result));
+    result = this.redact(config, result);
     const recapping = !!recap && wantsRecap(result);
     this.emit({ type: "result", result, ...(recapping ? { recap: "pending" as const } : {}) });
     await Promise.all(this.writes);
@@ -356,7 +350,6 @@ export class GameRun {
         const result = await session.play();
         await this.finish(config, result, session.recap, session.transcript());
       } catch (e) {
-        await session.settle();
         const reason = pauseReason(config, e, session.timedOut());
         if (!reason) {
           await this.finish(config, this.abandoned(config, `unexpected: ${(e as Error).stack ?? e}`, session.saved()), undefined, session.transcript());
@@ -382,13 +375,6 @@ export class GameRun {
       }
       this.running = false;
     }
-  }
-
-  // Notes arrive after their answers, so they're put on the result's turns at the end.
-  private withNotes(r: GameResult): GameResult {
-    const notes = new Map(this.events.filter(isNote).map((n) => [n.turn, n.text]));
-    if (!notes.size) return r;
-    return { ...r, events: r.events.map((e) => (e.type === "question" && notes.has(e.turn) ? { ...e, note: notes.get(e.turn) } : e)) };
   }
 
   // Upstream error text (account details, provider bodies, stack traces) stays out
@@ -433,24 +419,6 @@ export class GameRun {
     const guesser = new LlmGuesser(metered("guesser", from?.guesser.usage.calls), config.guesser, signal);
     const answerer = new LlmAnswerer(metered("answerer", from?.answerer.usage.calls), config.answerer, target, article, true, signal);
     const judge = new JevJudge(meteredJev(deps.jev, deps.budget), target, firstParagraph(article));
-    const notesUsage = from?.notes ? structuredClone(from.notes) : emptyUsage();
-    const noteClient = deps.notes ? metered("notes", notesUsage.calls) : null;
-    const inFlight = new Set<Promise<void>>();
-    // Fired after the answer is out; the game never waits on it, only the result does.
-    const requestNote = (e: QuestionEvent) => {
-      if (!noteClient || e.answer === "invalid_question") return;
-      const prior = this.events.filter(isNote).map((n) => n.text);
-      const p = writeNote(noteClient, { question: e.question, answer: e.answer, reason: e.reason, prior }, signal, deps.noteTimeoutMs).then(({ text, usage }) => {
-        if (usage) addUsage(notesUsage, usage);
-        if (text) this.emit({ type: "note", turn: e.turn, text });
-      });
-      inFlight.add(p);
-      void p.finally(() => inFlight.delete(p));
-    };
-    const settle = async () => {
-      while (inFlight.size) await Promise.all(inFlight);
-    };
-    const withNotesUsage = <T extends object>(u: T) => (noteClient ? { ...u, notes: notesUsage } : u);
     if (from) {
       guesser.restore(from.guesser);
       answerer.restore(from.answerer);
@@ -467,8 +435,7 @@ export class GameRun {
       timedOut: () => signal.aborted,
       // The last checkpoint, with usage as of now so calls since then still count.
       saved: () =>
-        checkpoint && withNotesUsage({ ...checkpoint, guesser: { ...checkpoint.guesser, usage: guesser.usage }, answerer: { ...checkpoint.answerer, usage: answerer.usage }, judge: judge.usage }),
-      settle,
+        checkpoint && { ...checkpoint, guesser: { ...checkpoint.guesser, usage: guesser.usage }, answerer: { ...checkpoint.answerer, usage: answerer.usage }, judge: judge.usage },
       play: async () => {
         if (!from)
           this.emit({
@@ -480,7 +447,7 @@ export class GameRun {
             guesser: config.guesser,
             answerer: config.answerer,
           });
-        const result = await play({
+        return play({
           id: config.id,
           target,
           guesser: { next: (input, onNudge) => (thinking("guesser"), guesser.next(input, onNudge)) },
@@ -489,10 +456,7 @@ export class GameRun {
           guesserModel: config.guesser,
           answererModel: config.answerer,
           revealCategory: config.revealCategory,
-          onEvent: (e) => {
-            this.emit(e);
-            if (e.type === "question") requestNote(e);
-          },
+          onEvent: (e) => this.emit(e),
           usage: () => ({ guesser: guesser.usage, answerer: answerer.usage, judge: judge.usage }),
           pauseOn: (e) => pauseReason(config, e, signal.aborted) !== null,
           from: from?.play,
@@ -500,8 +464,6 @@ export class GameRun {
             checkpoint = { play: p, guesser: guesser.snapshot(), answerer: answerer.snapshot(), judge: structuredClone(judge.usage) };
           },
         });
-        await settle();
-        return { ...result, usage: withNotesUsage(result.usage) };
       },
     };
   }
@@ -519,7 +481,7 @@ export class GameRun {
       reason,
       turnsUsed: events.filter((e) => e.type !== "nudge").length,
       events,
-      usage: saved ? { guesser: saved.guesser.usage, answerer: saved.answerer.usage, judge: saved.judge, ...(saved.notes ? { notes: saved.notes } : {}) } : { guesser: emptyUsage(), answerer: emptyUsage(), judge: emptyUsage() },
+      usage: saved ? { guesser: saved.guesser.usage, answerer: saved.answerer.usage, judge: saved.judge } : { guesser: emptyUsage(), answerer: emptyUsage(), judge: emptyUsage() },
       durationMs: 0,
       startedAt: saved ? new Date(saved.play.startedAt).toISOString() : now,
     };

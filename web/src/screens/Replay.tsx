@@ -33,7 +33,8 @@ export function Replay({ path }: { path: string }) {
   }, [shown]);
 
   if (!game) return <Thinking />;
-  const turns = turnViews(events.slice(0, shown));
+  // Keep answerer explanations hidden until the secret is revealed at the end.
+  const turns = turnViews(events.slice(0, shown), { hideNotes: !done });
   const won = done && game.outcome === "won";
   const end = endLabel(game);
 

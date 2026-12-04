@@ -29,14 +29,6 @@ export interface ThinkingEvent {
   text?: string;
 }
 
-// A short line from the article about the answer on `turn`, sent once it's
-// written, after the answer. Some answers get none.
-export interface NoteEvent {
-  type: "note";
-  turn: number;
-  text: string;
-}
-
 // The stream closes after this, unless `recap` is "pending": then a recap
 // event follows and closes it.
 export interface ResultEvent {
@@ -78,7 +70,7 @@ export interface ResumedEvent {
   type: "resumed";
 }
 
-export type StreamEvent = StartEvent | ThinkingEvent | RetryingEvent | GameEvent | PausedEvent | ResumedEvent | NoteEvent | ResultEvent | RecapEvent;
+export type StreamEvent = StartEvent | ThinkingEvent | RetryingEvent | GameEvent | PausedEvent | ResumedEvent | ResultEvent | RecapEvent;
 
 // POST /api/games
 export type StartGameRequest =

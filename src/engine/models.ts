@@ -183,6 +183,3 @@ export function calculateCost(pricing: ModelPricing, tokens: TokenCounts): numbe
   const mult = tokens.flex ? (pricing.flexMultiplier ?? 1) : 1;
   return base * mult;
 }
-
-// Writes the short article notes beside answers on the site (src/engine/notes.ts). Not a player.
-export const NOTE_MODEL = "google/gemini-3.8-flash"; // Flash Lite copied earlier notes instead of returning nothing

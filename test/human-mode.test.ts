@@ -154,7 +154,6 @@ function harness(opts: {
       jev,
       budget: config.payer.kind === "free" ? caps : undefined,
       callsPerSide: 45,
-      notes: false,
       recap: false,
     };
   };

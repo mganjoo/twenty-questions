@@ -63,8 +63,6 @@ export function watchReducer(s: WatchState, e: WatchAction): WatchState {
       return { ...s, recapPending: false, result: s.result && e.text ? { ...s.result, recap: e.text } : s.result };
     case "nudge":
       return { ...s, retrying: null };
-    case "note":
-      return { ...s, events: s.events.map((q) => (q.type === "question" && q.turn === e.turn ? { ...q, note: e.text } : q)) };
     default: {
       // Idempotent by turn so optimistic/POST turn responses and SSE events never duplicate a move.
       const dup = s.events.some((ev) => ev.type !== "nudge" && ev.turn === e.turn);
@@ -82,17 +80,14 @@ export interface TurnView {
   answer: Answer | "correct" | "wrong" | null;
   pending?: "question" | "answer";
   thinking?: string;
-  // A short line from the article about the answer, from a separate model.
+  // The answerer's explanation from the article (citations stripped), or a legacy archived note.
   note?: string;
   // The pending side's model call is being tried again.
   retrying?: boolean;
 }
 
 export interface TurnViewOptions {
-  // Human games don't generate separate article notes; once finished, surface
-  // the answerer's own explanation (with [L...] line markers stripped).
-  revealReason?: boolean;
-  // Keep live human turns strictly free of notes/reasons so the secret never leaks.
+  // Keep turns free of answerer reasoning while the secret is concealed (live You games, in-progress Replays).
   hideNotes?: boolean;
 }
 
@@ -103,7 +98,7 @@ export function turnViews(events: GameEvent[], opts?: TurnViewOptions): TurnView
     const note =
       e.type !== "question" || opts?.hideNotes
         ? undefined
-        : e.note || (opts?.revealReason && e.reason ? stripCites(e.reason) : "") || undefined;
+        : (e.reason ? stripCites(e.reason) : "") || e.note || undefined;
     out.push(
       e.type === "question"
         ? { turn: e.turn, kind: "question", text: e.question, answer: e.answer, thinking: e.guesserReasoning, note }
@@ -117,7 +112,7 @@ export function turnViews(events: GameEvent[], opts?: TurnViewOptions): TurnView
 // In You vs AI mode, never show an AI guesser-thinking bubble while waiting for the human.
 export function liveTurns(s: WatchState, over: boolean, pending?: Asked | null): TurnView[] {
   const isHuman = s.start?.mode === "human" || s.start?.guesser === "human" || s.result?.guesser === "human";
-  const turns = turnViews(s.events, isHuman ? { revealReason: over, hideNotes: !over } : undefined);
+  const turns = turnViews(s.events, isHuman && !over ? { hideNotes: true } : undefined);
   if (over) return turns;
   const inFlight = s.asked ?? (pending && !turns.some((t) => t.turn === pending.turn) ? pending : null);
   if (inFlight) turns.push({ ...inFlight, answer: null, pending: s.paused ? undefined : "answer", ...(s.retrying === "answerer" && !s.paused ? { retrying: true } : {}) });

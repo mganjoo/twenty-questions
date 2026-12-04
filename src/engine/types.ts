@@ -48,8 +48,7 @@ export interface QuestionEvent {
   cited: number[];
   citedUnseen: number[];
   guesserReasoning?: string;
-  // A short line from the article for viewers, written by a separate model
-  // after the answer went out (src/engine/notes.ts). Site games only.
+  // Legacy article note from archived games created before reasoning was shown directly.
   note?: string;
 }
 
@@ -84,7 +83,7 @@ export interface GameResult {
   reason?: string;
   turnsUsed: number;
   events: GameEvent[];
-  // `notes` (article notes) and `recap` (the guesser's look-back) are site-game extras.
+  // `recap` (the guesser's look-back) is a site-game extra; `notes` is legacy from archived games.
   usage: Record<Side | "judge", Usage> & { notes?: Usage; recap?: Usage };
   durationMs: number;
   startedAt: string;

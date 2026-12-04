@@ -419,10 +419,10 @@ describe("reports", () => {
 describe("reportSnapshot", () => {
   const g = { title: "T", revid: 1, guesser: "g", answerer: "a" };
   const q = { type: "question", turn: 3, question: "Q?", answer: "no", reason: "R", rejectedReplies: [], commands: [], cited: [], citedUnseen: [] } as const;
-  it("takes a live game's note from its note event", () => {
-    expect(reportSnapshot({ ...g, events: [q, { type: "note", turn: 3, text: "N" }] }, 3)?.turn).toEqual({ turn: 3, kind: "question", question: "Q?", answer: "no", reason: "R", note: "N" });
+  it("keeps the answerer's reason on a question turn", () => {
+    expect(reportSnapshot({ ...g, events: [q] }, 3)?.turn).toEqual({ turn: 3, kind: "question", question: "Q?", answer: "no", reason: "R" });
   });
-  it("takes an archived game's note from the question", () => {
+  it("takes an archived game's legacy note from the question", () => {
     expect(reportSnapshot({ ...g, events: [{ ...q, note: "M" }] }, 3)?.turn?.note).toBe("M");
   });
   it("is null for a turn that wasn't answered", () => {

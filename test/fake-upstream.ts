@@ -12,7 +12,6 @@
 
 export type KeyStatus = "ok" | "invalid" | "out_of_credit";
 
-import { NOTE_MODEL } from "../src/engine/models";
 import { RECAP_SYSTEM } from "../src/engine/recap";
 
 interface IssuedKey {
@@ -62,7 +61,7 @@ export class FakeUpstream {
     if (req.method === "POST" && path.endsWith("/openai/responses")) return this.openai(key, await req.json());
     if (req.method === "POST" && path.endsWith("/anthropic/messages")) return this.anthropic(req.headers.get("x-api-key") ?? "", await req.json());
     const googleMatch = req.method === "POST" ? path.match(/\/google\/models\/([^/]+):generateContent$/) : null;
-    if (googleMatch) return this.google(req.headers.get("x-goog-api-key") ?? "", decodeURIComponent(googleMatch[1]!), await req.json());
+    if (googleMatch) return this.google(req.headers.get("x-goog-api-key") ?? "", await req.json());
     if (req.method === "POST" && path.endsWith("/jev/v1/systemone")) return this.jev(await req.json());
     return new Response("not found", { status: 404 });
   }
@@ -123,10 +122,6 @@ export class FakeUpstream {
           : { role: "assistant", content: null, tool_calls: [{ id, type: "function", function: { name: "make_guess", arguments: JSON.stringify({ guess: this.guess }) } }] };
     } else if ((body.messages[0] as { content?: unknown })?.content === RECAP_SYSTEM) {
       message = { role: "assistant", content: "Asking about Europe first paid off. A few questions in, a capital city was the safe bet, and the first guess landed." };
-    } else if (body.model === NOTE_MODEL && !body.tools) {
-      // Article notes (the answerer can be the same model, but it has a bash tool): one on odd questions, none on even ones.
-      const asked = JSON.stringify(body.messages.at(-1) ?? "").match(/question (\d+)/)?.[1];
-      message = { role: "assistant", content: Number(asked) % 2 ? `A fact for question ${asked}.` : "" };
     } else {
       message = { role: "assistant", content: "Yes\nThe article says so [L1]." };
     }
@@ -194,7 +189,6 @@ export class FakeUpstream {
 
   private google(
     key: string,
-    model: string,
     body: {
       systemInstruction?: { parts?: Array<{ text?: string }> };
       contents?: Array<{ role?: string; parts?: Array<Record<string, unknown>> }>;
@@ -231,15 +225,10 @@ export class FakeUpstream {
       });
     }
     const sysText = (body.systemInstruction?.parts ?? []).map((p) => p.text ?? "").join("\n\n");
-    let text: string;
-    if (sysText === RECAP_SYSTEM) {
-      text = "Asking about Europe first paid off. A few questions in, a capital city was the safe bet, and the first guess landed.";
-    } else if (model === "gemini-3.8-flash" && !body.tools?.length) {
-      const asked = JSON.stringify(body.contents?.at(-1) ?? "").match(/question (\d+)/)?.[1];
-      text = Number(asked) % 2 ? `A fact for question ${asked}.` : "";
-    } else {
-      text = "Yes\nThe article says so [L1].";
-    }
+    const text =
+      sysText === RECAP_SYSTEM
+        ? "Asking about Europe first paid off. A few questions in, a capital city was the safe bet, and the first guess landed."
+        : "Yes\nThe article says so [L1].";
     return Response.json({
       candidates: [{ content: { role: "model", parts: [{ text }] }, finishReason: "STOP" }],
       usageMetadata,

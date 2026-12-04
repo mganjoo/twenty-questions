@@ -2,7 +2,7 @@ import { AnthropicClient } from "../engine/anthropic";
 import type { ChatClient } from "../engine/chat";
 import { GoogleClient } from "../engine/google";
 import { TypeSafeJev } from "../engine/jev";
-import { FREE_ROUTES, NOTE_MODEL, type Provider } from "../engine/models";
+import { FREE_ROUTES, type Provider } from "../engine/models";
 import { OpenAIClient } from "../engine/openai";
 import { OpenRouterClient } from "../engine/openrouter";
 import { type RouteTable, RoutingChatClient } from "../engine/router";
@@ -64,7 +64,7 @@ export function depsFor(
       patienceMs: 120_000,
       fetch: opts.fetch,
     });
-    return { chat, jev: jevFor(env, opts.fetch), budget: undefined, callsPerSide: DEFAULT_LIMITS.callsPerGame, notes: !isHuman, recap: !isHuman };
+    return { chat, jev: jevFor(env, opts.fetch), budget: undefined, callsPerSide: DEFAULT_LIMITS.callsPerGame, recap: !isHuman };
   }
 
   const clients: Partial<Record<Provider, ChatClient>> = {};
@@ -103,7 +103,7 @@ export function depsFor(
     });
   }
   const chat = new RoutingChatClient(opts.routes ?? FREE_ROUTES, clients);
-  chat.assertReady(isHuman ? [config.answerer] : [config.guesser, config.answerer, NOTE_MODEL]);
+  chat.assertReady(isHuman ? [config.answerer] : [config.guesser, config.answerer]);
   const budget = env.CAPS.getByName("global");
-  return { chat, jev: jevFor(env, opts.fetch), budget, callsPerSide: DEFAULT_LIMITS.callsPerGame, notes: !isHuman, recap: !isHuman };
+  return { chat, jev: jevFor(env, opts.fetch), budget, callsPerSide: DEFAULT_LIMITS.callsPerGame, recap: !isHuman };
 }

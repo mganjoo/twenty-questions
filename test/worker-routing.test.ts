@@ -98,13 +98,14 @@ describe("Worker depsFor routing", () => {
     expect(result).toMatchObject({ outcome: "won", turnsUsed: 4 });
     // 4 guesser turns + 1 recap go to OpenAI direct.
     expect(fake.openaiKeys).toEqual(["site-oa-key", "site-oa-key", "site-oa-key", "site-oa-key", "site-oa-key"]);
-    // Answerer (3 turns) + notes (3 calls) go to OpenRouter with site key.
-    expect(fake.chatKeys.length).toBeGreaterThanOrEqual(3);
+    // Answerer (3 turns) goes to OpenRouter with site key (zero note-model calls).
+    expect(fake.chatKeys).toHaveLength(3);
     expect(fake.chatKeys.every((k) => k === "site-or-key")).toBe(true);
     expect(fake.anthropicKeys).toEqual([]);
+    expect(result.usage.notes).toBeUndefined();
 
-    // CapsStore (budget) is billed via usage.cost across guesser, answerer, judge, notes, and recap.
-    const billed = gameCost(result) + (result.usage.notes?.cost ?? 0) + (result.usage.recap?.cost ?? 0);
+    // CapsStore (budget) is billed via usage.cost across guesser, answerer, judge, and recap.
+    const billed = gameCost(result) + (result.usage.recap?.cost ?? 0);
     expect(result.usage.guesser.cost).toBeCloseTo(0.012, 8);
     expect(result.usage.recap?.cost).toBeCloseTo(0.003, 8);
     expect(caps.snapshot().spent).toBeCloseTo(billed, 8);
@@ -132,9 +133,11 @@ describe("Worker depsFor routing", () => {
     const result = (await run.result())!;
     expect(result).toMatchObject({ outcome: "won", turnsUsed: 4 });
     expect(fake.anthropicKeys).toEqual(["site-an-key", "site-an-key", "site-an-key", "site-an-key", "site-an-key"]);
+    expect(fake.chatKeys).toHaveLength(3);
     expect(fake.chatKeys.every((k) => k === "site-or-key")).toBe(true);
     expect(fake.openaiKeys).toEqual([]);
-    const billed = gameCost(result) + (result.usage.notes?.cost ?? 0) + (result.usage.recap?.cost ?? 0);
+    expect(result.usage.notes).toBeUndefined();
+    const billed = gameCost(result) + (result.usage.recap?.cost ?? 0);
     expect(result.usage.guesser.cost).toBeCloseTo(0.024, 8);
     expect(result.usage.recap?.cost).toBeCloseTo(0.006, 8);
     expect(caps.snapshot().spent).toBeCloseTo(billed, 8);
@@ -155,20 +158,19 @@ describe("Worker depsFor routing", () => {
 
     const result = (await run.result())!;
     expect(result).toMatchObject({ outcome: "won", turnsUsed: 4 });
-    // 4 guesser turns + 3 answerer turns + 3 notes calls + 1 recap = 11 direct Google calls.
-    expect(fake.googleKeys).toHaveLength(11);
+    // 4 guesser turns + 3 answerer turns + 1 recap = 8 direct Google calls (zero note-model calls).
+    expect(fake.googleKeys).toHaveLength(8);
     expect(fake.googleKeys.every((k) => k === "site-gg-key")).toBe(true);
     expect(fake.chatKeys).toEqual([]);
     expect(fake.openaiKeys).toEqual([]);
     expect(fake.anthropicKeys).toEqual([]);
     // Guesser (Hydrogen): 4 * ((1000*1.5 + 100*7.5)/1e6) = 4 * 0.00225 = 0.009
     // Answerer (Flash): 3 * ((1000*0.75 + 100*3.75)/1e6) = 3 * 0.001125 = 0.003375
-    // Notes (Flash): 3 * 0.001125 = 0.003375
     // Recap (Hydrogen): 1 * 0.00225 = 0.00225
-    const billed = gameCost(result) + (result.usage.notes?.cost ?? 0) + (result.usage.recap?.cost ?? 0);
+    const billed = gameCost(result) + (result.usage.recap?.cost ?? 0);
     expect(result.usage.guesser.cost).toBeCloseTo(0.009, 8);
     expect(result.usage.answerer.cost).toBeCloseTo(0.003375, 8);
-    expect(result.usage.notes?.cost).toBeCloseTo(0.003375, 8);
+    expect(result.usage.notes).toBeUndefined();
     expect(result.usage.recap?.cost).toBeCloseTo(0.00225, 8);
     expect(caps.snapshot().spent).toBeCloseTo(billed, 8);
   });
