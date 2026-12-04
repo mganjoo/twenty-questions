@@ -410,6 +410,11 @@ select.chip option { color: #000; }
   font-weight: 600;
   color: rgba(208, 210, 238, 0.84);
   letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+@media (max-width: 360px) {
+  .mode-row { gap: 8px; }
+  .mode-toggle .mode-btn { min-width: 52px; padding: 0 12px; } /* beats the 640px rule below */
 }
 .mode-toggle {
   display: inline-flex;

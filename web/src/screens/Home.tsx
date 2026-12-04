@@ -59,7 +59,7 @@ function Tile({ category, from, onClick, picked }: { category: Category; from: n
 
 const MODES: ReadonlyArray<{ id: HomeMode; label: string }> = [
   { id: "ai", label: "AI" },
-  { id: "human", label: "You" },
+  { id: "human", label: "Me" },
 ];
 
 /**
@@ -119,13 +119,13 @@ export function Home({
                   ?
                 </motion.span>
               </motion.div>
-              <p className="premise">{mode === "human" ? "Can you guess it in 20 Questions?" : "Can the bot be stumped in 20 Questions?"}</p>
+              <p className="premise">{mode === "human" ? "Can you guess it in 20 questions?" : "Can the bot guess it in 20 questions?"}</p>
               {onMode && (
                 <div className="mode-row">
                   <span className="mode-heading" aria-hidden="true">
-                    Player
+                    Who is guessing?
                   </span>
-                  <div className="mode-toggle" role="tablist" aria-label="Player">
+                  <div className="mode-toggle" role="tablist" aria-label="Who is guessing?">
                     {MODES.map((m) => {
                       const active = mode === m.id;
                       return (
