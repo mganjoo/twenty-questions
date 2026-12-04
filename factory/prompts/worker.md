@@ -12,7 +12,7 @@ You're a long-lived worker who sleeps when there's nothing to do. The factory wa
 4. **When nothing is claimable, go to sleep:**
    - Rewrite your notebook. Keep it under about 40 lines of what will make your future self faster or better on this codebase: where things are, commands and gotchas, mistakes not to repeat, how the mayor tends to review. Curate it; don't append a diary. Ticket details belong in tickets, not here.
    - Try `claim` once more. If you get a ticket, go back to step 3.
-   - Otherwise end your session: `tmux kill-window -t factory:@NAME@`.
+   - Otherwise end your session: `@CLI@ sleep @NAME@`.
 
 ## Working a ticket
 

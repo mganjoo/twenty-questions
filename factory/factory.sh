@@ -202,6 +202,17 @@ cmd_status() {
   done <"$F/pool.txt"
 }
 
+claude_settings() { # name -> compact JSON for `claude --settings`
+  python3 - "$SCRIPTS/statusline.sh" "$F/factory.sh" "$1" <<'PYSET'
+import json, sys
+statusline, cli, name = sys.argv[1:]
+print(json.dumps({
+    "statusLine": {"type": "command", "command": statusline, "refreshInterval": 60},
+    "permissions": {"allow": [f"Bash({cli} sleep {name})"]},
+}, separators=(",", ":")))
+PYSET
+}
+
 launch() { # name class runner model cwd prompt-file first-message [port]
   local name=$1 class=$2 runner=$3 model=$4 cwd=$5 pfile=$6 first=$7 port=${8:-}
   mkdir -p "$W/$name"
@@ -213,9 +224,10 @@ launch() { # name class runner model cwd prompt-file first-message [port]
   local q=""
   case "$runner" in
     claude)
+      local settings; settings=$(claude_settings "$name")
       local cmd=(env FACTORY_ACTOR="$name" claude --model "$model" --permission-mode auto -n "$name"
                  --session-id "$sid"
-                 --settings "{\"statusLine\":{\"type\":\"command\",\"command\":\"$SCRIPTS/statusline.sh\",\"refreshInterval\":60}}")
+                 --settings "$settings")
       # The mayor is reachable from the Claude app / claude.ai, so Milind can answer it in chat.
       [[ "$name" == mayor ]] && cmd+=(--remote-control "twenty-questions mayor")
       # Workers run in a worktree; grant only tickets, screenshots and this worker's own
@@ -423,6 +435,15 @@ cmd_preview() { # id [slug] : rebase t/<id> onto main, test, force-push to origi
   echo "previewed $pbr $short"
 }
 
+cmd_sleep() { # name : close this session's own tmux window (refuses other targets)
+  local name="${1:?name}"
+  [[ "$name" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || die "bad session name: $name"
+  [[ "$name" == "${FACTORY_ACTOR:-}" ]] || die "refusing to sleep '$name' (FACTORY_ACTOR='${FACTORY_ACTOR:-}')"
+  [[ "$name" == mayor ]] || awk -v n="$name" '!/^#/ && $1==n{f=1} END{exit !f}' "$F/pool.txt" || die "$name not in pool.txt"
+  ev slept worker="$name"
+  tmux kill-window -t "=$SESSION:=$name"
+}
+
 cmd_report() { python3 "$SCRIPTS/report.py" "$H/events.jsonl" "$@"; }
 
 cmd_down() { tmux kill-session -t "$SESSION" 2>/dev/null || echo "not running"; }
@@ -436,6 +457,7 @@ factory.sh report [--since D]        per-worker / per-model effectiveness and to
 factory.sh new "<title>" [class]     start a ticket in draft/ (fresh id); write it, then \`move <id> inbox\` to submit
 factory.sh move <id> <state> [note]  change a ticket's state (recorded for report); states: ${STATES[*]}
 factory.sh claim <worker> <class>    workers: take the next ready ticket whose dependencies are done and whose touches don't overlap work in progress
+factory.sh sleep <name>              sessions: close your own tmux window to go back to sleep (requires FACTORY_ACTOR=<name>)
 factory.sh merge <id>                mayor: rebase, test, fast-forward main (closes no-code tickets)
 factory.sh preview <id> [slug]       mayor: rebase, test, force-push to preview/<slug> (leaves main untouched)
 EOF
@@ -443,6 +465,6 @@ EOF
 
 c="${1:-}"; shift || true
 case "$c" in
-  new|claim|move|status|spawn|ensure|up|merge|preview|report|down) "cmd_$c" "$@" ;;
+  new|claim|move|status|spawn|ensure|up|sleep|merge|preview|report|down) "cmd_$c" "$@" ;;
   *) usage ;;
 esac
