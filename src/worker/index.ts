@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { type AccessCache, hasSuspiciousPath, resolveDebugAccess } from "../auth/access";
 import { Sealer } from "../auth/seal";
 import type { AuthDeps } from "../auth/session";
-import { type ClaimGameOptions, SplitCaps } from "../relay/caps";
+import { type ClaimGameOptions, SplitCaps, type UnavailableReason } from "../relay/caps";
 import { handleApi, isConnectEnabled } from "../relay/handler";
 import { D1Archive } from "../server/archive";
 import { depsFor, devUpstream, isLocal, jevFor, openrouterBase } from "../server/deps";
@@ -97,6 +97,12 @@ export class CapsStore extends DurableObject<Env> {
   }
   modelBudgetLeft(model: string) {
     return this.caps.modelBudgetLeft(model);
+  }
+  modelUsable(model: string) {
+    return this.caps.modelUsable(model);
+  }
+  markModelUnavailable(model: string, reason: UnavailableReason) {
+    return this.caps.markModelUnavailable(model, reason);
   }
   pickAnswererModel() {
     return this.caps.pickAnswererModel();

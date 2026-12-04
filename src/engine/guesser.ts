@@ -1,6 +1,6 @@
-import { MALFORMED_CALL, MAX_NUDGES, MAX_TURNS, NUDGE } from "./rules";
+import { ANSWER_TEXT, MALFORMED_CALL, MAX_NUDGES, MAX_TURNS, NUDGE } from "./rules";
 import { type ChatClient, type Message, ModelError, type ReasoningEffort, type Tool } from "./chat";
-import { emptyUsage, addUsage, type NudgeEvent, type Usage } from "./types";
+import { emptyUsage, addUsage, type GameEvent, type NudgeEvent, type Usage } from "./types";
 
 export type GuesserAction =
   | { kind: "question"; text: string; reasoning?: string }
@@ -58,6 +58,18 @@ export function remainingNote(turn: number): string {
   return ` (${left} turns left.)`;
 }
 
+// What a guesser taking over a game mid-way is told: the game so far as plain
+// text, so no other vendor's reasoning blocks or tool-call ids reach it.
+export function handoffBrief(category: string | null, events: readonly GameEvent[]): string {
+  const lines: string[] = [];
+  for (const e of events) {
+    if (e.type === "question") lines.push(`${e.turn}. Q: ${e.question} -> ${ANSWER_TEXT[e.answer]}.`);
+    else if (e.type === "guess") lines.push(`${e.turn}. Guess: ${e.guess} -> ${e.correct ? "Yes, that's it." : "No, that's not it."}`);
+  }
+  if (!lines.length) return openingMessage(category);
+  return `${openingMessage(category)}\n\nThe game so far:\n${lines.join("\n")}\n\nYour move.${remainingNote(lines.length)}`;
+}
+
 function parseArgs(raw: string): Record<string, unknown> {
   try {
     return JSON.parse(raw || "{}");
@@ -83,6 +95,12 @@ export class LlmGuesser implements Guesser {
 
   restore(s: GuesserSnapshot): this {
     ({ usage: this.usage, messages: this.messages, pendingCallId: this.pendingCallId } = structuredClone(s));
+    return this;
+  }
+
+  // Carries on another guesser's usage; the game so far goes in as handoffBrief.
+  carryOver(from: Pick<GuesserSnapshot, "usage">): this {
+    this.usage = structuredClone(from.usage);
     return this;
   }
 

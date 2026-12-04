@@ -5,11 +5,13 @@ import { describe, expect, it } from "vitest";
 import { pendingJobs, runJobs, type Job } from "../src/bench/runner";
 import { gameId, type StoredTarget } from "../src/bench/store";
 import type { JevClient } from "../src/engine/jev";
-import type { ChatClient, ChatRequest, ChatResponse } from "../src/engine/chat";
+import { type ChatClient, type ChatRequest, type ChatResponse, KeyError, ModelError, UnavailableError } from "../src/engine/chat";
+import { ANSWERER_TIERS, GUESSER_TIERS } from "../src/engine/models";
 import { emptyUsage, type GameResult } from "../src/engine/types";
 import { Caps } from "../src/relay/caps";
 import type { StreamEvent } from "../src/server/events";
-import { type GameConfig, GameRun, hashPlayToken } from "../src/server/runner";
+import { type GameConfig, GameRun, type RunDeps, hashPlayToken } from "../src/server/runner";
+import type { Transcript } from "../src/engine/types";
 import { MemoryStore, ScriptedClient, reply, toolCall } from "./helpers";
 
 const jev: JevClient = {
@@ -311,6 +313,207 @@ describe("GameRun", () => {
     expect(t3.ok).toBe(true);
     expect(humanChat.requests).toHaveLength(4);
     expect(caps.snapshot().spentByModel?.["google/gemini-4-hydrogen"]).toBeCloseTo(0.004, 6);
+  });
+});
+
+// Scripts replies per role and model, so a role can move to a model the other role also uses.
+type Step = ChatResponse | Error;
+class RoleClient implements ChatClient {
+  readonly requests: Array<ChatRequest & { role: "guesser" | "answerer" }> = [];
+  constructor(private readonly scripts: Record<string, Step[]>) {}
+  async chat(req: ChatRequest): Promise<ChatResponse> {
+    const role = req.tools?.some((t) => t.function.name === "bash") ? "answerer" : "guesser";
+    this.requests.push({ ...structuredClone(req), role });
+    const next = this.scripts[`${role}:${req.model}`]?.shift();
+    if (!next) throw new Error(`script exhausted for ${role}:${req.model}`);
+    if (next instanceof Error) throw next;
+    return next;
+  }
+  calls(role: "guesser" | "answerer") {
+    return this.requests.filter((r) => r.role === role).map((r) => r.model);
+  }
+}
+
+const HAIKU = "anthropic/claude-haiku-5.5";
+const HYDROGEN = "google/gemini-4-hydrogen";
+const OPUS = "anthropic/claude-opus-5.5";
+const outage = () => new UnavailableError([{ status: "503", body: "overloaded" }]);
+const outOfCredit = () => new KeyError("key_out_of_credit");
+const autoConfig: GameConfig = { ...config, id: "fo", guesser: HYDROGEN, answerer: HAIKU, guesserAuto: true, answererAuto: true };
+
+async function autoGame(overrides: Partial<GameConfig> = {}) {
+  let transcript: Transcript | undefined;
+  const run = new GameRun(new MemoryStore(), {
+    async save(_c, _r, t) {
+      transcript = t;
+    },
+  });
+  await run.init({ ...autoConfig, ...overrides });
+  return { run, transcript: () => transcript };
+}
+
+const freeDeps = (chat: ChatClient, caps: Caps): RunDeps => ({
+  chat,
+  jev,
+  budget: caps,
+  callsPerSide: 45,
+  fallback: { guesser: GUESSER_TIERS, answerer: ANSWERER_TIERS },
+});
+
+describe("mid-game model failover", () => {
+  it("hands the answerer to the next tier on a key error, seeds wrong guesses, keeps usage and transcript, and trips the breaker", async () => {
+    const { run, transcript } = await autoGame();
+    const caps = new Caps();
+    const chat = new RoleClient({
+      [`guesser:${HYDROGEN}`]: [ask("Is it in Europe?"), guess("the Louvre"), ask("Is it tall?"), ask("Is it metal?"), guess("the Eiffel Tower")],
+      [`answerer:${HAIKU}`]: [yes(), outOfCredit()],
+      [`answerer:${HYDROGEN}`]: [yes(), yes()],
+    });
+    await run.run(() => freeDeps(chat, caps));
+
+    const result = await run.result();
+    expect(result).toMatchObject({ outcome: "won", turnsUsed: 5, guesser: HYDROGEN, answerer: HYDROGEN, answererAuto: true });
+    expect(chat.calls("answerer")).toEqual([HAIKU, HAIKU, HYDROGEN, HYDROGEN]);
+    // Only replies that came back are billed: one on Haiku, two on Hydrogen.
+    expect(result!.usage.answerer.calls).toBe(3);
+    expect(caps.snapshot().spentByModel?.[HAIKU]).toBeCloseTo(0.001, 6);
+
+    // The new answerer starts clean, told only about the wrong guess so far.
+    const first = chat.requests.find((r) => r.role === "answerer" && r.model === HYDROGEN)!;
+    expect(first.messages.slice(1)).toEqual([{ role: "user", content: '(The player guessed "the Louvre"; that was wrong.)\nIs it tall?' }]);
+
+    // Every turn stays in the transcript, the failed one included.
+    expect(transcript()!.answerer.turns.map((t) => t.question)).toEqual(["Is it in Europe?", "Is it tall?", "Is it tall?", "Is it metal?"]);
+
+    // New games skip Haiku for the rest of the day.
+    expect(caps.pickAnswererModel()).toBe(HYDROGEN);
+  });
+
+  it("hands over on a content refusal without tripping the breaker", async () => {
+    const { run } = await autoGame();
+    const caps = new Caps();
+    const chat = new RoleClient({
+      [`guesser:${HYDROGEN}`]: [ask("Is it in Europe?"), guess("the Eiffel Tower")],
+      [`answerer:${HAIKU}`]: [new ModelError("refused (content_filter)")],
+      [`answerer:${HYDROGEN}`]: [yes()],
+    });
+    await run.run(() => freeDeps(chat, caps));
+
+    expect(await run.result()).toMatchObject({ outcome: "won", answerer: HYDROGEN });
+    expect(caps.pickAnswererModel()).toBe(HAIKU);
+  });
+
+  it("hands the guesser over with a plain-text recap: no other vendor's reasoning or tool-call ids", async () => {
+    const { run, transcript } = await autoGame();
+    const caps = new Caps();
+    const withReasoning = (r: ChatResponse): ChatResponse => ({
+      ...r,
+      message: { ...r.message, reasoning: "thinking", reasoning_details: [{ type: "reasoning.encrypted", data: "opaque" }] },
+    });
+    const firstAsk = withReasoning(ask("Is it in Europe?"));
+    const chat = new RoleClient({
+      [`guesser:${HYDROGEN}`]: [firstAsk, outage()],
+      [`guesser:${OPUS}`]: [ask("Is it tall?"), guess("the Eiffel Tower")],
+      [`answerer:${HAIKU}`]: [yes(), yes()],
+    });
+    await run.run(() => freeDeps(chat, caps));
+
+    const result = await run.result();
+    expect(result).toMatchObject({ outcome: "won", turnsUsed: 3, guesser: OPUS, answerer: HAIKU });
+    expect(chat.calls("guesser")).toEqual([HYDROGEN, HYDROGEN, OPUS, OPUS]);
+    expect(result!.usage.guesser.calls).toBe(3);
+
+    const handoff = chat.requests.find((r) => r.role === "guesser" && r.model === OPUS)!;
+    expect(handoff.messages).toHaveLength(2);
+    expect(handoff.messages[0]!.role).toBe("system");
+    expect(handoff.messages[1]).toEqual({
+      role: "user",
+      content: "I'm thinking of something in the category: place. Start asking. You have 20 turns.\n\nThe game so far:\n1. Q: Is it in Europe? -> Yes.\n\nYour move. (19 turns left.)",
+    });
+    const sent = JSON.stringify(chat.requests.filter((r) => r.model === OPUS).map((r) => r.messages));
+    expect(sent).not.toContain("reasoning");
+    expect(sent).not.toContain("opaque");
+    expect(sent).not.toContain(`"${firstAsk.message.tool_calls![0]!.id}"`);
+
+    // The transcript keeps the first guesser's messages ahead of the new one's.
+    const g = transcript()!.guesser;
+    expect(g.filter((m) => m.role === "system")).toHaveLength(2);
+    expect(JSON.stringify(g)).toContain("opaque");
+
+    // Hydrogen sits out a cooldown, so the next game starts on Opus.
+    expect(caps.pickGuesserModel()).toBe(OPUS);
+  });
+
+  it("ends as an error once every model in the role's list has failed the same turn", async () => {
+    const { run } = await autoGame();
+    const caps = new Caps();
+    const chat = new RoleClient({
+      [`guesser:${HYDROGEN}`]: [ask("Is it in Europe?")],
+      [`answerer:${HAIKU}`]: [outOfCredit()],
+      [`answerer:${HYDROGEN}`]: [outOfCredit()],
+    });
+    await run.run(() => freeDeps(chat, caps));
+
+    expect(await run.result()).toMatchObject({ outcome: "error", reason: "no answerer model left to fall back to", turnsUsed: 1 });
+    expect(chat.calls("answerer")).toEqual([HAIKU, HYDROGEN]);
+    expect(caps.pickAnswererModel()).toBeNull();
+  });
+
+  it("skips fallbacks the breaker has already tripped", async () => {
+    const { run } = await autoGame();
+    const caps = new Caps();
+    caps.markModelUnavailable(OPUS, "outage");
+    const chat = new RoleClient({
+      [`guesser:${HYDROGEN}`]: [outage()],
+      [`guesser:${HAIKU}`]: [guess("the Eiffel Tower")],
+    });
+    await run.run(() => freeDeps(chat, caps));
+
+    expect(await run.result()).toMatchObject({ outcome: "won", guesser: HAIKU });
+    expect(chat.calls("guesser")).toEqual([HYDROGEN, HAIKU]);
+  });
+
+  it("leaves roles the player picked alone", async () => {
+    const { run } = await autoGame({ guesserAuto: false, answererAuto: false });
+    const caps = new Caps();
+    const chat = new RoleClient({
+      [`guesser:${HYDROGEN}`]: [ask("Is it in Europe?")],
+      [`answerer:${HAIKU}`]: [outOfCredit()],
+    });
+    await run.run(() => freeDeps(chat, caps));
+
+    expect(await run.result()).toMatchObject({ outcome: "error", answerer: HAIKU });
+    expect(chat.calls("answerer")).toEqual([HAIKU]);
+  });
+
+  it("hands a human game's answerer over mid-game, keeps it there, and reports a clean error when nothing is left", async () => {
+    const token = "tok";
+    const run = new GameRun(new MemoryStore());
+    await run.init({ ...config, id: "h-fo", guesser: "human", answerer: HAIKU, answererAuto: true, mode: "human", playTokenHash: await hashPlayToken(token) });
+    const caps = new Caps();
+    const questionJev: JevClient = {
+      async decide() {
+        return { answers: { is_guess: { type: "noul", noul: 0.05 }, same: { type: "noul", noul: 0.05 } }, usage: { ...emptyUsage(), calls: 1, cost: 0.0001 } };
+      },
+    };
+    const chat = new RoleClient({
+      [`answerer:${HAIKU}`]: [yes(), outOfCredit()],
+      [`answerer:${HYDROGEN}`]: [yes(), yes(), outage()],
+    });
+    const deps = (): RunDeps => ({ ...freeDeps(chat, caps), jev: questionJev });
+
+    expect(await run.playTurn({ text: "Is it in Europe?", playToken: token }, deps)).toMatchObject({ ok: true });
+    expect(await run.playTurn({ text: "Is it tall?", playToken: token }, deps)).toMatchObject({ ok: true, event: { answer: "yes" } });
+    expect(await run.playTurn({ text: "Is it metal?", playToken: token }, deps)).toMatchObject({ ok: true });
+    expect(chat.calls("answerer")).toEqual([HAIKU, HAIKU, HYDROGEN, HYDROGEN]);
+
+    // Hydrogen goes down too and Haiku is out of credit: the turn fails without using it up.
+    const failed = await run.playTurn({ text: "Is it old?", playToken: token }, deps);
+    expect(failed).toEqual({ ok: false, code: "unavailable", message: "Couldn't get an answer right now." });
+    expect(chat.calls("answerer")).toHaveLength(5);
+
+    const gaveUp = await run.giveUp(token);
+    expect(gaveUp).toMatchObject({ ok: true, result: { turnsUsed: 3, answerer: HYDROGEN, usage: { answerer: { calls: 3 } } } });
   });
 });
 

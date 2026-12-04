@@ -9,6 +9,7 @@
 //   POST /control?delay=<ms>                        slow each chat reply down, to watch a game play
 //   POST /control?down=<n>                          chat calls answer 503 from the nth one after this on; 0 brings them back
 //   POST /control?jev=down|up                       Jev answers 500, so a guess ends the game in an error
+//   POST /control?broke=<model>[,<model>]           OpenRouter calls for these models answer 402 (empty = none)
 import { createServer } from "node:http";
 import { FakeUpstream, type KeyStatus } from "./fake-upstream";
 
@@ -18,6 +19,7 @@ let delay = 0;
 // Chat calls until the outage starts, or null when there's none.
 let downIn: number | null = null;
 let jevDown = false;
+let broke = new Set<string>();
 
 createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", `http://localhost:${port}`);
@@ -36,6 +38,8 @@ createServer(async (req, res) => {
     if (down) downIn = Number(down) > 0 ? Number(down) - 1 : null;
     const jev = url.searchParams.get("jev");
     if (jev) jevDown = jev === "down";
+    const b = url.searchParams.get("broke");
+    if (b !== null) broke = new Set(b.split(",").filter(Boolean));
     res.end("ok\n");
     return;
   }
@@ -51,6 +55,17 @@ createServer(async (req, res) => {
     res.writeHead(503, { "Content-Type": "text/plain" });
     res.end("overloaded\n");
     return;
+  }
+  if (broke.size && pathname.endsWith("/chat/completions")) {
+    let model = "";
+    try {
+      model = String(JSON.parse(Buffer.concat(chunks).toString()).model ?? "");
+    } catch {}
+    if (broke.has(model)) {
+      res.writeHead(402, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { code: 402, message: "Insufficient credits" } }));
+      return;
+    }
   }
   if (jevDown && url.pathname.startsWith("/jev")) {
     res.writeHead(500, { "Content-Type": "text/plain" });

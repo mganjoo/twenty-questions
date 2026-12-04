@@ -103,6 +103,16 @@ export class LlmAnswerer implements Answerer {
     return this;
   }
 
+  // Carries on another answerer's game on this one's model: its usage and
+  // transcript, and the wrong guesses so far, but not its conversation, which
+  // may hold another vendor's reasoning and tool-call ids.
+  carryOver(from: Pick<AnswererSnapshot, "usage" | "turns">, wrongGuesses: readonly string[]): this {
+    this.usage = structuredClone(from.usage);
+    this.turns = structuredClone(from.turns ?? []);
+    for (const g of wrongGuesses) this.noteWrongGuess(g);
+    return this;
+  }
+
   private freshBash(): Bash {
     return new Bash({ files: { "/article.md": this.article.endsWith("\n") ? this.article : `${this.article}\n` }, cwd: "/" });
   }

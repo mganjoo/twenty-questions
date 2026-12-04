@@ -105,5 +105,16 @@ export function depsFor(
   const chat = new RoutingChatClient(opts.routes ?? FREE_ROUTES, clients);
   chat.assertReady(isHuman ? [config.answerer] : [config.guesser, config.answerer]);
   const budget = env.CAPS.getByName("global");
-  return { chat, jev: jevFor(env, opts.fetch), budget, callsPerSide: DEFAULT_LIMITS.callsPerGame, recap: !isHuman };
+  // Only models this deploy can actually reach are worth falling back to.
+  const routable = (tiers: readonly string[]) =>
+    tiers.filter((m) => {
+      try {
+        chat.assertReady([m]);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+  const fallback = { guesser: routable(DEFAULT_LIMITS.guesserTiers), answerer: routable(DEFAULT_LIMITS.answererTiers) };
+  return { chat, jev: jevFor(env, opts.fetch), budget, callsPerSide: DEFAULT_LIMITS.callsPerGame, recap: !isHuman, fallback };
 }

@@ -231,4 +231,17 @@ describe("Worker depsFor routing", () => {
     await remoteDeps.chat.chat({ model: baseConfig.guesser, messages: [{ role: "user", content: "hi" }] });
     expect(seenUrls).toEqual(["https://openrouter.ai/api/v1/chat/completions"]);
   });
+
+  it("offers free games only fallback models this deploy can route to, and none to user-key games", () => {
+    const caps = new Caps();
+    const env = makeEnv(caps, { OPENROUTER_API_KEY: undefined, GEMINI_API_KEY: undefined });
+    const config: GameConfig = { ...baseConfig, guesser: "anthropic/claude-opus-5.5", answerer: "anthropic/claude-haiku-5.5" };
+    const deps = depsFor(env, config, undefined, { routes: { anthropic: "anthropic", google: "google" } })!;
+    expect(deps.fallback).toEqual({
+      guesser: ["anthropic/claude-opus-5.5", "anthropic/claude-haiku-5.5"],
+      answerer: ["anthropic/claude-haiku-5.5"],
+    });
+    const user = depsFor(env, { ...config, payer: { kind: "user", owner: "o" } }, "sk-or-v1-x")!;
+    expect(user.fallback).toBeUndefined();
+  });
 });

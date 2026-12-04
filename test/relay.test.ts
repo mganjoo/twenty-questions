@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ACTIVE_GAME_TTL_MS, Caps, type CapsKV, SplitCaps, visitorBucket } from "../src/relay/caps";
+import { ACTIVE_GAME_TTL_MS, Caps, type CapsKV, OUTAGE_COOLDOWN_MS, SplitCaps, visitorBucket } from "../src/relay/caps";
 
 const limits = { dailyBudget: 1, gamesPerVisitor: 2, callsPerGame: 3, judgeCallsPerVisitor: 2, reportsPerVisitor: 2 };
 
@@ -247,5 +247,43 @@ describe("SplitCaps", () => {
     expect(await restarted2.pickAnswererModel()).toBe("anthropic/claude-haiku-5.5");
     expect(await restarted2.pickAiModels()).toEqual({ guesser: "google/gemini-4-hydrogen", answerer: "anthropic/claude-haiku-5.5" });
     expect(await restarted2.status("1.2.3.4")).toEqual({ available: true, gamesLeft: 5, humanAvailable: true, humanGamesLeft: 5 });
+  });
+
+  it("circuit breaker: a key failure skips the model until UTC midnight, an outage for the cooldown, and both survive a restart", async () => {
+    let now = Date.UTC(2026, 10, 27, 20);
+    const kv = new MemoryKV();
+    const caps = new SplitCaps(kv, undefined, () => now);
+
+    await caps.markModelUnavailable("anthropic/claude-haiku-5.5", "key");
+    await caps.markModelUnavailable("google/gemini-4-hydrogen", "outage");
+    expect(await caps.modelUsable("anthropic/claude-haiku-5.5")).toBe(false);
+    // Budget is untouched; only the breaker skips them.
+    expect(await caps.modelBudgetLeft("anthropic/claude-haiku-5.5")).toBe(true);
+
+    const restarted = new SplitCaps(kv, undefined, () => now);
+    // No answerer left at all while both are tripped; Opus still guesses.
+    expect(await restarted.pickAnswererModel()).toBeNull();
+    expect(await restarted.pickGuesserModel()).toBe("anthropic/claude-opus-5.5");
+    expect(await restarted.status("1.2.3.4")).toEqual({ available: false, gamesLeft: 0, humanAvailable: false, humanGamesLeft: 0 });
+    expect(await restarted.claimGame("1.2.3.4", "g", { models: ["google/gemini-4-hydrogen", "anthropic/claude-haiku-5.5"] })).toEqual({ error: "daily_budget" });
+
+    // The outage cools down; the dead key stays out for the rest of the day.
+    now += OUTAGE_COOLDOWN_MS;
+    expect(await restarted.pickAiModels()).toEqual({ guesser: "google/gemini-4-hydrogen", answerer: "google/gemini-4-hydrogen" });
+    expect(await restarted.modelUsable("anthropic/claude-haiku-5.5")).toBe(false);
+
+    now = Date.UTC(2026, 10, 28, 0, 0, 1);
+    expect(await restarted.pickAnswererModel()).toBe("anthropic/claude-haiku-5.5");
+  });
+
+  it("in-memory Caps trips and recovers the same way", () => {
+    let now = Date.UTC(2026, 10, 27, 12);
+    const caps = new Caps(undefined, () => now);
+    caps.markModelUnavailable("google/gemini-4-hydrogen", "outage");
+    expect(caps.pickGuesserModel()).toBe("anthropic/claude-opus-5.5");
+    now += OUTAGE_COOLDOWN_MS - 1;
+    expect(caps.modelUsable("google/gemini-4-hydrogen")).toBe(false);
+    now += 1;
+    expect(caps.pickGuesserModel()).toBe("google/gemini-4-hydrogen");
   });
 });

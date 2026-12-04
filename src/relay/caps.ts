@@ -57,6 +57,16 @@ export interface CapsSnapshot {
 }
 
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+const nextUtcMidnight = (ms: number) => {
+  const d = new Date(ms);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
+};
+
+// Circuit breaker: a model whose site key ran dry is skipped for the rest of
+// the UTC day; one that stayed unavailable is skipped for a short cooldown.
+export type UnavailableReason = "key" | "outage";
+export const OUTAGE_COOLDOWN_MS = 15 * 60_000;
+const trippedUntil = (reason: UnavailableReason, now: number) => (reason === "key" ? nextUtcMidnight(now) : now + OUTAGE_COOLDOWN_MS);
 
 // Expand IPv6 into 8 16-bit hextets (or null if invalid). Handles :: compression
 // and IPv4-mapped tails like ::ffff:192.0.2.1.
@@ -122,6 +132,7 @@ export class Caps {
   private today = "";
   private spent = 0;
   private spentByModel = new Map<string, number>();
+  private tripped = new Map<string, number>();
   private judgeTotal = 0;
   private games = new Map<string, number>();
   private judgeCalls = new Map<string, number>();
@@ -167,6 +178,7 @@ export class Caps {
       this.today = d;
       this.spent = 0;
       this.spentByModel.clear();
+      this.tripped.clear();
       this.judgeTotal = 0;
       this.games.clear();
       this.judgeCalls.clear();
@@ -188,9 +200,18 @@ export class Caps {
     return (this.spentByModel.get(model) ?? 0) < this.limits.modelDailyBudgets[model]!;
   }
 
+  private isTripped(model: string): boolean {
+    const until = this.tripped.get(model);
+    return until !== undefined && this.now() < until;
+  }
+
+  private usable(model: string): boolean {
+    return this.hasModelBudget(model) && !this.isTripped(model);
+  }
+
   private pickFrom(tiers: readonly string[]): string | null {
     for (const model of tiers) {
-      if (this.hasModelBudget(model)) return model;
+      if (this.usable(model)) return model;
     }
     return null;
   }
@@ -211,10 +232,10 @@ export class Caps {
 
   private withinBudgetFor(opts?: ClaimGameOptions): boolean {
     if (opts?.models !== undefined) {
-      return opts.models.length > 0 && opts.models.every((m) => this.hasModelBudget(m));
+      return opts.models.length > 0 && opts.models.every((m) => this.usable(m));
     }
     if (opts?.model !== undefined) {
-      return this.hasModelBudget(opts.model);
+      return this.usable(opts.model);
     }
     return this.findAiModels() !== null;
   }
@@ -319,6 +340,18 @@ export class Caps {
     this.roll();
     return this.hasModelBudget(model);
   }
+
+  // Whether a game may fall back to `model` now: budget left and not tripped.
+  modelUsable(model: string): boolean {
+    this.roll();
+    return this.usable(model);
+  }
+
+  markModelUnavailable(model: string, reason: UnavailableReason): void {
+    this.roll();
+    const until = trippedUntil(reason, this.now());
+    this.tripped.set(model, Math.max(this.tripped.get(model) ?? 0, until));
+  }
 }
 
 // Per-visitor-bucket KV storage backing for CapsStore (Durable Object).
@@ -335,6 +368,8 @@ interface CapsMeta {
   today: string;
   spent: number;
   spentByModel?: Record<string, number>;
+  // Model -> epoch ms until which the circuit breaker skips it.
+  tripped?: Record<string, number>;
   judgeTotal?: number;
   active: Array<[string, number]>;
 }
@@ -354,6 +389,7 @@ export class SplitCaps {
   private today = "";
   private spent = 0;
   private spentByModel = new Map<string, number>();
+  private tripped = new Map<string, number>();
   private judgeTotal = 0;
   private active = new Map<string, number>();
   private visitors = new Map<string, VisitorRow>();
@@ -376,6 +412,7 @@ export class SplitCaps {
       this.today = meta.today;
       this.spent = meta.spent;
       this.spentByModel = new Map(Object.entries(meta.spentByModel ?? {}));
+      this.tripped = new Map(Object.entries(meta.tripped ?? {}));
       this.judgeTotal = meta.judgeTotal ?? 0;
       this.active = new Map(meta.active ?? []);
       this.loaded = true;
@@ -404,6 +441,7 @@ export class SplitCaps {
       today: this.today,
       spent: this.spent,
       spentByModel: Object.fromEntries(this.spentByModel),
+      tripped: Object.fromEntries(this.tripped),
       judgeTotal: this.judgeTotal,
       active: [...this.active],
     } satisfies CapsMeta);
@@ -417,6 +455,7 @@ export class SplitCaps {
       this.today = d;
       this.spent = 0;
       this.spentByModel.clear();
+      this.tripped.clear();
       this.judgeTotal = 0;
       this.active.clear();
       this.visitors.clear();
@@ -468,9 +507,18 @@ export class SplitCaps {
     return (this.spentByModel.get(model) ?? 0) < this.limits.modelDailyBudgets[model]!;
   }
 
+  private isTripped(model: string): boolean {
+    const until = this.tripped.get(model);
+    return until !== undefined && this.now() < until;
+  }
+
+  private usable(model: string): boolean {
+    return this.hasModelBudget(model) && !this.isTripped(model);
+  }
+
   private pickFrom(tiers: readonly string[]): string | null {
     for (const model of tiers) {
-      if (this.hasModelBudget(model)) return model;
+      if (this.usable(model)) return model;
     }
     return null;
   }
@@ -491,10 +539,10 @@ export class SplitCaps {
 
   private withinBudgetFor(opts?: ClaimGameOptions): boolean {
     if (opts?.models !== undefined) {
-      return opts.models.length > 0 && opts.models.every((m) => this.hasModelBudget(m));
+      return opts.models.length > 0 && opts.models.every((m) => this.usable(m));
     }
     if (opts?.model !== undefined) {
-      return this.hasModelBudget(opts.model);
+      return this.usable(opts.model);
     }
     return this.findAiModels() !== null;
   }
@@ -610,6 +658,18 @@ export class SplitCaps {
   async modelBudgetLeft(model: string): Promise<boolean> {
     await this.roll();
     return this.hasModelBudget(model);
+  }
+
+  async modelUsable(model: string): Promise<boolean> {
+    await this.roll();
+    return this.usable(model);
+  }
+
+  async markModelUnavailable(model: string, reason: UnavailableReason): Promise<void> {
+    await this.roll();
+    const until = trippedUntil(reason, this.now());
+    this.tripped.set(model, Math.max(this.tripped.get(model) ?? 0, until));
+    await this.saveMeta();
   }
 
   async addCost(dollars: number, model?: string): Promise<void> {

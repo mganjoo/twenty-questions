@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { REASONING_EFFORTS, isReasoningEffort } from "../src/engine/chat";
-import { LlmGuesser } from "../src/engine/guesser";
+import { LlmGuesser, handoffBrief, openingMessage } from "../src/engine/guesser";
 import { ModelError } from "../src/engine/openrouter";
 import { ScriptedClient, reply, toolCall } from "./helpers";
 
@@ -70,5 +70,21 @@ describe("LlmGuesser", () => {
     for (const bad of ["", "max", "minimal", "LOW", "auto", null, undefined, 0, {}]) {
       expect(isReasoningEffort(bad)).toBe(false);
     }
+  });
+});
+
+describe("handoffBrief", () => {
+  it("is the opening message before any move, and a plain-text recap after", () => {
+    expect(handoffBrief("animal", [])).toBe(openingMessage("animal"));
+    const q = { type: "question" as const, turn: 1, question: "Is it alive?", answer: "yes" as const, reason: "r", rejectedReplies: [], commands: [], cited: [], citedUnseen: [] };
+    const brief = handoffBrief(null, [
+      q,
+      { type: "nudge", text: "hmm" },
+      { ...q, turn: 2, question: "Is it a dog?", answer: "not_sure" },
+      { type: "guess", turn: 3, guess: "Cat", correct: false, method: "jev" },
+    ]);
+    expect(brief).toBe(
+      "I'm thinking of something. Start asking. You have 20 turns.\n\nThe game so far:\n1. Q: Is it alive? -> Yes.\n2. Q: Is it a dog? -> Not sure.\n3. Guess: Cat -> No, that's not it.\n\nYour move. (17 turns left.)",
+    );
   });
 });

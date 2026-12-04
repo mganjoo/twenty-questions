@@ -1,15 +1,16 @@
 import { type AnswererSnapshot, LlmAnswerer, answererSystem } from "../engine/answerer";
 import { type PlayState, play } from "../engine/game";
-import { type GuesserSnapshot, LlmGuesser } from "../engine/guesser";
+import { type GuesserSnapshot, LlmGuesser, handoffBrief } from "../engine/guesser";
 import type { JevClient } from "../engine/jev";
 import { JevJudge, evaluateHumanTurn } from "../engine/judge";
-import { type ChatClient, type ChatRequest, InfraError, KeyError, type RetryInfo, UnavailableError } from "../engine/chat";
+import { type ChatClient, type ChatRequest, InfraError, KeyError, type Message, type RetryInfo, UnavailableError } from "../engine/chat";
 import { AUTO_MODEL } from "../engine/models";
 import { wantsRecap, writeRecap } from "../engine/recap";
 import { MAX_TURNS } from "../engine/rules";
 import { firstParagraph } from "../engine/wiki";
 import { type Category, type GameEvent, type GameResult, type GuessEvent, type QuestionEvent, type Side, type Transcript, type Usage, addUsage, emptyUsage } from "../engine/types";
 import type { GameMode, PauseReason, StreamEvent } from "./events";
+import { Failover, FailoverExhaustedError, type FailoverKind } from "./failover";
 import type { ReportSource } from "./feedback";
 
 type Awaitable<T> = T | Promise<T>;
@@ -61,6 +62,10 @@ export interface Budget {
   budgetLeft(): Awaitable<boolean>;
   addCost(dollars: number, model?: string): Awaitable<void>;
   releaseGame?(gameId: string): Awaitable<void>;
+  // Circuit breaker (free games): whether a model can be fallen back to, and
+  // marking one whose key or provider failed so other games skip it for a while.
+  modelUsable?(model: string): Awaitable<boolean>;
+  markModelUnavailable?(model: string, reason: "key" | "outage"): Awaitable<void>;
 }
 
 export interface RunDeps {
@@ -73,6 +78,9 @@ export interface RunDeps {
   // Have the guesser look back on a won or lost game, after the result. Billed like the rest.
   recap?: boolean;
   recapTimeoutMs?: number;
+  // Free games: each role's preference list, for handing a turn to another model
+  // when one fails mid-game. Only used for roles the server picked (auto).
+  fallback?: { guesser: readonly string[]; answerer: readonly string[] };
 }
 
 // Where finished games are kept (D1 in production). Saving is best-effort.
@@ -100,6 +108,11 @@ interface Paused {
   guesser: GuesserSnapshot;
   answerer: AnswererSnapshot;
   judge: Usage;
+  // Set once a role has handed over to another model mid-game.
+  guesserModel?: string;
+  answererModel?: string;
+  // Earlier guessers' messages, for the transcript.
+  guesserPrior?: Message[];
 }
 
 // Persisted across turns of an interactive human-guesser game.
@@ -107,6 +120,8 @@ interface HumanState {
   turn: number;
   startedAt: number;
   answerer?: AnswererSnapshot;
+  // Set once the answerer has handed over to another model mid-game.
+  answererModel?: string;
   judge: Usage;
   events: GameEvent[];
 }
@@ -224,9 +239,9 @@ type Recapper = (r: GameResult) => Promise<{ text: string | null; usage?: Usage 
 const isEnd = (e: StreamEvent | undefined) => (e?.type === "result" && !e.recap) || e?.type === "recap";
 
 // A paused game's transcript, as of its last checkpoint.
-function savedTranscript(config: GameConfig, p: Pick<Paused, "guesser" | "answerer">): Transcript {
+function savedTranscript(config: GameConfig, p: Pick<Paused, "guesser" | "answerer" | "guesserPrior">): Transcript {
   return {
-    guesser: p.guesser.messages,
+    guesser: [...(p.guesserPrior ?? []), ...p.guesser.messages],
     answerer: { system: answererSystem(config, config.article.split("\n").length), turns: p.answerer.turns ?? [] },
   };
 }
@@ -432,26 +447,75 @@ export class GameRun {
     // let them finish cleanly while still billing every turn via addCost.
     const enforceBudget = !(config.guesserAuto || config.answererAuto);
     const metered = (side: CallSide, done = 0) => new MeteredClient(deps.chat, side, deps.callsPerSide, deps.budget, done, hooks, enforceBudget);
-    const guesser = new LlmGuesser(metered("guesser", from?.guesser.usage.calls), config.guesser, signal);
-    const answerer = new LlmAnswerer(metered("answerer", from?.answerer.usage.calls), config.answerer, target, article, true, signal);
+    const guesserClient = metered("guesser", from?.guesser.usage.calls);
+    const answererClient = metered("answerer", from?.answerer.usage.calls);
+    const guesser = new LlmGuesser(guesserClient, from?.guesserModel ?? config.guesser, signal);
+    const answerer = new LlmAnswerer(answererClient, from?.answererModel ?? config.answerer, target, article, true, signal);
     const judge = new JevJudge(meteredJev(deps.jev, deps.budget), target, firstParagraph(article));
     if (from) {
       guesser.restore(from.guesser);
       answerer.restore(from.answerer);
       judge.usage = structuredClone(from.judge);
     }
+    let guesserPrior: Message[] = structuredClone(from?.guesserPrior ?? []);
+    const moves = () => this.events.filter((e): e is GameEvent => e.type === "question" || e.type === "guess");
+    const failoverOpts = {
+      usable: (m: string) => deps.budget?.modelUsable?.(m) ?? true,
+      trip: (m: string, reason: "key" | "outage") => deps.budget?.markModelUnavailable?.(m, reason),
+      canRetry: () => !signal.aborted,
+      onHandoff: (role: Side) => (fromModel: string, to: string, kind: FailoverKind, e: unknown) =>
+        console.error("model handoff", { game: config.id, side: role, turn: turn(), from: fromModel, to, kind, error: (e as Error).message }),
+    };
+    const gf = new Failover<LlmGuesser>({
+      ...failoverOpts,
+      role: "guesser",
+      current: guesser,
+      model: guesser.model,
+      candidates: config.guesserAuto ? (deps.fallback?.guesser ?? []) : [],
+      onHandoff: failoverOpts.onHandoff("guesser"),
+      spawn: (model, old) => {
+        guesserPrior = [...guesserPrior, ...structuredClone(old.messages)];
+        return new LlmGuesser(guesserClient, model, signal).carryOver(old);
+      },
+    });
+    const af = new Failover<LlmAnswerer>({
+      ...failoverOpts,
+      role: "answerer",
+      current: answerer,
+      model: answerer.model,
+      candidates: config.answererAuto ? (deps.fallback?.answerer ?? []) : [],
+      onHandoff: failoverOpts.onHandoff("answerer"),
+      spawn: (model, old) =>
+        new LlmAnswerer(answererClient, model, target, article, true, signal).carryOver(
+          old,
+          moves().flatMap((e) => (e.type === "guess" && !e.correct ? [e.guess] : [])),
+        ),
+    });
     let checkpoint: Omit<Paused, "at" | "problem"> | undefined = from;
     const thinking = (side: Side | "judge", text?: string) => this.emit({ type: "thinking", side, turn: turn(), ...(text === undefined ? {} : { text }) });
+    const brief = () => handoffBrief(config.revealCategory ? config.category : null, moves());
 
-    const recap: Recapper | undefined = deps.recap ? (r) => writeRecap(metered("recap"), config.guesser, r, undefined, deps.recapTimeoutMs) : undefined;
+    // The recap is written by whichever guesser finished the game.
+    const recap: Recapper | undefined = deps.recap ? (r) => writeRecap(metered("recap"), gf.model, r, undefined, deps.recapTimeoutMs) : undefined;
+    const models = () => ({
+      ...(gf.model !== config.guesser ? { guesserModel: gf.model } : {}),
+      ...(af.model !== config.answerer ? { answererModel: af.model } : {}),
+      ...(guesserPrior.length ? { guesserPrior: structuredClone(guesserPrior) } : {}),
+    });
 
     return {
       recap,
-      transcript: (): Transcript => structuredClone({ guesser: guesser.messages, answerer: { system: answerer.system, turns: answerer.turns } }),
+      transcript: (): Transcript =>
+        structuredClone({ guesser: [...guesserPrior, ...gf.current.messages], answerer: { system: af.current.system, turns: af.current.turns } }),
       timedOut: () => signal.aborted,
       // The last checkpoint, with usage as of now so calls since then still count.
       saved: () =>
-        checkpoint && { ...checkpoint, guesser: { ...checkpoint.guesser, usage: guesser.usage }, answerer: { ...checkpoint.answerer, usage: answerer.usage }, judge: judge.usage },
+        checkpoint && {
+          ...checkpoint,
+          guesser: { ...checkpoint.guesser, usage: gf.current.usage },
+          answerer: { ...checkpoint.answerer, usage: af.current.usage },
+          judge: judge.usage,
+        },
       play: async () => {
         if (!from)
           this.emit({
@@ -463,23 +527,30 @@ export class GameRun {
             guesser: config.guesserAuto ? AUTO_MODEL : config.guesser,
             answerer: config.answererAuto ? AUTO_MODEL : config.answerer,
           });
-        return play({
+        const result = await play({
           id: config.id,
           target,
-          guesser: { next: (input, onNudge) => (thinking("guesser"), guesser.next(input, onNudge)) },
-          answerer: { answer: (q) => (thinking("answerer", q), answerer.answer(q)), noteWrongGuess: (g) => answerer.noteWrongGuess(g) },
+          guesser: {
+            next: (input, onNudge) => (thinking("guesser"), gf.run((g, fresh) => g.next(fresh ? brief() : input, onNudge))),
+          },
+          answerer: {
+            answer: (q) => (thinking("answerer", q), af.run((a) => a.answer(q))),
+            noteWrongGuess: (g) => af.current.noteWrongGuess(g),
+          },
           judge: { judge: (g) => (thinking("judge", g), judge.judge(g)) },
           guesserModel: config.guesser,
           answererModel: config.answerer,
           revealCategory: config.revealCategory,
           onEvent: (e) => this.emit(e),
-          usage: () => ({ guesser: guesser.usage, answerer: answerer.usage, judge: judge.usage }),
+          usage: () => ({ guesser: gf.current.usage, answerer: af.current.usage, judge: judge.usage }),
           pauseOn: (e) => pauseReason(config, e, signal.aborted) !== null,
           from: from?.play,
           onCheckpoint: (p) => {
-            checkpoint = { play: p, guesser: guesser.snapshot(), answerer: answerer.snapshot(), judge: structuredClone(judge.usage) };
+            checkpoint = { play: p, guesser: gf.current.snapshot(), answerer: af.current.snapshot(), judge: structuredClone(judge.usage), ...models() };
           },
         });
+        // The result names the models that finished the game.
+        return { ...result, guesser: gf.model, answerer: af.model };
       },
     };
   }
@@ -544,7 +615,7 @@ export class GameRun {
         redirects: config.redirects,
         themes: config.themes ?? [],
       };
-      const signal = AbortSignal.timeout(deps.timeoutMs ?? TURN_TIMEOUT_MS);
+      const turnTimeout = () => AbortSignal.timeout(deps.timeoutMs ?? TURN_TIMEOUT_MS);
       const hooks: CallHooks = {
         retrying: (side, r) => {
           if (side === "answerer") this.broadcast({ type: "retrying", side: "answerer", turn, attempt: r.attempt, seconds: Math.ceil(r.waitMs / 1000) });
@@ -555,8 +626,23 @@ export class GameRun {
         gaveUp: (side, model, e) => console.error("model call gave up", { game: config.id, side, turn, model, attempts: e.attempts }),
       };
       const answererClient = new MeteredClient(deps.chat, "answerer", deps.callsPerSide, deps.budget, state.answerer?.usage.calls ?? 0, hooks, !config.answererAuto);
-      const answerer = new LlmAnswerer(answererClient, config.answerer, target, config.article, true, signal);
+      const answerer = new LlmAnswerer(answererClient, state.answererModel ?? config.answerer, target, config.article, true, turnTimeout());
       if (state.answerer) answerer.restore(state.answerer);
+      // Each model handed the turn gets its own timeout, so one that hung can be replaced.
+      const af = new Failover<LlmAnswerer>({
+        role: "answerer",
+        current: answerer,
+        model: answerer.model,
+        candidates: config.answererAuto ? (deps.fallback?.answerer ?? []) : [],
+        usable: (m) => deps.budget?.modelUsable?.(m) ?? true,
+        trip: (m, reason) => deps.budget?.markModelUnavailable?.(m, reason),
+        onHandoff: (fromModel, to, kind, e) => console.error("model handoff", { game: config.id, side: "answerer", turn, from: fromModel, to, kind, error: (e as Error).message }),
+        spawn: (model, old) =>
+          new LlmAnswerer(answererClient, model, target, config.article, true, turnTimeout()).carryOver(
+            old,
+            state.events.flatMap((e) => (e.type === "guess" && !e.correct ? [e.guess] : [])),
+          ),
+      });
       const judgeUsage = structuredClone(state.judge);
       const jev = meteredJev(deps.jev, deps.budget);
 
@@ -580,9 +666,9 @@ export class GameRun {
         };
         liveEvent = fullEvent;
         if (evaluated.correct) won = true;
-        else answerer.noteWrongGuess(evaluated.guess);
+        else af.current.noteWrongGuess(evaluated.guess);
       } else {
-        const a = await answerer.answer(input.text);
+        const a = await af.run((cur) => cur.answer(input.text));
         fullEvent = { type: "question", turn, question: input.text, ...a };
         liveEvent = sanitizeLiveQuestion(fullEvent);
       }
@@ -590,7 +676,8 @@ export class GameRun {
       const nextState: HumanState = {
         turn,
         startedAt: state.startedAt,
-        answerer: answerer.snapshot(),
+        answerer: af.current.snapshot(),
+        ...(af.model !== config.answerer ? { answererModel: af.model } : {}),
         judge: judgeUsage,
         events: [...state.events, fullEvent],
       };
@@ -602,19 +689,19 @@ export class GameRun {
           id: config.id,
           target: { id: config.title, title: config.title, category: config.category, revid: config.revid },
           guesser: config.guesser,
-          answerer: config.answerer,
+          answerer: af.model,
           ...(config.answererAuto ? { answererAuto: true } : {}),
           revealCategory: config.revealCategory,
           outcome: won ? "won" : "lost",
           turnsUsed: turn,
           events: nextState.events,
-          usage: { guesser: emptyUsage(), answerer: answerer.usage, judge: judgeUsage },
+          usage: { guesser: emptyUsage(), answerer: af.current.usage, judge: judgeUsage },
           durationMs: Math.max(0, now() - state.startedAt),
           startedAt: new Date(state.startedAt).toISOString(),
         };
         const transcript: Transcript = structuredClone({
           guesser: [],
-          answerer: { system: answerer.system, turns: answerer.turns },
+          answerer: { system: af.current.system, turns: af.current.turns },
         });
         await this.finish(config, result, undefined, transcript);
         return { ok: true, event: liveEvent, result };
@@ -630,6 +717,10 @@ export class GameRun {
           code: e.problem,
           message: e.problem === "key_out_of_credit" ? "Your key is out of credit. Connect again for a new one." : "Your key has expired. Connect OpenRouter to keep playing.",
         };
+      }
+      if (e instanceof FailoverExhaustedError) {
+        console.error("human turn: no answerer left", { game: config.id, error: (e.last as Error)?.message });
+        return { ok: false, code: "unavailable", message: "Couldn't get an answer right now." };
       }
       if (e instanceof UnavailableError || (e instanceof Error && e.name === "TimeoutError")) {
         return { ok: false, code: "unavailable", message: "The model isn't responding. Try again." };
@@ -662,7 +753,7 @@ export class GameRun {
         id: config.id,
         target: { id: config.title, title: config.title, category: config.category, revid: config.revid },
         guesser: config.guesser,
-        answerer: config.answerer,
+        answerer: state.answererModel ?? config.answerer,
         ...(config.answererAuto ? { answererAuto: true } : {}),
         revealCategory: config.revealCategory,
         outcome: "forfeit",
