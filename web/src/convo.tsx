@@ -263,33 +263,96 @@ const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…`
 const MAX_REPORT = 1000;
 
 // Below the conversation: flag a wrong answer or note. The game carries on underneath.
-export function ReportError({ gameId, turns }: { gameId: string; turns: TurnView[] }) {
+export function ReportError({
+  gameId,
+  turns,
+  trail,
+  hideTrigger,
+}: {
+  gameId: string;
+  turns: TurnView[];
+  trail?: ReactNode;
+  hideTrigger?: boolean;
+}) {
   const [state, setState] = useState<"closed" | "open" | "sending" | "sent">("closed");
   const [turn, setTurn] = useState("whole");
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
+  const sentAtTurns = useRef<number | null>(null);
   const answered = turns.filter((t) => t.answer !== null && t.text !== null);
 
   useEffect(() => {
-    if (state === "open") box.current?.focus({ preventScroll: true });
+    if (state === "open") {
+      box.current?.focus({ preventScroll: true });
+      formRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    }
   }, [state === "open"]);
 
-  if (state === "sent") return <p className="report-done">Thanks, noted.</p>;
-  if (state === "closed")
-    return (
-      <button
-        type="button"
-        className="report-link"
-        onClick={() => {
-          const last = answered.at(-1);
-          setTurn(last ? String(last.turn) : "whole");
-          setState("open");
-        }}
-      >
-        Report an error
-      </button>
+  // In a live game, once another turn lands after a submitted report, let the
+  // player flag a later turn without reloading the page.
+  useEffect(() => {
+    if (state === "sent" && sentAtTurns.current !== null && answered.length > sentAtTurns.current) {
+      sentAtTurns.current = null;
+      setText("");
+      setState("closed");
+    }
+  }, [state, answered.length]);
+
+  const open = () => {
+    const last = answered.at(-1);
+    setTurn(last ? String(last.turn) : "whole");
+    setState("open");
+  };
+
+  if (state === "sent") {
+    const done = (
+      <p className={`report-done ${trail ? "inline" : ""}`}>
+        <span className="report-done-ok" aria-hidden="true">
+          ✓
+        </span>
+        Thanks, noted.
+      </p>
     );
+    if (!trail) return done;
+    return (
+      <div className="watch-actions">
+        {!hideTrigger && (
+          <>
+            {done}
+            <span className="watch-actions-sep" aria-hidden="true">
+              ·
+            </span>
+          </>
+        )}
+        {trail}
+      </div>
+    );
+  }
+  if (state === "closed") {
+    if (!trail)
+      return (
+        <button type="button" className="report-link" onClick={open}>
+          Report an error
+        </button>
+      );
+    return (
+      <div className="watch-actions">
+        {!hideTrigger && (
+          <>
+            <button type="button" className="report-link inline" onClick={open}>
+              Report an error
+            </button>
+            <span className="watch-actions-sep" aria-hidden="true">
+              ·
+            </span>
+          </>
+        )}
+        {trail}
+      </div>
+    );
+  }
 
   async function send(e: React.FormEvent) {
     e.preventDefault();
@@ -297,15 +360,18 @@ export function ReportError({ gameId, turns }: { gameId: string; turns: TurnView
     setState("sending");
     setError(null);
     const r = await sendReport(gameId, turn === "whole" ? null : Number(turn), text.trim());
-    if ("ok" in r) setState("sent");
-    else {
+    if ("ok" in r) {
+      sentAtTurns.current = answered.length;
+      setState("sent");
+    } else {
       setError(r.message);
       setState("open");
     }
   }
 
   return (
-    <form className="report" onSubmit={send}>
+    <form ref={formRef} className="report rise" onSubmit={send}>
+      <div className="report-head">Report an error</div>
       <select value={turn} onChange={(e) => setTurn(e.target.value)} aria-label="Turn">
         {answered.map((t) => (
           <option key={t.turn} value={t.turn}>

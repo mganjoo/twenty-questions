@@ -165,6 +165,10 @@ function harness(opts: {
     fetch: wikipedia,
     auth: opts.sealer ? { sealer: opts.sealer } : undefined,
     pickTargets: opts.pickTargets ?? (() => [EIFFEL_TARGET]),
+    feedback: {
+      source: async (id) => (await runFor(id).reportSource()) ?? (await archive.reportSource(id)),
+      add: (r) => archive.addFeedback(r),
+    },
     games: {
       start: async (config) => {
         await runFor(config.id).init(config);
@@ -594,6 +598,65 @@ describe("You vs AI backend", () => {
     const ok = await h.req("POST", `/api/games/${id}/turn`, { text: "Is it old?" }, `${playCookie}; ${sessionCookie}`);
     expect(ok.status).toBe(200);
     expect((await ok.json()).event).toMatchObject({ turn: 1, answer: "yes" });
+  });
+
+  it("records error reports on live and finished human games without leaking the secret", async () => {
+    const h = harness();
+    const startRes = await h.req("POST", "/api/games", { mode: "human", category: "place" });
+    const cookie = cookiePair(startRes.headers.get("Set-Cookie"));
+    const { id } = (await startRes.json()) as { id: string };
+
+    // Turn 1: question, Turn 2: wrong guess
+    expect((await h.req("POST", `/api/games/${id}/turn`, { text: "Is it in Europe?" }, cookie)).status).toBe(200);
+    expect((await h.req("POST", `/api/games/${id}/turn`, { text: "Big Ben" }, cookie)).status).toBe(200);
+
+    // Report Turn 1 while the game is still live
+    const r1 = await h.req("POST", "/api/feedback", { gameId: id, turn: 1, text: "Wrong answer on turn 1" });
+    expect(r1.status).toBe(200);
+    const r1Body = await r1.text();
+    expect(r1Body).toBe('{"ok":true}');
+    expect(r1Body).not.toContain("Eiffel");
+
+    // Report Turn 2 (wrong guess) and whole game while still live
+    const r2 = await h.req("POST", "/api/feedback", { gameId: id, turn: 2, text: "Judge error on turn 2" });
+    expect(r2.status).toBe(200);
+    const rWhole = await h.req("POST", "/api/feedback", { gameId: id, turn: null, text: "Whole game issue" });
+    expect(rWhole.status).toBe(200);
+
+    // Unanswered turn 3 rejected
+    const rBad = await h.req("POST", "/api/feedback", { gameId: id, turn: 3, text: "Not asked yet" });
+    expect(rBad.status).toBe(400);
+
+    // Verify stored snapshots capture full server-side evidence (title, guesser="human", reason)
+    const rows = await h.archive.feedback(id);
+    expect(rows).toHaveLength(3);
+    const byTurn = new Map(rows.map((r) => [r.turn, JSON.parse(r.snapshot_json)]));
+    expect(byTurn.get(1)).toEqual({
+      title: "Eiffel Tower",
+      revid: 99,
+      guesser: "human",
+      answerer: FREE_PAIR.answerer,
+      turn: { turn: 1, kind: "question", question: "Is it in Europe?", answer: "yes", reason: "The Eiffel Tower is in Paris [L1]." },
+    });
+    expect(byTurn.get(2)).toEqual({
+      title: "Eiffel Tower",
+      revid: 99,
+      guesser: "human",
+      answerer: FREE_PAIR.answerer,
+      turn: { turn: 2, kind: "guess", question: "Big Ben", answer: "wrong" },
+    });
+    expect(byTurn.get(null)).toEqual({
+      title: "Eiffel Tower",
+      revid: 99,
+      guesser: "human",
+      answerer: FREE_PAIR.answerer,
+    });
+
+    // Finish the game and verify reporting still succeeds after archival
+    expect((await h.req("POST", `/api/games/${id}/give-up`, undefined, cookie)).status).toBe(200);
+    const rAfter = await h.req("POST", "/api/feedback", { gameId: id, turn: 1, text: "Post-game report" });
+    expect(rAfter.status).toBe(200);
+    expect(await h.archive.feedback(id)).toHaveLength(4);
   });
 });
 

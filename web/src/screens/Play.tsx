@@ -353,18 +353,14 @@ function Composer({
   sending,
   error,
   onSend,
-  onGiveUp,
 }: {
   id: string;
   sending: boolean;
   error: { code: string; message: string } | null;
   onSend: (text: string) => Promise<boolean>;
-  onGiveUp: () => Promise<void>;
 }) {
   const narrow = useNarrow();
   const [text, setText] = useState("");
-  const [confirming, setConfirming] = useState(false);
-  const [givingUp, setGivingUp] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const wasSending = useRef(false);
 
@@ -379,23 +375,13 @@ function Composer({
     wasSending.current = sending;
   }, [sending]);
 
-  const busy = sending || givingUp;
   const trimmed = text.trim();
 
   async function submit(e?: React.FormEvent) {
     e?.preventDefault();
-    if (busy || !trimmed) return;
-    setConfirming(false);
+    if (sending || !trimmed) return;
     const ok = await onSend(trimmed);
     if (ok) setText("");
-  }
-
-  async function doGiveUp() {
-    if (busy) return;
-    setGivingUp(true);
-    await onGiveUp();
-    setGivingUp(false);
-    setConfirming(false);
   }
 
   const isKeyErr = !!error && KEY_TURN_ERRORS.has(error.code);
@@ -403,7 +389,7 @@ function Composer({
 
   return (
     <div className="composer-wrap">
-      <form className={`composer ${busy ? "busy" : ""}`} onSubmit={submit}>
+      <form className={`composer ${sending ? "busy" : ""}`} onSubmit={submit}>
         <input
           ref={inputRef}
           type="text"
@@ -412,11 +398,11 @@ function Composer({
           onChange={(e) => setText(e.target.value)}
           placeholder={narrow ? "Ask a question or guess…" : "Ask a yes/no question or make a guess…"}
           maxLength={300}
-          disabled={busy}
+          disabled={sending}
           autoComplete="off"
           enterKeyHint="send"
         />
-        <button type="submit" className="composer-send" disabled={busy || !trimmed} aria-label="Send">
+        <button type="submit" className="composer-send" disabled={sending || !trimmed} aria-label="Send">
           <SendArrow />
         </button>
       </form>
@@ -429,29 +415,12 @@ function Composer({
             </button>
           )}
           {canRetry && (
-            <button type="button" className="btn small" onClick={() => submit()} disabled={busy}>
+            <button type="button" className="btn small" onClick={() => submit()} disabled={sending}>
               Retry
             </button>
           )}
         </div>
       )}
-      <div className="give-up-bar">
-        {!confirming ? (
-          <button type="button" className="give-up-link" onClick={() => setConfirming(true)} disabled={busy}>
-            Give up
-          </button>
-        ) : (
-          <div className="give-up-confirm rise">
-            <span>Reveal the secret?</span>
-            <button type="button" className="btn small" onClick={() => setConfirming(false)} disabled={busy}>
-              Cancel
-            </button>
-            <button type="button" className="btn small danger" onClick={doGiveUp} disabled={busy}>
-              Give up
-            </button>
-          </div>
-        )}
-      </div>
     </div>
   );
 }
@@ -462,6 +431,8 @@ function Watch({ id, view, back }: { id: string; view: GameView; back: boolean }
   const [s, dispatch] = useReducer(watchReducer, finished, (r) => (r ? finishedWatch(r) : emptyWatch()));
   const [lost, setLost] = useState(false);
   const [pending, setPending] = useState<Asked | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [givingUp, setGivingUp] = useState(false);
   const [turnError, setTurnError] = useState<{ code: string; message: string } | null>(null);
   const works = keyWorks(useAuth());
   // Back from reconnecting with a fresh key: carry on once without another click.
@@ -485,9 +456,11 @@ function Watch({ id, view, back }: { id: string; view: GameView; back: boolean }
   const recap = isHuman ? undefined : recapView(s);
   const title = s.result?.target.title ?? s.start?.title;
   const canPlay = view.status === "live" && !!view.canPlay && !end && !!s.start;
+  const busy = !!pending || givingUp;
 
   async function onSend(text: string): Promise<boolean> {
     const turn = turnsShown(s.events) + 1;
+    setConfirming(false);
     setTurnError(null);
     setPending({ turn, kind: "question", text });
     const r = await submitHumanTurn(id, text);
@@ -503,8 +476,12 @@ function Watch({ id, view, back }: { id: string; view: GameView; back: boolean }
   }
 
   async function onGiveUp() {
+    if (busy) return;
+    setGivingUp(true);
     setTurnError(null);
     const r = await giveUpGame(id);
+    setGivingUp(false);
+    setConfirming(false);
     if ("result" in r) {
       dispatch({ type: "result", result: r.result });
     } else {
@@ -532,7 +509,7 @@ function Watch({ id, view, back }: { id: string; view: GameView; back: boolean }
           <Turn key={t.turn} t={t} />
         ))}
       </div>
-      {canPlay && <Composer id={id} sending={!!pending} error={turnError} onSend={onSend} onGiveUp={onGiveUp} />}
+      {canPlay && <Composer id={id} sending={busy} error={turnError} onSend={onSend} />}
       {!end && s.paused && view.status === "live" && <Paused id={id} reason={s.paused} resume={view.resume} />}
       {end && (
         <EndCard
@@ -547,7 +524,32 @@ function Watch({ id, view, back }: { id: string; view: GameView; back: boolean }
           </Link>
         </EndCard>
       )}
-      {s.start && (!isHuman || !!end) && <ReportError gameId={id} turns={turns} />}
+      {s.start && (
+        <ReportError
+          gameId={id}
+          turns={turns}
+          trail={
+            canPlay ? (
+              !confirming ? (
+                <button type="button" className="give-up-link" onClick={() => setConfirming(true)} disabled={busy}>
+                  Give up
+                </button>
+              ) : (
+                <div className="give-up-confirm rise">
+                  <span>Reveal the secret?</span>
+                  <button type="button" className="btn small" onClick={() => setConfirming(false)} disabled={busy}>
+                    Cancel
+                  </button>
+                  <button type="button" className="btn small danger" onClick={onGiveUp} disabled={busy}>
+                    Give up
+                  </button>
+                </div>
+              )
+            ) : undefined
+          }
+          hideTrigger={canPlay && confirming}
+        />
+      )}
       {won && !finished && <Confetti />}
       <div ref={bottom} />
     </div>
