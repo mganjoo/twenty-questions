@@ -24,9 +24,43 @@ function setup(caps: CapsApi = new Caps()) {
 }
 
 describe("handleApi", () => {
-  it("reports free games left", async () => {
+  it("reports free games left for AI and human modes independently", async () => {
+    const caps = new Caps();
+    const call = setup(caps);
+    expect(await (await call("/api/free/status")).json()).toEqual({
+      available: true,
+      gamesLeft: 5,
+      humanAvailable: true,
+      humanGamesLeft: 5,
+    });
+
+    // Exhausting Hydrogen ($2) closes AI free mode while human Auto remains open on Haiku ($3).
+    caps.addCost(2, "google/gemini-4-hydrogen");
+    expect(await (await call("/api/free/status")).json()).toEqual({
+      available: false,
+      gamesLeft: 0,
+      humanAvailable: true,
+      humanGamesLeft: 5,
+    });
+
+    // Exhausting Haiku ($3) closes human Auto as well.
+    caps.addCost(3, "anthropic/claude-haiku-5.5");
+    expect(await (await call("/api/free/status")).json()).toEqual({
+      available: false,
+      gamesLeft: 0,
+      humanAvailable: false,
+      humanGamesLeft: 0,
+    });
+  });
+
+  it("rejects auto as a model in AI mode", async () => {
     const call = setup();
-    expect(await (await call("/api/free/status")).json()).toEqual({ available: true, gamesLeft: 5 });
+    const r1 = await call("/api/games", { title: "Paris", reveal: true, answerer: "auto" });
+    expect(r1.status).toBe(400);
+    expect(await r1.json()).toMatchObject({ error: "bad_model" });
+    const r2 = await call("/api/games", { title: "Paris", reveal: true, guesser: "auto" });
+    expect(r2.status).toBe(400);
+    expect(await r2.json()).toMatchObject({ error: "bad_model" });
   });
 
   it("classifies through Jev", async () => {
@@ -56,8 +90,9 @@ describe("Caps snapshot", () => {
     a.claimGame("ip");
     a.addCost(0.4);
     const b = new Caps(undefined, now).restore(JSON.parse(JSON.stringify(a.snapshot())));
-    expect(b.status("ip")).toEqual({ available: true, gamesLeft: 4 });
+    expect(b.status("ip")).toEqual({ available: true, gamesLeft: 4, humanAvailable: true, humanGamesLeft: 4 });
     b.addCost(1.7);
     expect(b.status("other").available).toBe(false);
+    expect(b.status("other").humanAvailable).toBe(true);
   });
 });

@@ -4,6 +4,7 @@ import { type GuesserSnapshot, LlmGuesser } from "../engine/guesser";
 import type { JevClient } from "../engine/jev";
 import { JevJudge, evaluateHumanTurn } from "../engine/judge";
 import { type ChatClient, type ChatRequest, InfraError, KeyError, type RetryInfo, UnavailableError } from "../engine/chat";
+import { AUTO_ANSWERER } from "../engine/models";
 import { wantsRecap, writeRecap } from "../engine/recap";
 import { MAX_TURNS } from "../engine/rules";
 import { firstParagraph } from "../engine/wiki";
@@ -39,6 +40,8 @@ export interface GameConfig {
   revealCategory: boolean;
   guesser: string;
   answerer: string;
+  // True when a human game selected "auto"; `answerer` holds the pinned concrete model.
+  answererAuto?: boolean;
   // "human" when a human player is guessing turn-by-turn; omitted or "ai" for AI vs AI.
   mode?: GameMode;
   // Server-only distinguishing themes for human-guesser judging; never sent live.
@@ -54,7 +57,7 @@ export interface GameConfig {
 
 export interface Budget {
   budgetLeft(): Awaitable<boolean>;
-  addCost(dollars: number): Awaitable<void>;
+  addCost(dollars: number, model?: string): Awaitable<void>;
   releaseGame?(gameId: string): Awaitable<void>;
 }
 
@@ -170,11 +173,14 @@ class MeteredClient implements ChatClient {
     private readonly budget?: Budget,
     private calls = 0,
     private readonly hooks: CallHooks = {},
+    private readonly enforceBudget = true,
   ) {}
 
   async chat(req: ChatRequest, signal?: AbortSignal) {
     if (++this.calls > this.cap) throw new InfraError(`${this.side} went over ${this.cap} calls`);
-    if (this.budget && !(await this.budget.budgetLeft())) throw new InfraError("free games are out of budget for today");
+    if (this.budget && this.enforceBudget && !(await this.budget.budgetLeft())) {
+      throw new InfraError("free games are out of budget for today");
+    }
     let retried = false;
     const onRetry = (r: RetryInfo) => {
       retried = true;
@@ -183,7 +189,7 @@ class MeteredClient implements ChatClient {
     try {
       const res = await this.inner.chat(req, signal, onRetry);
       if (retried) this.hooks.recovered?.(this.side);
-      if (this.budget) await this.budget.addCost(res.usage.cost);
+      if (this.budget) await this.budget.addCost(res.usage.cost, req.model);
       return res;
     } catch (e) {
       if (e instanceof UnavailableError) this.hooks.gaveUp?.(this.side, req.model, e);
@@ -248,7 +254,7 @@ export class GameRun {
         category: config.category,
         revealCategory: config.revealCategory,
         guesser: config.guesser,
-        answerer: config.answerer,
+        answerer: config.answererAuto ? AUTO_ANSWERER : config.answerer,
         mode: "human",
       });
       await Promise.all(this.writes);
@@ -476,6 +482,7 @@ export class GameRun {
       target: { id: config.title, title: config.title, category: config.category, revid: config.revid },
       guesser: config.guesser,
       answerer: config.answerer,
+      ...(config.answererAuto ? { answererAuto: true } : {}),
       revealCategory: config.revealCategory,
       outcome: "error",
       reason,
@@ -511,7 +518,9 @@ export class GameRun {
       await this.load();
       const state = (await this.store.get<HumanState>("human")) ?? { turn: 0, startedAt: now(), judge: emptyUsage(), events: [] };
       if (state.turn >= MAX_TURNS) return { ok: false, code: "finished", message: "That game is already over." };
-      if (deps.budget && !(await deps.budget.budgetLeft())) {
+      // Human Auto games check their pinned tier's daily budget at game start only;
+      // once started, let them finish while still billing every turn via addCost.
+      if (deps.budget && !config.answererAuto && !(await deps.budget.budgetLeft())) {
         return { ok: false, code: "budget", message: "Free games are out of budget for today." };
       }
 
@@ -534,7 +543,7 @@ export class GameRun {
         },
         gaveUp: (side, model, e) => console.error("model call gave up", { game: config.id, side, turn, model, attempts: e.attempts }),
       };
-      const answererClient = new MeteredClient(deps.chat, "answerer", deps.callsPerSide, deps.budget, state.answerer?.usage.calls ?? 0, hooks);
+      const answererClient = new MeteredClient(deps.chat, "answerer", deps.callsPerSide, deps.budget, state.answerer?.usage.calls ?? 0, hooks, !config.answererAuto);
       const answerer = new LlmAnswerer(answererClient, config.answerer, target, config.article, true, signal);
       if (state.answerer) answerer.restore(state.answerer);
       const judgeUsage = structuredClone(state.judge);
@@ -583,6 +592,7 @@ export class GameRun {
           target: { id: config.title, title: config.title, category: config.category, revid: config.revid },
           guesser: config.guesser,
           answerer: config.answerer,
+          ...(config.answererAuto ? { answererAuto: true } : {}),
           revealCategory: config.revealCategory,
           outcome: won ? "won" : "lost",
           turnsUsed: turn,
@@ -642,6 +652,7 @@ export class GameRun {
         target: { id: config.title, title: config.title, category: config.category, revid: config.revid },
         guesser: config.guesser,
         answerer: config.answerer,
+        ...(config.answererAuto ? { answererAuto: true } : {}),
         revealCategory: config.revealCategory,
         outcome: "forfeit",
         forfeitBy: "guesser",

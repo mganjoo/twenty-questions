@@ -64,7 +64,7 @@ export class CapsStore extends DurableObject<Env> {
   status(visitor: string) {
     return this.caps.status(visitor);
   }
-  claimGame(visitor: string, gameId?: string, opts?: { holdSlot?: boolean }) {
+  claimGame(visitor: string, gameId?: string, opts?: { holdSlot?: boolean; model?: string }) {
     return this.caps.claimGame(visitor, gameId, opts);
   }
   releaseGame(gameId: string) {
@@ -85,8 +85,14 @@ export class CapsStore extends DurableObject<Env> {
   budgetLeft() {
     return this.caps.budgetLeft();
   }
-  addCost(dollars: number) {
-    return this.caps.addCost(dollars);
+  modelBudgetLeft(model: string) {
+    return this.caps.modelBudgetLeft(model);
+  }
+  pickHumanAutoModel() {
+    return this.caps.pickHumanAutoModel();
+  }
+  addCost(dollars: number, model?: string) {
+    return this.caps.addCost(dollars, model);
   }
 }
 

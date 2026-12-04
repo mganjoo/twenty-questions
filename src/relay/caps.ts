@@ -1,3 +1,5 @@
+import { type AutoTier, HUMAN_AUTO_TIERS } from "../engine/models";
+
 export interface Limits {
   dailyBudget: number;
   gamesPerVisitor: number;
@@ -9,6 +11,7 @@ export interface Limits {
   gamesPerOwner?: number;
   statsCallsPerVisitor?: number;
   maxDailyJudgeCalls?: number;
+  humanAutoTiers?: readonly AutoTier[];
 }
 
 export const DEFAULT_LIMITS: Required<Limits> = {
@@ -22,14 +25,23 @@ export const DEFAULT_LIMITS: Required<Limits> = {
   gamesPerOwner: 50,
   statsCallsPerVisitor: 120,
   maxDailyJudgeCalls: 5000,
+  humanAutoTiers: HUMAN_AUTO_TIERS,
 };
 
 // Free-game concurrency reservations expire after 15 minutes so a crashed runner never leaks a slot.
 export const ACTIVE_GAME_TTL_MS = 15 * 60_000;
 
+export interface CapsStatus {
+  available: boolean;
+  gamesLeft: number;
+  humanAvailable: boolean;
+  humanGamesLeft: number;
+}
+
 export interface CapsSnapshot {
   today: string;
   spent: number;
+  spentByModel?: Record<string, number>;
   games: Array<[string, number]>;
   judgeCalls: Array<[string, number]>;
   // Missing in snapshots from before reports.
@@ -101,6 +113,7 @@ export class Caps {
   readonly limits: Required<Limits>;
   private today = "";
   private spent = 0;
+  private spentByModel = new Map<string, number>();
   private judgeTotal = 0;
   private games = new Map<string, number>();
   private judgeCalls = new Map<string, number>();
@@ -121,6 +134,7 @@ export class Caps {
     return {
       today: this.today,
       spent: this.spent,
+      spentByModel: Object.fromEntries(this.spentByModel),
       games: [...this.games],
       judgeCalls: [...this.judgeCalls],
       reports: [...this.reports],
@@ -131,6 +145,7 @@ export class Caps {
     if (!s) return this;
     this.today = s.today;
     this.spent = s.spent;
+    this.spentByModel = new Map(Object.entries(s.spentByModel ?? {}));
     this.games = new Map(s.games);
     this.judgeCalls = new Map(s.judgeCalls);
     this.reports = new Map(s.reports ?? []);
@@ -143,6 +158,7 @@ export class Caps {
     if (d !== this.today) {
       this.today = d;
       this.spent = 0;
+      this.spentByModel.clear();
       this.judgeTotal = 0;
       this.games.clear();
       this.judgeCalls.clear();
@@ -161,17 +177,38 @@ export class Caps {
     return this.spent + this.active.size * this.limits.reservePerGame;
   }
 
-  status(visitor: string) {
-    this.roll();
-    const key = visitorBucket(visitor);
-    const budgetLeft = this.effectiveSpent() < this.limits.dailyBudget;
-    return { available: budgetLeft, gamesLeft: budgetLeft ? Math.max(0, this.limits.gamesPerVisitor - (this.games.get(key) ?? 0)) : 0 };
+  private findHumanAutoModel(): string | null {
+    for (const tier of this.limits.humanAutoTiers) {
+      if ((this.spentByModel.get(tier.model) ?? 0) < tier.dailyBudget) return tier.model;
+    }
+    return null;
   }
 
-  claimGame(visitor: string, gameId?: string, opts?: { holdSlot?: boolean }): { ok: true } | { error: string } {
+  private hasModelBudget(model: string): boolean {
+    const tier = this.limits.humanAutoTiers.find((t) => t.model === model);
+    if (!tier) return this.spent < this.limits.dailyBudget;
+    return (this.spentByModel.get(tier.model) ?? 0) < tier.dailyBudget;
+  }
+
+  status(visitor: string): CapsStatus {
+    this.roll();
+    const key = visitorBucket(visitor);
+    const aiAvailable = this.effectiveSpent() < this.limits.dailyBudget;
+    const humanAvailable = this.findHumanAutoModel() !== null;
+    const left = Math.max(0, this.limits.gamesPerVisitor - (this.games.get(key) ?? 0));
+    return {
+      available: aiAvailable,
+      gamesLeft: aiAvailable ? left : 0,
+      humanAvailable,
+      humanGamesLeft: humanAvailable ? left : 0,
+    };
+  }
+
+  claimGame(visitor: string, gameId?: string, opts?: { holdSlot?: boolean; model?: string }): { ok: true } | { error: string } {
     this.roll();
     const holdSlot = opts?.holdSlot !== false;
-    if (this.effectiveSpent() >= this.limits.dailyBudget) return { error: "daily_budget" };
+    const withinBudget = opts?.model !== undefined ? this.hasModelBudget(opts.model) : this.effectiveSpent() < this.limits.dailyBudget;
+    if (!withinBudget) return { error: "daily_budget" };
     if (holdSlot && this.active.size >= this.limits.maxConcurrentFreeGames) return { error: "busy" };
     const key = visitorBucket(visitor);
     const played = this.games.get(key) ?? 0;
@@ -222,14 +259,27 @@ export class Caps {
     return true;
   }
 
-  addCost(dollars: number) {
+  addCost(dollars: number, model?: string) {
     this.roll();
-    if (Number.isFinite(dollars) && dollars > 0) this.spent += dollars;
+    if (Number.isFinite(dollars) && dollars > 0) {
+      this.spent += dollars;
+      if (model) this.spentByModel.set(model, (this.spentByModel.get(model) ?? 0) + dollars);
+    }
   }
 
   budgetLeft(): boolean {
     this.roll();
     return this.spent < this.limits.dailyBudget;
+  }
+
+  pickHumanAutoModel(): string | null {
+    this.roll();
+    return this.findHumanAutoModel();
+  }
+
+  modelBudgetLeft(model: string): boolean {
+    this.roll();
+    return this.hasModelBudget(model);
   }
 }
 
@@ -246,6 +296,7 @@ export interface CapsKV {
 interface CapsMeta {
   today: string;
   spent: number;
+  spentByModel?: Record<string, number>;
   judgeTotal?: number;
   active: Array<[string, number]>;
 }
@@ -264,6 +315,7 @@ export class SplitCaps {
   readonly limits: Required<Limits>;
   private today = "";
   private spent = 0;
+  private spentByModel = new Map<string, number>();
   private judgeTotal = 0;
   private active = new Map<string, number>();
   private visitors = new Map<string, VisitorRow>();
@@ -285,6 +337,7 @@ export class SplitCaps {
     if (meta) {
       this.today = meta.today;
       this.spent = meta.spent;
+      this.spentByModel = new Map(Object.entries(meta.spentByModel ?? {}));
       this.judgeTotal = meta.judgeTotal ?? 0;
       this.active = new Map(meta.active ?? []);
       this.loaded = true;
@@ -295,6 +348,7 @@ export class SplitCaps {
     if (legacy && legacy.today === day(this.now())) {
       this.today = legacy.today;
       this.spent = legacy.spent;
+      this.spentByModel = new Map(Object.entries(legacy.spentByModel ?? {}));
     }
     this.loaded = true;
   }
@@ -311,6 +365,7 @@ export class SplitCaps {
     await this.safePut(META_KEY, {
       today: this.today,
       spent: this.spent,
+      spentByModel: Object.fromEntries(this.spentByModel),
       judgeTotal: this.judgeTotal,
       active: [...this.active],
     } satisfies CapsMeta);
@@ -323,6 +378,7 @@ export class SplitCaps {
     if (d !== this.today) {
       this.today = d;
       this.spent = 0;
+      this.spentByModel.clear();
       this.judgeTotal = 0;
       this.active.clear();
       this.visitors.clear();
@@ -371,19 +427,42 @@ export class SplitCaps {
     return this.spent + this.active.size * this.limits.reservePerGame;
   }
 
-  async status(visitor: string): Promise<{ available: boolean; gamesLeft: number }> {
-    await this.roll();
-    const bucket = visitorBucket(visitor);
-    const budgetLeft = this.effectiveSpent() < this.limits.dailyBudget;
-    if (!budgetLeft) return { available: false, gamesLeft: 0 };
-    const row = await this.getVisitor(bucket);
-    return { available: true, gamesLeft: Math.max(0, this.limits.gamesPerVisitor - row.games) };
+  private findHumanAutoModel(): string | null {
+    for (const tier of this.limits.humanAutoTiers) {
+      if ((this.spentByModel.get(tier.model) ?? 0) < tier.dailyBudget) return tier.model;
+    }
+    return null;
   }
 
-  async claimGame(visitor: string, gameId?: string, opts?: { holdSlot?: boolean }): Promise<{ ok: true } | { error: string }> {
+  private hasModelBudget(model: string): boolean {
+    const tier = this.limits.humanAutoTiers.find((t) => t.model === model);
+    if (!tier) return this.spent < this.limits.dailyBudget;
+    return (this.spentByModel.get(tier.model) ?? 0) < tier.dailyBudget;
+  }
+
+  async status(visitor: string): Promise<CapsStatus> {
+    await this.roll();
+    const bucket = visitorBucket(visitor);
+    const aiAvailable = this.effectiveSpent() < this.limits.dailyBudget;
+    const humanAvailable = this.findHumanAutoModel() !== null;
+    if (!aiAvailable && !humanAvailable) {
+      return { available: false, gamesLeft: 0, humanAvailable: false, humanGamesLeft: 0 };
+    }
+    const row = await this.getVisitor(bucket);
+    const left = Math.max(0, this.limits.gamesPerVisitor - row.games);
+    return {
+      available: aiAvailable,
+      gamesLeft: aiAvailable ? left : 0,
+      humanAvailable,
+      humanGamesLeft: humanAvailable ? left : 0,
+    };
+  }
+
+  async claimGame(visitor: string, gameId?: string, opts?: { holdSlot?: boolean; model?: string }): Promise<{ ok: true } | { error: string }> {
     await this.roll();
     const holdSlot = opts?.holdSlot !== false;
-    if (this.effectiveSpent() >= this.limits.dailyBudget) return { error: "daily_budget" };
+    const withinBudget = opts?.model !== undefined ? this.hasModelBudget(opts.model) : this.effectiveSpent() < this.limits.dailyBudget;
+    if (!withinBudget) return { error: "daily_budget" };
     if (holdSlot && this.active.size >= this.limits.maxConcurrentFreeGames) return { error: "busy" };
     const bucket = visitorBucket(visitor);
     const row = await this.getVisitor(bucket);
@@ -455,10 +534,21 @@ export class SplitCaps {
     return this.spent < this.limits.dailyBudget;
   }
 
-  async addCost(dollars: number): Promise<void> {
+  async pickHumanAutoModel(): Promise<string | null> {
+    await this.roll();
+    return this.findHumanAutoModel();
+  }
+
+  async modelBudgetLeft(model: string): Promise<boolean> {
+    await this.roll();
+    return this.hasModelBudget(model);
+  }
+
+  async addCost(dollars: number, model?: string): Promise<void> {
     await this.roll();
     if (Number.isFinite(dollars) && dollars > 0) {
       this.spent += dollars;
+      if (model) this.spentByModel.set(model, (this.spentByModel.get(model) ?? 0) + dollars);
       await this.saveMeta();
     }
   }

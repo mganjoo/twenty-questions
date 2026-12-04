@@ -8,19 +8,20 @@ import { pickRandomTargets, type HumanTarget } from "../server/humanPool";
 import { hashPlayToken, randomPlayToken, type GameConfig, type GiveUpResult, type HumanTurnInput, type TurnErrorCode, type TurnResult } from "../server/runner";
 import type { GameMode, GameView } from "../server/events";
 import { CATEGORIES, type Category, type GameResult } from "../engine/types";
-import { FREE_PAIR, isFreePair, isModel } from "../engine/models";
-import { visitorBucket } from "./caps";
+import { AUTO_ANSWERER, FREE_PAIR, HUMAN_AUTO_TIERS, isFreePair, isModel } from "../engine/models";
+import { type CapsStatus, visitorBucket } from "./caps";
 
 type Awaitable<T> = T | Promise<T>;
 
 export interface CapsApi {
-  status(visitor: string): Awaitable<{ available: boolean; gamesLeft: number }>;
-  claimGame(visitor: string, gameId?: string, opts?: { holdSlot?: boolean }): Awaitable<{ ok: true } | { error: string }>;
+  status(visitor: string): Awaitable<CapsStatus>;
+  claimGame(visitor: string, gameId?: string, opts?: { holdSlot?: boolean; model?: string }): Awaitable<{ ok: true } | { error: string }>;
   claimUserGame?(owner: string): Awaitable<boolean>;
+  pickHumanAutoModel(): Awaitable<string | null>;
   useJudge(visitor: string, opts?: { ignoreGlobal?: boolean }): Awaitable<boolean>;
   useReport(visitor: string): Awaitable<boolean>;
   useStats?(visitor: string): Awaitable<boolean>;
-  addCost?(dollars: number): Awaitable<void>;
+  addCost?(dollars: number, model?: string): Awaitable<void>;
 }
 
 export type ResumeResult = "ok" | "not_paused" | "expired" | "forbidden";
@@ -107,13 +108,14 @@ const GAME_PAGE = /^\/api\/games\/([^/]+)$/;
 async function startHumanGame(req: Request, body: any, visitor: string, session: Session | null, d: RelayDeps): Promise<Response> {
   const category = body.category;
   if (!isCategory(category)) return gameError(400, "bad_category", "Pick a category first.");
-  const answerer = body.answerer ?? FREE_PAIR.answerer;
-  if (!isModel(answerer)) return gameError(400, "bad_model", "Pick a model from the list.");
-  if (!session && answerer !== FREE_PAIR.answerer) return gameError(402, "needs_key", "Connect OpenRouter to play.");
+  const requested = body.answerer ?? AUTO_ANSWERER;
+  const answererAuto = requested === AUTO_ANSWERER;
+  if (!answererAuto && !isModel(requested)) return gameError(400, "bad_model", "Pick a model from the list.");
+  if (!session && !answererAuto) return gameError(402, "needs_key", "Connect OpenRouter to play.");
   if (!session) {
     const status = await d.caps.status(visitor);
-    if (!status.available) return gameError(429, "daily_budget", CAPS_MESSAGES.daily_budget!);
-    if (status.gamesLeft <= 0) return gameError(429, "visitor_limit", CAPS_MESSAGES.visitor_limit!);
+    if (!status.humanAvailable) return gameError(429, "daily_budget", CAPS_MESSAGES.daily_budget!);
+    if (status.humanGamesLeft <= 0) return gameError(429, "visitor_limit", CAPS_MESSAGES.visitor_limit!);
   }
 
   const candidates = (d.pickTargets ?? pickRandomTargets)(category, HUMAN_POOL_TRIES);
@@ -132,14 +134,19 @@ async function startHumanGame(req: Request, body: any, visitor: string, session:
   if (!picked) return gameError(502, "wikipedia", "Couldn't pick a secret right now. Try again.");
 
   const id = crypto.randomUUID();
+  let answerer: string;
   if (session) {
+    answerer = answererAuto ? HUMAN_AUTO_TIERS[0].model : requested;
     const ownerKey = session.identified ? session.owner : `anon:${visitorBucket(visitor)}`;
     if (d.caps.claimUserGame && !(await d.caps.claimUserGame(ownerKey))) {
       return gameError(429, "visitor_limit", "Too many games today.");
     }
   } else {
+    const resolved = await d.caps.pickHumanAutoModel();
+    if (!resolved) return gameError(429, "daily_budget", CAPS_MESSAGES.daily_budget!);
+    answerer = resolved;
     // Human games enforce daily caps without holding an idle AI concurrency slot between turns.
-    const claim = await d.caps.claimGame(visitor, id, { holdSlot: false });
+    const claim = await d.caps.claimGame(visitor, id, { holdSlot: false, model: answerer });
     if ("error" in claim) return gameError(429, claim.error, CAPS_MESSAGES[claim.error] ?? "No free games right now.");
   }
 
@@ -155,6 +162,7 @@ async function startHumanGame(req: Request, body: any, visitor: string, session:
     revealCategory: true,
     guesser: "human",
     answerer,
+    answererAuto,
     mode: "human",
     themes: picked.themes,
     playTokenHash,

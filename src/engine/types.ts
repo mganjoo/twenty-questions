@@ -77,6 +77,8 @@ export interface GameResult {
   guesser: string;
   guesserEffort?: ReasoningEffort;
   answerer: string;
+  // True when a human game used Auto answerer; `answerer` holds the resolved model id for D1/debug.
+  answererAuto?: boolean;
   revealCategory: boolean;
   outcome: "won" | "lost" | "forfeit" | "error";
   forfeitBy?: Side;

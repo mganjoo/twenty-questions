@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ANSWERER, BENCH_ROUTES, GUESSERS, SEASON } from "../src/bench/config";
-import { BENCH_MODEL_NAMES, MODELS, isModel } from "../src/engine/models";
+import { AUTO_ANSWERER, BENCH_MODEL_NAMES, FREE_ROUTES, HUMAN_AUTO_TIERS, MODELS, isModel } from "../src/engine/models";
 import { parseGuesserSpec } from "../src/engine/scoring";
 import type { Target } from "../src/engine/types";
 import { modelName } from "../web/src/lib/clients";
@@ -52,6 +52,14 @@ describe("Season 3 models and display names", () => {
     }
     expect(modelName("openai/gpt-5.6-sol")).toBe("GPT-5.6 Sol");
     expect(modelName("openai/gpt-5.6-luna")).toBe("GPT-5.6 Luna");
+    expect(modelName("human")).toBe("You");
+    expect(modelName(AUTO_ANSWERER)).toBe("Auto");
+    expect(isModel(AUTO_ANSWERER)).toBe(false);
+    expect(HUMAN_AUTO_TIERS).toEqual([
+      { model: "google/gemini-4-hydrogen", dailyBudget: 2 },
+      { model: "anthropic/claude-haiku-5.5", dailyBudget: 3 },
+    ]);
+    expect(FREE_ROUTES).toEqual({ "*": "openrouter" });
     expect(modelName("vendor/unknown-model")).toBe("unknown-model");
     expect(modelName("toString")).toBe("toString");
   });

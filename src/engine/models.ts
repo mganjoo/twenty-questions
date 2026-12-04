@@ -142,6 +142,20 @@ export interface Pair {
 // The only pair the site's key pays for.
 export const FREE_PAIR: Pair = { guesser: "google/gemini-4-hydrogen", answerer: "google/gemini-4-hydrogen" };
 
+// Human-mode automatic answerer selection: plays free on the first tier with
+// daily budget left, rolling over in preference order without exposing the model.
+export const AUTO_ANSWERER = "auto" as const;
+
+export interface AutoTier {
+  readonly model: string;
+  readonly dailyBudget: number;
+}
+
+export const HUMAN_AUTO_TIERS = [
+  { model: "google/gemini-4-hydrogen", dailyBudget: 2 },
+  { model: "anthropic/claude-haiku-5.5", dailyBudget: 3 },
+] as const satisfies readonly AutoTier[];
+
 // Default provider routing for free site games; explicit and never inferred from env keys.
 export const FREE_ROUTES: RouteTable = { "*": "openrouter" };
 

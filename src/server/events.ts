@@ -14,6 +14,7 @@ export interface StartEvent {
   category: Category;
   revealCategory: boolean;
   guesser: string;
+  // "auto" during live human Auto games so the underlying model isn't revealed.
   answerer: string;
   mode?: GameMode;
 }

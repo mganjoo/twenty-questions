@@ -1,22 +1,24 @@
-import { BENCH_MODEL_NAMES, MODELS } from "../../../src/engine/models";
+import { AUTO_ANSWERER, BENCH_MODEL_NAMES, MODELS } from "../../../src/engine/models";
 import type { Category } from "../../../src/engine/types";
 import type { SiteStats, StumpedGame } from "../../../src/server/archive";
 
 export type { ModelStats, SiteStats, StumpedGame } from "../../../src/server/archive";
-export { FREE_PAIR, MODELS, isFreePair, isModel, type Pair } from "../../../src/engine/models";
+export { AUTO_ANSWERER, FREE_PAIR, MODELS, isFreePair, isModel, type Pair } from "../../../src/engine/models";
 
 export const modelName = (id: string) =>
   id === "human"
     ? "You"
-    : (MODELS.find((m) => m.id === id)?.name ??
-      (Object.hasOwn(BENCH_MODEL_NAMES, id) ? BENCH_MODEL_NAMES[id]! : id.split("/").pop()!));
+    : id === AUTO_ANSWERER
+      ? "Auto"
+      : (MODELS.find((m) => m.id === id)?.name ??
+        (Object.hasOwn(BENCH_MODEL_NAMES, id) ? BENCH_MODEL_NAMES[id]! : id.split("/").pop()!));
 
-export async function freeStatus(): Promise<{ available: boolean; gamesLeft: number }> {
+export async function freeStatus(): Promise<{ available: boolean; gamesLeft: number; humanAvailable: boolean; humanGamesLeft: number }> {
   try {
     const r = await fetch("/api/free/status");
-    return r.ok ? r.json() : { available: false, gamesLeft: 0 };
+    return r.ok ? r.json() : { available: false, gamesLeft: 0, humanAvailable: false, humanGamesLeft: 0 };
   } catch {
-    return { available: false, gamesLeft: 0 };
+    return { available: false, gamesLeft: 0, humanAvailable: false, humanGamesLeft: 0 };
   }
 }
 

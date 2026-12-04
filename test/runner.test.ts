@@ -9,7 +9,7 @@ import type { ChatClient, ChatRequest, ChatResponse } from "../src/engine/chat";
 import { emptyUsage, type GameResult } from "../src/engine/types";
 import { Caps } from "../src/relay/caps";
 import type { StreamEvent } from "../src/server/events";
-import { type GameConfig, GameRun } from "../src/server/runner";
+import { type GameConfig, GameRun, hashPlayToken } from "../src/server/runner";
 import { MemoryStore, ScriptedClient, reply, toolCall } from "./helpers";
 
 const jev: JevClient = {
@@ -184,6 +184,95 @@ describe("GameRun", () => {
 
   it("has no stream for an unknown game", async () => {
     expect(await new GameRun(new MemoryStore()).stream(-1)).toBeNull();
+  });
+
+  it("lets an already-started human Auto game finish after its tier budget is exhausted while billing per-model spend", async () => {
+    // 1. AI free game records Hydrogen spend into both global spent and spentByModel.
+    const aiCaps = new Caps();
+    const aiRun = new GameRun(new MemoryStore());
+    await aiRun.init({ ...config, id: "ai-h", guesser: "google/gemini-4-hydrogen", answerer: "google/gemini-4-hydrogen" });
+    const aiChat = new ScriptedClient([ask("Is it in Europe?"), yes(), guess("Eiffel Tower")]);
+    await aiRun.run(() => ({ chat: aiChat, jev, budget: aiCaps, callsPerSide: 45 }));
+    expect(aiCaps.snapshot().spentByModel?.["google/gemini-4-hydrogen"]).toBeCloseTo(0.003, 6);
+
+    // 2. Human Auto game pinned to Haiku keeps playing even after both global ($2) and Haiku's tier budget
+    //    are exhausted mid-game (including multi-step bash tool calls), while still billing addCost(cost, model).
+    const caps = new Caps({
+      dailyBudget: 2,
+      gamesPerVisitor: 5,
+      callsPerGame: 45,
+      judgeCallsPerVisitor: 10,
+      reportsPerVisitor: 10,
+      humanAutoTiers: [
+        { model: "google/gemini-4-hydrogen", dailyBudget: 2 },
+        { model: "anthropic/claude-haiku-5.5", dailyBudget: 0.0015 },
+      ],
+    });
+    caps.addCost(2.1, "google/gemini-4-hydrogen");
+    expect(caps.budgetLeft()).toBe(false);
+    expect(caps.pickHumanAutoModel()).toBe("anthropic/claude-haiku-5.5");
+
+    const token = "secret-play-token";
+    const humanRun = new GameRun(new MemoryStore());
+    await humanRun.init({
+      ...config,
+      id: "h-auto",
+      guesser: "human",
+      answerer: "anthropic/claude-haiku-5.5",
+      answererAuto: true,
+      mode: "human",
+      playTokenHash: await hashPlayToken(token),
+      payer: { kind: "free", visitor: "ip" },
+    });
+
+    const humanJev: JevClient = {
+      async decide() {
+        return {
+          answers: {
+            is_guess: { type: "noul", noul: 0.05 },
+            same: { type: "noul", noul: 0.05 },
+          },
+          usage: { ...emptyUsage(), calls: 1, cost: 0.0001 },
+        };
+      },
+    };
+    const humanChat = new ScriptedClient([
+      // Turn 1: single answer call ($0.001) -> Haiku spent = 0.001 < 0.0015
+      yes(),
+      // Turn 2: bash tool call ($0.001 -> crosses 0.0015 mid-turn) + answer call ($0.001) -> still completes
+      reply(null, [toolCall("bash", { command: "cat /article.md" })]),
+      yes(),
+      // Turn 3: starts after Haiku's tier budget is already exhausted -> still completes
+      yes(),
+    ]);
+
+    const t1 = await humanRun.playTurn({ text: "Is it in Europe?", playToken: token }, () => ({
+      chat: humanChat,
+      jev: humanJev,
+      budget: caps,
+      callsPerSide: 45,
+    }));
+    expect(t1.ok).toBe(true);
+
+    const t2 = await humanRun.playTurn({ text: "Is it tall?", playToken: token }, () => ({
+      chat: humanChat,
+      jev: humanJev,
+      budget: caps,
+      callsPerSide: 45,
+    }));
+    expect(t2.ok).toBe(true);
+    expect(caps.modelBudgetLeft("anthropic/claude-haiku-5.5")).toBe(false);
+    expect(caps.pickHumanAutoModel()).toBeNull();
+
+    const t3 = await humanRun.playTurn({ text: "Is it metal?", playToken: token }, () => ({
+      chat: humanChat,
+      jev: humanJev,
+      budget: caps,
+      callsPerSide: 45,
+    }));
+    expect(t3.ok).toBe(true);
+    expect(humanChat.requests).toHaveLength(4);
+    expect(caps.snapshot().spentByModel?.["anthropic/claude-haiku-5.5"]).toBeCloseTo(0.004, 6);
   });
 });
 
