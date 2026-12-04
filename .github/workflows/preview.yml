@@ -56,8 +56,27 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -o pipefail
+          d1_out=$(mktemp)
           out=$(mktemp)
-          trap 'rm -f "$out"' EXIT
+          trap 'rm -f "$d1_out" "$out"' EXIT
+          # cf@1.0.0-rc.6 drops D1 bindings without an explicit id on previews and only inherits
+          # secret_text from Previews Base, so resolve twenty-questions-games-preview by name here.
+          pnpm exec cf d1 list --name twenty-questions-games-preview --quiet > "$d1_out"
+          d1_id=$(node -e '
+            const fs = require("node:fs");
+            const raw = fs.readFileSync(process.argv[1], "utf8");
+            const start = raw.indexOf("[");
+            const end = raw.lastIndexOf("]");
+            const list = start !== -1 && end !== -1 ? JSON.parse(raw.slice(start, end + 1)) : [];
+            const db = list.find((d) => d.name === "twenty-questions-games-preview");
+            if (!db?.uuid) {
+              console.error("D1 database \"twenty-questions-games-preview\" not found. Run: cf d1 create twenty-questions-games-preview");
+              process.exit(1);
+            }
+            process.stdout.write(db.uuid);
+          ' "$d1_out")
+          echo "::add-mask::$d1_id"
+          export TQ_PREVIEW_D1_ID="$d1_id"
           pnpm exec cf previews deploy --preview-name "$SLUG" | tee "$out"
           url=$(node -e '
             const fs = require("node:fs");
@@ -84,11 +103,13 @@ jobs:
           PREVIEW_URL: ${{ steps.deploy.outputs.url }}
         run: |
           sleep 5
-          for path in / /api/free/status; do
+          for check in "/:200" "/api/free/status:200" "/api/stats/site:200" "/api/games/00000000-0000-0000-0000-000000000000:404"; do
+            path="${check%:*}"
+            want="${check##*:}"
             for try in $(seq 1 24); do
               code=$(curl -s -o /dev/null -w '%{http_code}' "$PREVIEW_URL$path")
-              echo "$path -> $code"
-              [ "$code" = 200 ] && break
+              echo "$path -> $code (want $want)"
+              [ "$code" = "$want" ] && break
               [ "$try" = 24 ] && exit 1
               sleep 5
             done

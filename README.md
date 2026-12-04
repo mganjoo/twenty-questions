@@ -119,7 +119,7 @@ git push -f origin HEAD:refs/heads/preview/<name>   # stage current HEAD
 git push origin --delete preview/<name>             # tear down preview
 ```
 
-Previews get isolated Durable Objects and a separate D1 database (`twenty-questions-games-preview`) so staged games never touch production data. One-time Cloudflare setup: create `twenty-questions-games-preview` (`cf d1 create twenty-questions-games-preview`) and, in **Previews Base** on the `twenty-questions` Worker, bind it as `DB` alongside the preview secrets (`OPENROUTER_API_KEY`, `JEV_API_KEY`, and optionally `SESSION_SECRET`).
+Previews get isolated Durable Objects (via `ctx.exports`) and a separate D1 database (`twenty-questions-games-preview`) so staged games never touch production data. One-time Cloudflare setup: create `twenty-questions-games-preview` (`cf d1 create twenty-questions-games-preview`; `.github/workflows/preview.yml` looks up its ID by name at deploy time) and set the preview secrets (`OPENROUTER_API_KEY`, `JEV_API_KEY`, and optionally `SESSION_SECRET`) in **Previews Base** on the `twenty-questions` Worker.
 
 ### OpenRouter sign-in
 

@@ -9,8 +9,6 @@ import { GameRun, type GameConfig, type HumanTurnInput, type RunnerStore } from 
 
 interface Env {
   ASSETS: Fetcher;
-  CAPS: DurableObjectNamespace<CapsStore>;
-  GAMES: DurableObjectNamespace<GameRunner>;
   DB: D1Database;
   // Deploys are tagged with the git sha (deploy.yml); the version id otherwise.
   VERSION: WorkerVersionMetadata;
@@ -130,10 +128,22 @@ export class GameRunner extends DurableObject<Env> {
     return r;
   }
 
+  private depsEnv() {
+    return {
+      OPENROUTER_API_KEY: this.env.OPENROUTER_API_KEY,
+      OPENAI_API_KEY: this.env.OPENAI_API_KEY,
+      ANTHROPIC_API_KEY: this.env.ANTHROPIC_API_KEY,
+      GEMINI_API_KEY: this.env.GEMINI_API_KEY,
+      JEV_API_KEY: this.env.JEV_API_KEY,
+      DEV_UPSTREAM: this.env.DEV_UPSTREAM,
+      CAPS: this.ctx.exports.CapsStore,
+    };
+  }
+
   async alarm() {
     const handoff = this.handoff;
     try {
-      const again = await this.game.run((config) => depsFor(this.env, config, this.key));
+      const again = await this.game.run((config) => depsFor(this.depsEnv(), config, this.key));
       if (again !== undefined && handoff === this.handoff) await this.ctx.storage.setAlarm(again);
     } finally {
       if (handoff === this.handoff) this.key = undefined;
@@ -145,7 +155,7 @@ export class GameRunner extends DurableObject<Env> {
   }
 
   turn(input: HumanTurnInput, key?: string) {
-    return this.game.playTurn(input, (config) => depsFor(this.env, config, key));
+    return this.game.playTurn(input, (config) => depsFor(this.depsEnv(), config, key));
   }
 
   giveUp(playToken?: string) {
@@ -167,8 +177,9 @@ export class GameRunner extends DurableObject<Env> {
 let archive: D1Archive | undefined;
 const archiveFor = (env: Env) => (archive ??= new D1Archive(env.DB, env.VERSION.tag || env.VERSION.id || "dev"));
 
-async function api(req: Request, env: Env): Promise<Response> {
-  const caps = env.CAPS.getByName("global");
+async function api(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const caps = ctx.exports.CapsStore.getByName("global");
+  const games = ctx.exports.GameRunner;
   const visitor = req.headers.get("CF-Connecting-IP") ?? "local";
   try {
     return await handleApi(req, visitor, {
@@ -179,18 +190,18 @@ async function api(req: Request, env: Env): Promise<Response> {
       site: { stats: () => archiveFor(env).siteStats(), stumped: (before) => archiveFor(env).stumped(before) },
       debug: archiveFor(env),
       feedback: {
-        source: async (id) => (await env.GAMES.getByName(id).reportSource()) ?? (await archiveFor(env).reportSource(id)),
+        source: async (id) => (await games.getByName(id).reportSource()) ?? (await archiveFor(env).reportSource(id)),
         add: (r) => archiveFor(env).addFeedback(r),
       },
       debugOwners: (env.DEBUG_OWNERS ?? "").split(",").map((s) => s.trim()).filter((s) => /^[\w-]{43}$/.test(s)),
       games: {
-        start: (config, key) => env.GAMES.getByName(config.id).start(config, key),
-        resume: (id, key, owner) => env.GAMES.getByName(id).resume(key, owner),
-        events: (id, r) => env.GAMES.getByName(id).fetch(r),
-        access: (id, owner, playToken) => env.GAMES.getByName(id).access(owner, playToken),
+        start: (config, key) => games.getByName(config.id).start(config, key),
+        resume: (id, key, owner) => games.getByName(id).resume(key, owner),
+        events: (id, r) => games.getByName(id).fetch(r),
+        access: (id, owner, playToken) => games.getByName(id).access(owner, playToken),
         finished: (id) => archiveFor(env).result(id),
-        turn: (id, input, key) => env.GAMES.getByName(id).turn(input, key),
-        giveUp: (id, playToken) => env.GAMES.getByName(id).giveUp(playToken),
+        turn: (id, input, key) => games.getByName(id).turn(input, key),
+        giveUp: (id, playToken) => games.getByName(id).giveUp(playToken),
       },
     });
   } catch (e) {
@@ -241,7 +252,7 @@ export default {
       const hit = await caches.default.match(cacheKey);
       if (hit) return hit;
     }
-    const res = withSecurityHeaders(await api(req, env), url);
+    const res = withSecurityHeaders(await api(req, env, ctx), url);
     if (cacheKey && res.ok) ctx.waitUntil(caches.default.put(cacheKey, res.clone()));
     return res;
   },
