@@ -1,6 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import type { Message } from "../../../src/engine/openrouter";
-import { signIn } from "../lib/auth";
 import {
   bashCommand,
   byCategory,
@@ -22,7 +21,7 @@ import {
 import { navigate } from "../lib/nav";
 import { Link } from "../ui";
 
-// For milind only: the API behind it answers to listed owners (src/relay/handler.ts debugGate).
+// For milind only: /api/debug/* is gated by Cloudflare Access JWT verification (src/auth/access.ts).
 export function Debug({ path }: { path: string }) {
   return path ? <GamePage key={path} id={decodeURIComponent(path)} /> : <ListPage />;
 }
@@ -45,22 +44,15 @@ function useLoad<T>(url: string | null): Load<T> {
 function Gate<T>({ s, children }: { s: Load<T>; children: (data: T) => ReactNode }) {
   if (s.kind === "ok") return <>{children(s.data)}</>;
   if (s.kind === "loading") return <p className="muted">Loading…</p>;
-  if (s.kind === "sign_in")
+  if (s.kind === "restricted")
     return (
       <div className="dbg-gate">
-        <button
-          className="btn primary small"
-          onClick={signIn}
-        >
-          Sign in
-        </button>
-      </div>
-    );
-  if (s.kind === "not_allowed")
-    return (
-      <div className="dbg-gate">
-        <p>Not allowed.</p>
-        {s.owner && <code className="dbg-owner">{s.owner}</code>}
+        <p>Access restricted.</p>
+        {s.reload && (
+          <a className="btn small" href={location.pathname}>
+            Reload
+          </a>
+        )}
       </div>
     );
   return <p className="muted">Failed ({s.status || "network"}).</p>;

@@ -3,7 +3,7 @@ import type { Message } from "../src/engine/openrouter";
 import { CORRECTION, MALFORMED_CALL, NUDGE } from "../src/engine/rules";
 import type { GameResult } from "../src/engine/types";
 import { debugTranscript } from "../src/server/archive";
-import { byCategory, bashCommand, exactMatch, fromEvents, lineCount, marks, shape, turnLabel } from "../web/src/lib/debug";
+import { byCategory, bashCommand, exactMatch, fromEvents, lineCount, load, marks, shape, turnLabel } from "../web/src/lib/debug";
 
 const result = (events: GameResult["events"]): GameResult => ({
   id: "g1",
@@ -129,5 +129,35 @@ describe("helpers", () => {
     expect(lineCount("")).toBe(0);
     expect(lineCount("a\nb")).toBe(2);
     expect(bashCommand("ask_question", '{"command":"x"}')).toBeNull();
+  });
+});
+
+describe("load", () => {
+  it("maps 401 and 403 to restricted without exposing any payload fields", async () => {
+    const r401 = await load("/api/debug/things", async () => Response.json({ error: "sign_in" }, { status: 401 }));
+    const r403 = await load("/api/debug/things", async () => Response.json({ error: "forbidden", owner: "leaked" }, { status: 403 }));
+    expect(r401).toEqual({ kind: "restricted" });
+    expect(r403).toEqual({ kind: "restricted" });
+  });
+
+  it("maps an opaque Access login redirect to restricted with reload", async () => {
+    let seenInit: RequestInit | undefined;
+    const opaque = { type: "opaqueredirect", status: 0, ok: false } as unknown as Response;
+    const r = await load("/api/debug/things", async (_url, init) => {
+      seenInit = init;
+      return opaque;
+    });
+    expect(seenInit?.redirect).toBe("manual");
+    expect(r).toEqual({ kind: "restricted", reload: true });
+  });
+
+  it("returns ok data on 200 and error on failures", async () => {
+    expect(await load("/api/debug/things", async () => Response.json({ things: [] }))).toEqual({ kind: "ok", data: { things: [] } });
+    expect(await load("/api/debug/things", async () => Response.json({ error: "internal" }, { status: 500 }))).toEqual({ kind: "error", status: 500 });
+    expect(
+      await load("/api/debug/things", async () => {
+        throw new TypeError("network");
+      }),
+    ).toEqual({ kind: "error", status: 0 });
   });
 });

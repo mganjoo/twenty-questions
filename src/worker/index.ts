@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { type AccessCache, hasSuspiciousPath, resolveDebugAccess } from "../auth/access";
 import { Sealer } from "../auth/seal";
 import type { AuthDeps } from "../auth/session";
 import { SplitCaps } from "../relay/caps";
@@ -25,13 +26,17 @@ interface Env {
   SESSION_SECRET_PREVIOUS?: string;
   // Local dev only: base URL of a fake upstream (<base>/openrouter, <base>/openai, <base>/anthropic, <base>/google, <base>/auth, <base>/jev).
   DEV_UPSTREAM?: string;
-  // Optional Worker secret: comma-separated owner hashes allowed into /api/debug/*.
-  DEBUG_OWNERS?: string;
+  // Optional Worker secrets/vars for Cloudflare Access JWT verification on /api/debug/*.
+  // Kept out of cloudflare.config.ts so deploys succeed before Access is provisioned.
+  CF_ACCESS_TEAM?: string;
+  CF_ACCESS_AUD?: string;
+  CF_ACCESS_EMAILS?: string;
 }
 
 const DEV_SESSION_SECRET = "local dev only, not a secret, 32+ chars";
 
 let sealer: { id: string; sealer: Promise<Sealer> } | undefined;
+const accessCache: { current: AccessCache | undefined } = { current: undefined };
 // Sign-in is off (auth routes answer 503) without a usable secret; the rest of the API carries on.
 async function authFor(env: Env, req: Request): Promise<AuthDeps | undefined> {
   const dev = devUpstream(env);
@@ -199,7 +204,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext): Promise<Respo
         source: async (id) => (await games.getByName(id).reportSource()) ?? (await archiveFor(env).reportSource(id)),
         add: (r) => archiveFor(env).addFeedback(r),
       },
-      debugOwners: (env.DEBUG_OWNERS ?? "").split(",").map((s) => s.trim()).filter((s) => /^[\w-]{43}$/.test(s)),
+      debugAccess: resolveDebugAccess(env, req, accessCache),
       games: {
         start: (config, key) => games.getByName(config.id).start(config, key),
         resume: (id, key, owner) => games.getByName(id).resume(key, owner),
@@ -219,6 +224,9 @@ async function api(req: Request, env: Env, ctx: ExecutionContext): Promise<Respo
 
 function withSecurityHeaders(res: Response, url: URL): Response {
   const headers = new Headers(res.headers);
+  if (url.pathname === "/api/debug" || url.pathname.startsWith("/api/debug/")) {
+    headers.set("Cache-Control", "no-store");
+  }
   if (!headers.has("Referrer-Policy")) headers.set("Referrer-Policy", "same-origin");
   if (!headers.has("X-Content-Type-Options")) headers.set("X-Content-Type-Options", "nosniff");
   if (!headers.has("X-Frame-Options")) headers.set("X-Frame-Options", "DENY");
@@ -251,6 +259,12 @@ function statsCacheKey(url: URL): Request | null {
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
+    if (hasSuspiciousPath(req.url)) {
+      return withSecurityHeaders(
+        Response.json({ error: "bad_request" }, { status: 400, headers: { "Cache-Control": "no-store" } }),
+        url,
+      );
+    }
     if (!url.pathname.startsWith("/api/")) return withSecurityHeaders(await env.ASSETS.fetch(req), url);
     // Stats are the same for everyone: serve them from the edge cache for a minute.
     const cacheKey = req.method === "GET" ? statsCacheKey(url) : null;

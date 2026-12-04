@@ -415,7 +415,7 @@ describe("without a session secret", () => {
   });
 });
 
-describe("the debug routes", () => {
+describe("the debug routes are decoupled from OpenRouter sign-in", () => {
   const ROUTES = ["/api/debug/games?q=x", "/api/debug/things", "/api/debug/games/abc", "/api/debug/feedback", "/api/debug/feedback?game=abc"];
   const debug = {
     findGames: async () => [],
@@ -423,45 +423,15 @@ describe("the debug routes", () => {
     game: async () => ({ game: {}, result: {}, transcript: null }) as never,
     feedback: async () => [],
   };
-  const statuses = async (t: Awaited<ReturnType<typeof setup>>) =>
-    Promise.all(ROUTES.map(async (r) => {
-      const res = await t.call(r);
-      expect(res.headers.get("Cache-Control")).toBe("no-store");
-      return [res.status, await res.json()];
-    }));
 
-  it("want a sign-in", async () => {
-    const t = await setup({ extra: { debug, debugOwners: [] } });
-    expect(await statuses(t)).toEqual(ROUTES.map(() => [401, { error: "sign_in" }]));
-  });
-
-  it("refuse a signed-in player not on the list, and tell them their owner hash", async () => {
-    const t = await setup({ extra: { debug, debugOwners: ["someone-else"] } });
-    await t.signIn();
-    const owner = (await readSession(new Request(SITE, { headers: { Cookie: t.browser.cookie } }), t.auth))!.owner;
-    expect(owner).toMatch(/^[\w-]{43}$/);
-    expect(await statuses(t)).toEqual(ROUTES.map(() => [403, { error: "not_allowed", owner }]));
-  });
-
-  it("let a listed owner in, the same at every sign-in", async () => {
-    const first = await setup();
-    await first.signIn();
-    const owner = (await readSession(new Request(SITE, { headers: { Cookie: first.browser.cookie } }), first.auth))!.owner;
-    const t = await setup({ extra: { debug, debugOwners: [owner] } });
-    await t.signIn();
-    expect((await statuses(t)).map(([s]) => s)).toEqual(ROUTES.map(() => 200));
-    expect(await (await t.call("/api/debug/nope")).json()).toEqual({ error: "not_found" });
-  });
-
-  it("never let in a session without an OpenRouter user id", async () => {
+  it("refuses OpenRouter sessions with 403 and no owner hash when Cloudflare Access is absent", async () => {
     const t = await setup({ extra: { debug } });
-    await t.signIn({ userId: "" });
-    const session = (await readSession(new Request(SITE, { headers: { Cookie: t.browser.cookie } }), t.auth))!;
-    expect(session.identified).toBe(false);
-    expect(await statuses(t)).toEqual(ROUTES.map(() => [403, { error: "not_allowed" }]));
-    // Not even if its random hash were somehow listed.
-    const listed = await setup({ extra: { debug, debugOwners: [session.owner] } });
-    listed.browser.jar = t.browser.jar;
-    expect((await statuses(listed)).map(([s]) => s)).toEqual(ROUTES.map(() => 403));
+    await t.signIn();
+    for (const r of ROUTES) {
+      const res = await t.call(r);
+      expect(res.status, r).toBe(403);
+      expect(res.headers.get("Cache-Control")).toBe("no-store");
+      expect(await res.json()).toEqual({ error: "forbidden" });
+    }
   });
 });

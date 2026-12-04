@@ -56,7 +56,7 @@ Required: `OPENROUTER_API_KEY` and `JEV_API_KEY`, passed at deploy time (`pnpm r
 Optional, and left out of `cloudflare.config.ts` so deploys work without them:
 
 - `SESSION_SECRET` (at least 32 characters; `openssl rand -base64 48`) turns on OpenRouter sign-in. `SESSION_SECRET_PREVIOUS` is for rotation (see [OpenRouter sign-in](#openrouter-sign-in)).
-- `DEBUG_OWNERS`: comma-separated owner hashes allowed to read `/api/debug/*`.
+- `CF_ACCESS_TEAM`, `CF_ACCESS_AUD`, and optionally `CF_ACCESS_EMAILS`: Cloudflare Access JWT verification for `/api/debug/*` (see [Debug viewer (Cloudflare Access)](#debug-viewer-cloudflare-access)).
 - `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`: only if `FREE_ROUTES` sends free-tier models to a provider directly.
 
 Set each one with:
@@ -149,7 +149,7 @@ Once per deploy that touches sign-in, on the live site:
 
 ### Game data
 
-Every finished game (won, lost, forfeit or error) is saved as one row in the `games` table of the D1 database `twenty-questions-games` (binding `DB`). The row has the target, the models, the outcome and cost, the deployed git sha (`app_version`), and the whole `GameResult` as `result_json`. Nothing that identifies the player is stored. The schema is `migrations/0001_games.sql`. Each game's full model transcripts (the guesser's messages, the answerer's per turn) go in a separate `transcripts` table (`migrations/0002_transcripts.sql`), served read-only at `/api/debug/games?q=`, `/api/debug/things` and `/api/debug/games/<id>` to owner hashes listed in the optional `DEBUG_OWNERS` Worker secret (comma-separated; unset locks `/api/debug/*` to everyone). The first deploy creates the database and the Worker applies the schema itself, so there's no manual step.
+Every finished game (won, lost, forfeit or error) is saved as one row in the `games` table of the D1 database `twenty-questions-games` (binding `DB`). The row has the target, the models, the outcome and cost, the deployed git sha (`app_version`), and the whole `GameResult` as `result_json`. Nothing that identifies the player is stored. The schema is `migrations/0001_games.sql`. Each game's full model transcripts (the guesser's messages, the answerer's per turn) go in a separate `transcripts` table (`migrations/0002_transcripts.sql`), served read-only at `/api/debug/games?q=`, `/api/debug/things`, `/api/debug/feedback` and `/api/debug/games/<id>` behind [Cloudflare Access](#debug-viewer-cloudflare-access). The first deploy creates the database and the Worker applies the schema itself, so there's no manual step.
 
 ```sh
 cf d1 list --name twenty-questions-games --fields uuid           # the database id
@@ -158,6 +158,35 @@ cf d1 query <id> --sql "SELECT * FROM games" > games.json         # everything, 
 ```
 
 Locally, `cf dev` keeps its own copy: `curl -X POST localhost:5173/cdn-cgi/local/explorer/api/d1/database/DB-twenty-questions/raw -H 'Content-Type: application/json' -d '{"sql":"SELECT * FROM games"}'`.
+
+### Debug viewer (Cloudflare Access)
+
+`/debug` and `/api/debug/*` are gated by Cloudflare Access JWT verification (`src/auth/access.ts`). Every request to `/api/debug/*` must carry a valid `Cf-Access-Jwt-Assertion` JWT signed by your Zero Trust team's JWKS (`/cdn-cgi/access/certs`) for the configured Audience (`AUD`). Until `CF_ACCESS_TEAM` and `CF_ACCESS_AUD` are set, `/api/debug/*` fails closed (`403`) to everyone.
+
+One-time setup in Cloudflare Zero Trust:
+
+1. Open **Zero Trust → Access → Applications → Add an application → Self-hosted**.
+2. Create **one** application with two public hostnames covering both `20questions.ganjoo.xyz/debug*` and `20questions.ganjoo.xyz/api/debug/*` (so both share a single AUD tag). Attach one Allow policy for your email only (no Service Auth or Bypass rules) and pick a short session duration (the Worker honours tokens until `exp`).
+3. Copy your team slug (`<team>` from `https://<team>.cloudflareaccess.com`) and the application's **Application Audience (AUD) Tag**.
+4. Set the Worker secrets on `twenty-questions` (leave them unset in **Previews Base** so preview URLs stay closed at `403`; the old `DEBUG_OWNERS` secret can be deleted):
+
+```sh
+cf workers secrets update --worker twenty-questions --type secret_text CF_ACCESS_TEAM
+cf workers secrets update --worker twenty-questions --type secret_text CF_ACCESS_AUD
+# Recommended defense-in-depth email allowlist (comma-separated, case-insensitive):
+cf workers secrets update --worker twenty-questions --type secret_text CF_ACCESS_EMAILS
+```
+
+Verify after setup:
+
+```sh
+curl -i https://20questions.ganjoo.xyz/api/debug/things                              # 302 to Access login
+curl -i -H 'Cf-Access-Authenticated-User-Email: you@example.com' \
+  https://20questions.ganjoo.xyz/api/debug/things                                    # 302 (or 403 at Worker)
+curl -i --path-as-is https://20questions.ganjoo.xyz/api/x/../debug/things            # 302 to Access login (or 400 at Worker)
+```
+
+Locally, `/debug` is open without Access only when running `cf dev` against a local fake upstream (`TQ_DEV_UPSTREAM=http://localhost:<port> pnpm dev`) with no `CF_ACCESS_*` variables set.
 
 ## License
 

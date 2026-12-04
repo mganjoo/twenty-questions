@@ -6,19 +6,24 @@ import type { FeedbackRow } from "../../../src/server/feedback";
 
 export type { DebugAnswerTurn, DebugGame, FeedbackRow, GameListing, ThingListing };
 
-export type Load<T> = { kind: "loading" } | { kind: "sign_in" } | { kind: "not_allowed"; owner?: string } | { kind: "error"; status: number } | { kind: "ok"; data: T };
+export type Load<T> =
+  | { kind: "loading" }
+  | { kind: "restricted"; reload?: boolean }
+  | { kind: "error"; status: number }
+  | { kind: "ok"; data: T };
 
-export async function load<T>(path: string): Promise<Load<T>> {
+export async function load<T>(path: string, fetchFn: typeof fetch = fetch): Promise<Load<T>> {
   let r: Response;
   try {
-    r = await fetch(path);
+    // Don't follow a Cloudflare Access login redirect inside fetch (which fails CORS); surface it cleanly instead.
+    r = await fetchFn(path, { redirect: "manual" });
   } catch {
     return { kind: "error", status: 0 };
   }
+  if (r.type === "opaqueredirect") return { kind: "restricted", reload: true };
   // Always read the body, so the response is done with.
   const body = (await r.json().catch(() => null)) as unknown;
-  if (r.status === 401) return { kind: "sign_in" };
-  if (r.status === 403) return { kind: "not_allowed", owner: (body as { owner?: string } | null)?.owner };
+  if (r.status === 401 || r.status === 403) return { kind: "restricted" };
   if (!r.ok || body === null) return { kind: "error", status: r.status };
   return { kind: "ok", data: body as T };
 }

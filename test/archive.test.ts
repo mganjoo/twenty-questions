@@ -1,4 +1,3 @@
-import { Sealer } from "../src/auth/seal";
 import { describe, expect, it } from "vitest";
 import type { JevClient } from "../src/engine/jev";
 import { ModelError, UnavailableError } from "../src/engine/openrouter";
@@ -214,15 +213,12 @@ describe("stats for a thing", () => {
   });
 });
 
-// Signed in as a listed owner; the gate itself is tested in auth.test.ts.
+// Authenticated for the debug API; the Access JWT gate itself is tested in access.test.ts.
 const get = async (archive: D1Archive, path: string) => {
-    const sealer = await Sealer.from("s".repeat(40));
-    const exp = Date.now() + 60_000;
-    const cookie = await sealer.seal({ k: "sk-or-v1-x", kexp: exp, o: "me", u: 1 }, "session", exp);
-    const deps = { caps: new Caps(), games: {} as never, jev, auth: { sealer }, debug: archive, debugOwners: ["me"] };
-    const res = await handleApi(new Request(`https://x${path}`, { headers: { Cookie: `__Host-tq_session=${cookie}` } }), "v", deps);
-    return { status: res.status, body: (await res.json()) as any };
-  };
+  const deps = { caps: new Caps(), games: {} as never, jev, debug: archive, debugAccess: { verify: async () => true } };
+  const res = await handleApi(new Request(`https://x${path}`), "v", deps);
+  return { status: res.status, body: (await res.json()) as any };
+};
 
 describe("transcripts and the debug API", () => {
 

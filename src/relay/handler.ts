@@ -1,3 +1,4 @@
+import type { AccessVerifier } from "../auth/access";
 import { type AuthDeps, type Session, handleAuth, readCookie, readSession } from "../auth/session";
 import type { JevClient } from "../engine/jev";
 import { classifyCategory, classifyMany } from "../engine/judge";
@@ -72,8 +73,8 @@ export interface RelayDeps {
   site?: SiteStatsApi;
   debug?: DebugApi;
   feedback?: FeedbackApi;
-  // Owner hashes (see Session) allowed into /api/debug/*. Empty locks it to everyone.
-  debugOwners?: string[];
+  // Cloudflare Access JWT verifier for /api/debug/*. Unset locks it to everyone (403).
+  debugAccess?: AccessVerifier;
   fetch?: typeof fetch;
   // Injectable random target picker for tests; defaults to the curated server pool.
   pickTargets?: (category: Category, count: number) => HumanTarget[];
@@ -374,13 +375,12 @@ async function readBoundedText(req: Request, maxBytes = MAX_BODY_BYTES): Promise
 
 const DEBUG_GAME = /^\/api\/debug\/games\/([\w-]{1,64})$/;
 
-// The debug routes answer only to signed-in owners on the list. A session whose
-// owner hash came from a random id (OpenRouter gave no user id) never matches.
+// The debug routes answer only to requests carrying a verified Cloudflare Access JWT.
+// Fails closed (403) when Access is unconfigured or verification fails.
 async function debugGate(req: Request, d: RelayDeps): Promise<Response | null> {
-  const session = d.auth ? await readSession(req, d.auth) : null;
-  if (!session) return json(401, { error: "sign_in" });
-  if (!session.identified) return json(403, { error: "not_allowed" });
-  if (!d.debugOwners?.includes(session.owner)) return json(403, { error: "not_allowed", owner: session.owner });
+  if (!d.debugAccess || !(await d.debugAccess.verify(req))) {
+    return json(403, { error: "forbidden" });
+  }
   return null;
 }
 
@@ -410,7 +410,7 @@ export async function handleApi(req: Request, visitor: string, d: RelayDeps): Pr
   if (req.method === "GET" && path === "/api/free/status") return json(200, await d.caps.status(visitor));
   if (req.method === "GET" && path === "/api/stats") return gameStats(new URL(req.url).searchParams.get("title") ?? "", visitor, d);
   if (req.method === "GET" && path.startsWith("/api/stats/")) return (await siteStats(new URL(req.url), visitor, d)) ?? json(404, { error: "not_found" });
-  if (path.startsWith("/api/debug/")) {
+  if (path === "/api/debug" || path.startsWith("/api/debug/")) {
     const res = (await debugGate(req, d)) ?? (req.method !== "GET" ? json(405, { error: "method" }) : d.debug && (await debugApi(new URL(req.url), d.debug))) ?? json(404, { error: "not_found" });
     res.headers.set("Cache-Control", "no-store");
     return res;
