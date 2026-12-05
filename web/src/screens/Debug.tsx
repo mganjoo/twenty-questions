@@ -4,6 +4,8 @@ import {
   bashCommand,
   byCategory,
   exactMatch,
+  inProgress,
+  isGameUuid,
   lineCount,
   load,
   marks,
@@ -14,6 +16,7 @@ import {
   type DebugGame,
   type FeedbackRow,
   type GameListing,
+  type LiveGameListing,
   type Load,
   type Mark,
   type ThingListing,
@@ -26,7 +29,7 @@ export function Debug({ path }: { path: string }) {
   return path ? <GamePage key={path} id={decodeURIComponent(path)} /> : <ListPage />;
 }
 
-function useLoad<T>(url: string | null): Load<T> {
+function useLoad<T>(url: string | null, reload = 0): Load<T> {
   const [s, set] = useState<Load<T>>({ kind: "loading" });
   useEffect(() => {
     if (!url) return;
@@ -36,7 +39,7 @@ function useLoad<T>(url: string | null): Load<T> {
     return () => {
       live = false;
     };
-  }, [url]);
+  }, [url, reload]);
   return s;
 }
 
@@ -65,6 +68,8 @@ function ListPage() {
   const [q, setQ] = useState("");
   const [search, setSearch] = useState<string | null>(null);
   const [thing, setThing] = useState<string | null>(null);
+  const [liveReload, setLiveReload] = useState(0);
+  const live = useLoad<{ games: LiveGameListing[] }>("/api/debug/live", liveReload);
   const things = useLoad<{ things: ThingListing[] }>("/api/debug/things");
   const reports = useLoad<{ feedback: FeedbackRow[] }>("/api/debug/feedback");
   const found = useLoad<{ games: GameListing[] }>(search === null ? null : `/api/debug/games?q=${encodeURIComponent(search)}&limit=200`);
@@ -84,8 +89,13 @@ function ListPage() {
         className="dbg-search"
         onSubmit={(e) => {
           e.preventDefault();
+          const trimmed = q.trim();
+          if (isGameUuid(trimmed)) {
+            navigate(`/debug/${trimmed}`);
+            return;
+          }
           setThing(null);
-          setSearch(q.trim());
+          setSearch(trimmed);
         }}
       >
         <input className="dbg-input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Game id or title" aria-label="Game id or title" />
@@ -98,6 +108,16 @@ function ListPage() {
           <Gate s={found}>{(d) => <GameList games={d.games} />}</Gate>
         </section>
       )}
+
+      <section>
+        <div className="dbg-head">
+          <h3>In progress</h3>
+          <button type="button" className="dbg-refresh" onClick={() => setLiveReload((n) => n + 1)}>
+            Refresh
+          </button>
+        </div>
+        <Gate s={live}>{(d) => <LiveGameList games={inProgress(d.games)} />}</Gate>
+      </section>
 
       <section>
         <h3>Things</h3>
@@ -130,6 +150,32 @@ function ListPage() {
 function ThingGames({ title }: { title: string }) {
   const s = useLoad<{ games: GameListing[] }>(`/api/debug/games?q=${encodeURIComponent(title)}&limit=200`);
   return <Gate s={s}>{(d) => <GameList games={d.games.filter((g) => g.title === title)} />}</Gate>;
+}
+
+function LiveGameList({ games }: { games: LiveGameListing[] }) {
+  if (!games.length) return <p className="muted">None.</p>;
+  return (
+    <ul className="dbg-games">
+      {games.map((g) => {
+        const badge = g.status === "done" && g.outcome ? g.outcome : g.status;
+        return (
+          <li key={g.id}>
+            <Link href={`/debug/${g.id}`}>
+              <span className={`dbg-outcome ${badge}`}>{badge}</span>{" "}
+              <b>{g.title ?? `(${g.category})`}</b>{" "}
+              <span className="muted">
+                · {g.guesser} vs {g.answerer}
+                {g.turns_used !== undefined ? ` · ${g.turns_used} turns` : ""}
+                {g.cost_usd !== undefined ? ` · ${cost(g.cost_usd)}` : ""} · started {when(g.startedAt)}
+              </span>
+              {g.reason && <div className="dbg-reason">{g.reason}</div>}
+              <div className="dbg-id muted">{g.id}</div>
+            </Link>
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 function GameList({ games }: { games: GameListing[] }) {
@@ -198,29 +244,40 @@ function Fold({ label, children, start = false, className = "" }: { label: React
 }
 
 function GamePage({ id }: { id: string }) {
-  const s = useLoad<DebugGame>(`/api/debug/games/${encodeURIComponent(id)}`);
+  const [reload, setReload] = useState(0);
+  const s = useLoad<DebugGame>(`/api/debug/games/${encodeURIComponent(id)}`, reload);
   const reports = useLoad<{ feedback: FeedbackRow[] }>(`/api/debug/feedback?game=${encodeURIComponent(id)}`);
   const [tab, setTab] = useState<"guesser" | "answerer">("guesser");
   const [all, setAll] = useState({ open: false, v: 0 });
 
   return (
     <div className="dbg">
-      <Link className="quiet dbg-back" href="/debug">
-        ← All games
-      </Link>
+      <div className="dbg-head">
+        <Link className="quiet dbg-back" href="/debug">
+          ← All games
+        </Link>
+        {s.kind === "ok" && s.data.live && (
+          <button type="button" className="dbg-refresh" onClick={() => setReload((n) => n + 1)}>
+            Refresh
+          </button>
+        )}
+      </div>
       <Gate s={s}>
         {(g) => {
           const t = shape(g);
           const r = g.result;
           const wiki = `https://en.wikipedia.org/w/index.php?title=${encodeURIComponent(g.game.target_title.replace(/ /g, "_"))}&oldid=${g.game.target_revid}`;
+          const badge = g.live && g.status && g.status !== "done" ? g.status : (g.game.outcome ?? g.status ?? "live");
+          const timestamp = g.game.finished_at ? when(g.game.finished_at) : `started ${when(g.startedAt ?? r.startedAt)}`;
           return (
             <>
               <div className="dbg-summary">
                 <a href={wiki} target="_blank" rel="noreferrer">
                   <b>{g.game.target_title}</b> ↗
                 </a>{" "}
-                <span className="muted">({g.game.category})</span> · {g.game.guesser} vs {g.game.answerer} · <span className={`dbg-outcome ${g.game.outcome}`}>{g.game.outcome}</span>
-                {r.forfeitBy ? ` by ${r.forfeitBy}` : ""} · {g.game.turns_used} turns · {cost(g.game.cost_usd)} · {g.game.app_version} · {when(g.game.finished_at)}
+                <span className="muted">({g.game.category})</span> · {g.game.guesser} vs {g.game.answerer} · <span className={`dbg-outcome ${badge}`}>{badge}</span>
+                {g.live && g.status === "done" ? " (unarchived)" : ""}
+                {r.forfeitBy ? ` by ${r.forfeitBy}` : ""} · {g.game.turns_used} turns · {cost(g.game.cost_usd)} · {g.game.app_version} · {timestamp}
                 {r.reason && <div className="dbg-reason">{r.reason}</div>}
                 <div className="dbg-id muted">
                   {g.game.id} · <Link href={`/game/${g.game.id}`}>Watch view</Link>
@@ -234,7 +291,7 @@ function GamePage({ id }: { id: string }) {
                 </section>
               )}
 
-              {t.rebuilt && <p className="dbg-note">Older game: raw transcript wasn't kept.</p>}
+              {t.rebuilt && <p className="dbg-note">{g.live ? "Live snapshot: transcript rebuilt from events." : "Older game: raw transcript wasn't kept."}</p>}
 
               <div className="dbg-bar">
                 <div className="dbg-tabs" role="tablist">
@@ -281,6 +338,7 @@ function GamePage({ id }: { id: string }) {
 const MARK_TEXT: Record<Mark, string> = { rejected: "rejected", correction: "correction", nudge: "nudge" };
 
 function Messages({ messages }: { messages: Message[] }) {
+  if (!messages.length) return <p className="muted">No messages yet.</p>;
   const m = marks(messages);
   const names = new Map<string, string>();
   for (const msg of messages) if (msg.role === "assistant") for (const c of msg.tool_calls ?? []) names.set(c.id, c.function.name);

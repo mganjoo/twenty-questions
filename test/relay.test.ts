@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ACTIVE_GAME_TTL_MS, Caps, type CapsKV, DEFAULT_LIMITS, OUTAGE_COOLDOWN_MS, SplitCaps, visitorBucket } from "../src/relay/caps";
+import { ACTIVE_GAME_TTL_MS, Caps, type CapsKV, DEFAULT_LIMITS, MAX_RECENT_GAMES, OUTAGE_COOLDOWN_MS, SplitCaps, visitorBucket } from "../src/relay/caps";
 
 const limits = { dailyBudget: 1, gamesPerVisitor: 2, callsPerGame: 3, judgeCallsPerVisitor: 2, reportsPerVisitor: 2 };
 
@@ -386,5 +386,51 @@ describe("SplitCaps", () => {
     expect(caps.modelUsable("google/gemini-4-hydrogen")).toBe(false);
     now += 1;
     expect(caps.pickGuesserModel()).toBe("google/gemini-4-hydrogen");
+  });
+
+  it("tracks the last 50 started games across AI/human modes, restarts, and UTC rollover without storing IPs", async () => {
+    let now = Date.UTC(2026, 10, 27, 23, 0, 0);
+    const kv = new MemoryKV();
+    const caps = new SplitCaps(kv, { ...limits, gamesPerVisitor: 100, maxConcurrentFreeGames: 100 }, () => now);
+    const mem = new Caps({ ...limits, gamesPerVisitor: 100, maxConcurrentFreeGames: 100 }, () => now);
+
+    for (let i = 0; i < MAX_RECENT_GAMES + 7; i++) {
+      now += 1000;
+      const isHuman = i % 2 === 1;
+      const opts = {
+        holdSlot: !isHuman,
+        recent: {
+          mode: isHuman ? ("human" as const) : ("ai" as const),
+          category: "place" as const,
+          guesser: isHuman ? "human" : "google/gemini-4-hydrogen",
+          answerer: "anthropic/claude-haiku-5.5",
+        },
+      };
+      expect(await caps.claimGame("203.0.113.5", `g-${i}`, opts)).toEqual({ ok: true });
+      expect(mem.claimGame("203.0.113.5", `g-${i}`, opts)).toEqual({ ok: true });
+    }
+
+    // Bounded to MAX_RECENT_GAMES, newest first, oldest 7 pruned.
+    const recentSplit = await caps.recentGames();
+    const recentMem = mem.recentGames();
+    expect(recentSplit).toHaveLength(MAX_RECENT_GAMES);
+    expect(recentSplit).toEqual(recentMem);
+    expect(recentSplit[0]).toMatchObject({ id: `g-${MAX_RECENT_GAMES + 6}`, mode: "ai", category: "place" });
+    expect(recentSplit.at(-1)?.id).toBe("g-7");
+
+    // Survives cold DO restart and UTC midnight rollover, while visitor keys wipe.
+    const restarted = new SplitCaps(kv, { ...limits, gamesPerVisitor: 100, maxConcurrentFreeGames: 100 }, () => now);
+    expect((await restarted.recentGames()).map((r) => r.id)).toEqual(recentSplit.map((r) => r.id));
+
+    now = Date.UTC(2026, 10, 28, 0, 5, 0);
+    expect(await restarted.status("203.0.113.5")).toMatchObject({ gamesLeft: 100 });
+    expect((await restarted.recentGames()).map((r) => r.id)).toEqual(recentSplit.map((r) => r.id));
+
+    // Caps snapshot round-trips recent games too.
+    const restored = new Caps(undefined, () => now).restore(JSON.parse(JSON.stringify(mem.snapshot())));
+    expect(restored.recentGames().map((r) => r.id)).toEqual(recentMem.map((r) => r.id));
+
+    // Zero raw IP addresses persisted in meta/recent.
+    expect(JSON.stringify([...kv.data.entries()])).not.toContain("203.0.113.5");
   });
 });

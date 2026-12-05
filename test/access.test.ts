@@ -24,6 +24,7 @@ const NOW_MS = Date.UTC(2026, 11, 4, 12, 0, 0);
 const NOW_S = Math.floor(NOW_MS / 1000);
 
 const ROUTES = [
+  "/api/debug/live",
   "/api/debug/games?q=x",
   "/api/debug/things",
   "/api/debug/games/abc",

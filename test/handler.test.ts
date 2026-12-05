@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { handleApi, type CapsApi, type GamesApi, type RelayDeps } from "../src/relay/handler";
+import { handleApi, type CapsApi, type DebugApi, type GamesApi, type RelayDeps } from "../src/relay/handler";
 import { Caps, type CapsKV, SplitCaps } from "../src/relay/caps";
-import { type GameConfig, GameRun } from "../src/server/runner";
+import { D1Archive } from "../src/server/archive";
+import { type GameConfig, GameRun, HUMAN_IDLE_MS } from "../src/server/runner";
 import type { JevClient } from "../src/engine/jev";
 import { emptyUsage } from "../src/engine/types";
-import { MemoryStore } from "./helpers";
+import { LocalD1, MemoryStore } from "./helpers";
 
 const games: GamesApi = {
   start: async () => {},
@@ -175,5 +176,163 @@ describe("Caps snapshot", () => {
     b.addCost(3.0, "anthropic/claude-haiku-5.5");
     expect(b.status("other").available).toBe(false);
     expect(b.status("other").humanAvailable).toBe(false);
+  });
+});
+
+describe("live debug endpoints (/api/debug/live and /api/debug/games/<id> DO fallback)", () => {
+  const allowAccess = { verify: async () => true };
+
+  it("falls back to GameRunner DO for live games, prefers D1 once archived, and tracks /api/debug/live including expired human games", async () => {
+    let now = Date.UTC(2026, 11, 5, 11, 0, 0);
+    const caps = new Caps(undefined, () => now);
+    const archive = new D1Archive(new LocalD1(), "v-live");
+    const runs = new Map<string, GameRun>();
+    const snapshotCalls: string[] = [];
+
+    const wiki = (async (url: string) => {
+      const u = new URL(url);
+      if (u.searchParams.get("prop") === "redirects") return Response.json({ query: { pages: [{ title: "Paris", ns: 0 }] } });
+      return Response.json({ query: { pages: [{ title: "Paris", ns: 0, revisions: [{ revid: 7 }], extract: "Paris is the capital of France." }] } });
+    }) as unknown as typeof fetch;
+
+    const liveGamesApi: GamesApi = {
+      ...games,
+      start: async (cfg) => {
+        const run = new GameRun(new MemoryStore(), archive, "v-live");
+        runs.set(cfg.id, run);
+        await run.init(cfg, () => now);
+      },
+      access: async (id, token) => (await runs.get(id)?.access(token)) ?? null,
+      finished: (id) => archive.result(id),
+      debugSnapshot: async (id) => {
+        snapshotCalls.push(id);
+        return (await runs.get(id)?.debugSnapshot(() => now)) ?? null;
+      },
+    };
+
+    const call = (path: string, body?: unknown, debugAccess = allowAccess) =>
+      handleApi(
+        new Request(`https://x${path}`, body === undefined ? { method: "GET" } : { method: "POST", headers: { Origin: "https://x" }, body: JSON.stringify(body) }),
+        "1.2.3.4",
+        {
+          caps,
+          games: liveGamesApi,
+          jev,
+          debug: archive,
+          debugAccess,
+          fetch: wiki,
+          pickTargets: () => [{ title: "Paris", category: "place", themes: ["capital of France"] }],
+        },
+      );
+
+    // Start an AI game and a human game via POST /api/games.
+    const aiRes = await call("/api/games", { title: "Paris", reveal: true });
+    expect(aiRes.status).toBe(200);
+    const { id: aiId } = await aiRes.json();
+
+    now += 1000;
+    const humanRes = await call("/api/games", { mode: "human", category: "place" });
+    expect(humanRes.status).toBe(200);
+    const { id: humanId } = await humanRes.json();
+
+    // Public GET /api/games/<id> still hides secret and returns live metadata only.
+    const pubHuman = await call(`/api/games/${humanId}`);
+    expect(pubHuman.status).toBe(200);
+    expect(await pubHuman.json()).toEqual({ status: "live", mode: "human", canPlay: false });
+
+    // /api/debug/games/<id> falls back to DO when not in D1, and returns 404 when neither has it.
+    const liveAiDebug = await call(`/api/debug/games/${aiId}`);
+    expect(liveAiDebug.status).toBe(200);
+    expect(await liveAiDebug.json()).toMatchObject({
+      live: true,
+      status: "pending",
+      game: { id: aiId, target_title: "Paris", outcome: null, finished_at: null },
+    });
+
+    const liveHumanDebug = await call(`/api/debug/games/${humanId}`);
+    expect(liveHumanDebug.status).toBe(200);
+    expect(await liveHumanDebug.json()).toMatchObject({
+      live: true,
+      status: "human",
+      game: { id: humanId, target_title: "Paris", guesser: "human", outcome: null },
+    });
+
+    const missingDebug = await call("/api/debug/games/00000000-0000-4000-8000-000000000000");
+    expect(missingDebug.status).toBe(404);
+
+    // /api/debug/live lists both recent starts newest-first with their live DO statuses.
+    const liveListRes = await call("/api/debug/live");
+    expect(liveListRes.status).toBe(200);
+    expect(liveListRes.headers.get("Cache-Control")).toBe("no-store");
+    expect(await liveListRes.json()).toMatchObject({
+      games: [
+        { id: humanId, mode: "human", status: "human", title: "Paris", turns_used: 0 },
+        { id: aiId, mode: "ai", status: "pending", title: "Paris", turns_used: 0 },
+      ],
+    });
+
+    // Expire and archive the human game (0094): /api/debug/live marks it "archived" without waking its DO,
+    // and /api/debug/games/<id> serves the D1 archived copy (live: undefined) instead of DO.
+    now += HUMAN_IDLE_MS + 1000;
+    expect(await runs.get(humanId)!.expireHuman(() => now)).toEqual({ handled: true });
+
+    snapshotCalls.length = 0;
+    const afterExpireRes = await call("/api/debug/live");
+    expect(afterExpireRes.status).toBe(200);
+    const afterExpire = await afterExpireRes.json();
+    expect(afterExpire.games).toMatchObject([
+      { id: humanId, status: "archived", outcome: "forfeit", title: "Paris" },
+      { id: aiId, status: "pending", title: "Paris" },
+    ]);
+    // Archived human game did not trigger a DO debugSnapshot call.
+    expect(snapshotCalls).toEqual([aiId]);
+
+    snapshotCalls.length = 0;
+    const archivedHumanDebug = await call(`/api/debug/games/${humanId}`);
+    expect(archivedHumanDebug.status).toBe(200);
+    const archivedBody = await archivedHumanDebug.json();
+    expect(archivedBody.live).toBeUndefined();
+    expect(archivedBody.game).toMatchObject({ id: humanId, outcome: "forfeit" });
+    expect(snapshotCalls).toEqual([]);
+
+    // Unauthenticated requests to both routes fail closed with 403.
+    const noAuthLive = await handleApi(new Request("https://x/api/debug/live"), "1.2.3.4", {
+      caps,
+      games: liveGamesApi,
+      jev,
+      debug: archive,
+    });
+    expect(noAuthLive.status).toBe(403);
+    const noAuthGame = await handleApi(new Request(`https://x/api/debug/games/${aiId}`), "1.2.3.4", {
+      caps,
+      games: liveGamesApi,
+      jev,
+      debug: archive,
+    });
+    expect(noAuthGame.status).toBe(403);
+  });
+
+  it("marks recent games whose DO has no state as missing without failing /api/debug/live", async () => {
+    const caps = new Caps();
+    caps.claimGame("1.2.3.4", "ghost-1", {
+      recent: { mode: "ai", category: "place", guesser: "g", answerer: "a" },
+    });
+    const debug: DebugApi = {
+      findGames: async () => [],
+      things: async () => [],
+      game: async () => null,
+      feedback: async () => [],
+    };
+    const res = await handleApi(new Request("https://x/api/debug/live"), "1.2.3.4", {
+      caps,
+      games: { ...games, debugSnapshot: async () => null },
+      jev,
+      debug,
+      debugAccess: allowAccess,
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      games: [{ id: "ghost-1", status: "missing" }],
+    });
   });
 });

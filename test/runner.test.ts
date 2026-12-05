@@ -891,6 +891,186 @@ describe("human game idle expiry", () => {
   });
 });
 
+describe("GameRun debugSnapshot and start logging", () => {
+  it("returns null for an unknown game", async () => {
+    expect(await new GameRun(new MemoryStore()).debugSnapshot()).toBeNull();
+  });
+
+  it("snapshots a live AI game through pending, mid-run, and paused states and logs game started without title", async () => {
+    const t0 = Date.UTC(2026, 11, 5, 11, 0, 0);
+    const store = new MemoryStore();
+    const run = new GameRun(store, undefined, "v-test");
+    const logs = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await run.init(config, () => t0);
+      expect(logs).toHaveBeenCalledWith("game started", {
+        game: config.id,
+        mode: "ai",
+        category: config.category,
+        guesser: config.guesser,
+        answerer: config.answerer,
+      });
+      expect(JSON.stringify(logs.mock.calls)).not.toContain(config.title);
+    } finally {
+      logs.mockRestore();
+    }
+
+    // 1. Pending (before alarm runs)
+    const pending = await run.debugSnapshot(() => t0 + 1000);
+    expect(pending).toMatchObject({
+      live: true,
+      status: "pending",
+      startedAt: new Date(t0).toISOString(),
+      game: {
+        id: config.id,
+        target_title: "Eiffel Tower",
+        category: "place",
+        guesser: config.guesser,
+        answerer: config.answerer,
+        outcome: null,
+        finished_at: null,
+        turns_used: 0,
+        cost_usd: 0,
+        app_version: "v-test",
+      },
+      result: { outcome: null, turnsUsed: 0, events: [] },
+    });
+    expect(pending!.transcript?.answerer.system).toContain("Eiffel Tower");
+
+    // 2. Running mid-game (paused on a gate right before turn 2)
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const script = [ask("Is it in Europe?"), yes()];
+    let calls = 0;
+    const chat: ChatClient = {
+      async chat(): Promise<ChatResponse> {
+        if (calls++ === 2) {
+          await gate;
+          throw new UnavailableError([{ status: "503", body: "overloaded" }]);
+        }
+        return script.shift()!;
+      },
+    };
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const playing = run.run(() => ({ chat, jev, callsPerSide: 45 }), () => t0 + 5000);
+    while (calls < 3) await new Promise((r) => setTimeout(r, 1));
+
+    const running = await run.debugSnapshot(() => t0 + 10_000);
+    expect(running).toMatchObject({
+      live: true,
+      status: "running",
+      game: {
+        id: config.id,
+        target_title: "Eiffel Tower",
+        outcome: null,
+        finished_at: null,
+        turns_used: 1,
+      },
+      result: { outcome: null, turnsUsed: 1 },
+    });
+    expect(running!.game.cost_usd).toBeGreaterThan(0);
+    expect(running!.result.events).toHaveLength(1);
+    expect(running!.result.events[0]).toMatchObject({ type: "question", turn: 1, question: "Is it in Europe?", answer: "yes" });
+    expect(running!.transcript?.guesser.length).toBeGreaterThan(1);
+    expect(running!.transcript?.answerer.turns).toHaveLength(1);
+    expect(running!.transcript?.answerer.turns[0]).toMatchObject({ turn: 1, question: "Is it in Europe?", answer: "yes" });
+
+    // 3. Paused on UnavailableError (survives a cold DO restart)
+    release();
+    await playing;
+    errors.mockRestore();
+
+    const rehydrated = new GameRun(store, undefined, "v-test");
+    const paused = await rehydrated.debugSnapshot(() => t0 + 20_000);
+    expect(paused).toMatchObject({
+      live: true,
+      status: "paused",
+      game: { id: config.id, outcome: null, finished_at: null, turns_used: 1 },
+      result: { outcome: null, reason: "model_unavailable", turnsUsed: 1 },
+    });
+    expect(paused!.game.cost_usd).toBeGreaterThan(0);
+    expect(paused!.transcript?.guesser.length).toBeGreaterThan(1);
+    expect(paused!.transcript?.answerer.turns).toHaveLength(1);
+  });
+
+  it("snapshots a live human game with full secret, reasoning, and transcript while keeping public SSE redacted", async () => {
+    const t0 = Date.UTC(2026, 11, 5, 11, 0, 0);
+    const token = "human-debug-token";
+    const playTokenHash = await hashPlayToken(token);
+    const store = new MemoryStore();
+    const run = new GameRun(store, undefined, "v-human");
+    const humanConfig: GameConfig = {
+      ...config,
+      id: "h-dbg",
+      guesser: "human",
+      answerer: "anthropic/claude-haiku-5.5",
+      answererAuto: true,
+      mode: "human",
+      playTokenHash,
+    };
+
+    const logs = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await run.init(humanConfig, () => t0);
+      expect(logs).toHaveBeenCalledWith("game started", {
+        game: "h-dbg",
+        mode: "human",
+        category: "place",
+        guesser: "human",
+        answerer: "anthropic/claude-haiku-5.5",
+      });
+      expect(JSON.stringify(logs.mock.calls)).not.toContain("Eiffel Tower");
+    } finally {
+      logs.mockRestore();
+    }
+
+    const humanJev: JevClient = {
+      async decide() {
+        return { answers: { is_guess: { type: "noul" as const, noul: 0.05 } }, usage: { ...emptyUsage(), calls: 1, cost: 0.0001 } };
+      },
+    };
+    const turn = await run.playTurn(
+      { text: "Is it in Europe?", playToken: token },
+      () => ({ chat: new ScriptedClient([yes()]), jev: humanJev, callsPerSide: 45 }),
+      () => t0 + 5000,
+    );
+    expect(turn).toMatchObject({ ok: true, event: { type: "question", turn: 1, answer: "yes", reason: "" } });
+
+    // Debug snapshot sees full secret, unsanitized reason, usage, and answerer transcript.
+    const snap = await new GameRun(store, undefined, "v-human").debugSnapshot(() => t0 + 10_000);
+    expect(snap).toMatchObject({
+      live: true,
+      status: "human",
+      startedAt: new Date(t0).toISOString(),
+      game: {
+        id: "h-dbg",
+        target_title: "Eiffel Tower",
+        guesser: "human",
+        answerer: "anthropic/claude-haiku-5.5",
+        outcome: null,
+        finished_at: null,
+        turns_used: 1,
+        app_version: "v-human",
+      },
+      result: { outcome: null, turnsUsed: 1 },
+    });
+    expect(snap!.game.cost_usd).toBeGreaterThan(0);
+    expect(snap!.result.events[0]).toMatchObject({ type: "question", reason: "It's in Paris [L3]." });
+    expect(snap!.transcript?.answerer.system).toContain("Eiffel Tower");
+    expect(snap!.transcript?.answerer.turns).toHaveLength(1);
+    expect(snap!.transcript?.answerer.turns[0]).toMatchObject({ turn: 1, question: "Is it in Europe?", answer: "yes" });
+
+    // Public SSE stream remains completely redacted (no secret title, no reasoning).
+    const res = (await run.stream(-1))!;
+    const reader = res.body!.getReader();
+    const { value } = await reader.read();
+    const chunk = new TextDecoder().decode(value);
+    await reader.cancel();
+    expect(chunk).not.toContain("Eiffel Tower");
+    expect(chunk).not.toContain("It's in Paris");
+  });
+});
+
 describe("bench runner & gameId", () => {
   it("keeps bare gameId unchanged and produces distinct non-colliding IDs with effort", () => {
     expect(gameId("openai/gpt-5.6-sol", "paris", 1)).toBe("openai-gpt-5.6-sol__paris__t1");

@@ -1,10 +1,10 @@
 import type { Message } from "../../../src/engine/openrouter";
 import { ANSWER_TEXT, CORRECTION, MALFORMED_CALL, NUDGE } from "../../../src/engine/rules";
 import type { GameResult } from "../../../src/engine/types";
-import type { DebugAnswerTurn, DebugGame, GameListing, ThingListing } from "../../../src/server/archive";
+import type { DebugAnswerTurn, DebugGame, GameListing, LiveGameListing, LiveGameStatus, ThingListing } from "../../../src/server/archive";
 import type { FeedbackRow } from "../../../src/server/feedback";
 
-export type { DebugAnswerTurn, DebugGame, FeedbackRow, GameListing, ThingListing };
+export type { DebugAnswerTurn, DebugGame, FeedbackRow, GameListing, LiveGameListing, LiveGameStatus, ThingListing };
 
 export type Load<T> =
   | { kind: "loading" }
@@ -45,7 +45,7 @@ const withReasoning = (m: Message, reasoning?: string): Message => (reasoning &&
 
 // Older games kept only their events. This rebuilds roughly what each model
 // said from them: the order of commands and rejected replies inside a turn is lost.
-export function fromEvents(result: GameResult): Shaped {
+export function fromEvents(result: Pick<GameResult, "events">): Shaped {
   const guesser: Message[] = [];
   const turns: DebugAnswerTurn[] = [];
   result.events.forEach((e, i) => {
@@ -141,3 +141,9 @@ export function byCategory(things: ThingListing[]): Array<[string, ThingListing[
 
 // The game a search names exactly, if any.
 export const exactMatch = (q: string, games: GameListing[]) => games.find((g) => g.id === q.trim()) ?? null;
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const isGameUuid = (q: string) => UUID_RE.test(q.trim());
+
+// Games from /api/debug/live that are not yet archived in D1.
+export const inProgress = (games: readonly LiveGameListing[]): LiveGameListing[] => games.filter((g) => g.status !== "archived");

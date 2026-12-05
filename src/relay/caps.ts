@@ -1,4 +1,6 @@
 import { ANSWERER_TIERS, GUESSER_TIERS, MODEL_DAILY_BUDGETS } from "../engine/models";
+import type { Category } from "../engine/types";
+import type { GameMode } from "../server/events";
 
 export interface Limits {
   dailyBudget: number;
@@ -28,10 +30,31 @@ export const DEFAULT_LIMITS: Required<Limits> = {
   guesserTiers: GUESSER_TIERS,
 };
 
+export const MAX_RECENT_GAMES = 50;
+
+export interface RecentGameInput {
+  mode: GameMode;
+  category: Category;
+  guesser: string;
+  answerer: string;
+}
+
+export interface RecentGame extends RecentGameInput {
+  id: string;
+  startedAt: string;
+}
+
 export interface ClaimGameOptions {
   holdSlot?: boolean;
   model?: string;
   models?: readonly string[];
+  recent?: RecentGameInput;
+}
+
+function appendRecent(list: RecentGame[], entry: RecentGame): RecentGame[] {
+  const filtered = list.filter((g) => g.id !== entry.id);
+  filtered.push(entry);
+  return filtered.length > MAX_RECENT_GAMES ? filtered.slice(filtered.length - MAX_RECENT_GAMES) : filtered;
 }
 
 // Free-game concurrency reservations expire after 15 minutes so a crashed runner never leaks a slot.
@@ -52,6 +75,8 @@ export interface CapsSnapshot {
   judgeCalls: Array<[string, number]>;
   // Missing in snapshots from before reports.
   reports?: Array<[string, number]>;
+  // Missing in snapshots from before recent-games tracking.
+  recent?: RecentGame[];
 }
 
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
@@ -137,6 +162,7 @@ export class Caps {
   private reports = new Map<string, number>();
   private statsCalls = new Map<string, number>();
   private active = new Map<string, number>();
+  private recent: RecentGame[] = [];
   private seq = 0;
 
   constructor(
@@ -154,6 +180,7 @@ export class Caps {
       games: [...this.games],
       judgeCalls: [...this.judgeCalls],
       reports: [...this.reports],
+      recent: this.recent.map((r) => ({ ...r })),
     };
   }
 
@@ -165,6 +192,7 @@ export class Caps {
     this.games = new Map(s.games);
     this.judgeCalls = new Map(s.judgeCalls);
     this.reports = new Map(s.reports ?? []);
+    this.recent = (s.recent ?? []).slice(-MAX_RECENT_GAMES).map((r) => ({ ...r }));
     return this;
   }
 
@@ -260,7 +288,15 @@ export class Caps {
     if (played >= this.limits.gamesPerVisitor) return { error: "visitor_limit" };
     this.games.set(key, played + 1);
     if (holdSlot) this.active.set(gameId ?? `g:${++this.seq}`, this.now());
+    if (gameId && opts?.recent) {
+      this.recent = appendRecent(this.recent, { id: gameId, startedAt: new Date(this.now()).toISOString(), ...opts.recent });
+    }
     return { ok: true };
+  }
+
+  // Most recently started games, newest first (bounded to MAX_RECENT_GAMES).
+  recentGames(): RecentGame[] {
+    return this.recent.map((r) => ({ ...r })).reverse();
   }
 
   releaseGame(gameId: string): void {
@@ -363,6 +399,8 @@ interface CapsMeta {
   tripped?: Record<string, number>;
   judgeTotal?: number;
   active: Array<[string, number]>;
+  // Ring buffer of the last MAX_RECENT_GAMES started games (kept across UTC rollover).
+  recent?: RecentGame[];
 }
 
 interface VisitorRow {
@@ -397,6 +435,7 @@ export class SplitCaps {
   private tripped = new Map<string, number>();
   private judgeTotal = 0;
   private active = new Map<string, number>();
+  private recent: RecentGame[] = [];
   private visitors = new Map<string, VisitorRow>();
   private loaded = false;
   private loading: Promise<void> | null = null;
@@ -421,6 +460,7 @@ export class SplitCaps {
       this.tripped = new Map(Object.entries(meta.tripped ?? {}));
       this.judgeTotal = meta.judgeTotal ?? 0;
       this.active = new Map(meta.active ?? []);
+      this.recent = (meta.recent ?? []).slice(-MAX_RECENT_GAMES).map((r) => ({ ...r }));
       this.loaded = true;
       return;
     }
@@ -461,6 +501,7 @@ export class SplitCaps {
       tripped: Object.fromEntries(this.tripped),
       judgeTotal: this.judgeTotal,
       active: [...this.active],
+      ...(this.recent.length ? { recent: this.recent } : {}),
     } satisfies CapsMeta);
   }
 
@@ -614,13 +655,26 @@ export class SplitCaps {
     const row = await this.getVisitor(key);
     if (row.games >= this.limits.gamesPerVisitor) return { error: "visitor_limit" };
     row.games += 1;
+    let dirtyMeta = false;
     if (holdSlot) {
       this.active.set(gameId ?? `g:${++this.seq}`, this.now());
+      dirtyMeta = true;
+    }
+    if (gameId && opts?.recent) {
+      this.recent = appendRecent(this.recent, { id: gameId, startedAt: new Date(this.now()).toISOString(), ...opts.recent });
+      dirtyMeta = true;
+    }
+    if (dirtyMeta) {
       await Promise.all([this.safePut(`v:${key}`, row), this.saveMeta()]);
     } else {
       await this.safePut(`v:${key}`, row);
     }
     return { ok: true };
+  }
+
+  async recentGames(): Promise<RecentGame[]> {
+    await this.ensureLoaded();
+    return this.recent.map((r) => ({ ...r })).reverse();
   }
 
   async releaseGame(gameId: string): Promise<void> {

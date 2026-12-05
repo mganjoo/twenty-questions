@@ -2,13 +2,13 @@ import type { AccessVerifier } from "../auth/access";
 import type { JevClient } from "../engine/jev";
 import { classifyCategory, classifyMany } from "../engine/judge";
 import { fetchArticle, fetchRedirects, resolveTitle } from "../engine/wiki";
-import type { DebugGame, GameListing, GameStats, SiteStats, StumpedGame, ThingListing } from "../server/archive";
+import type { ArchivedGameSummary, DebugGame, GameListing, GameStats, LiveGameListing, SiteStats, StumpedGame, ThingListing } from "../server/archive";
 import { MAX_REPORT_CHARS, type FeedbackKind, type FeedbackRow, type ReportSource, reportSnapshot } from "../server/feedback";
 import { pickRandomTargets, type HumanTarget } from "../server/humanPool";
 import { hashPlayToken, randomPlayToken, type GameConfig, type GiveUpResult, type HumanTurnInput, type TurnErrorCode, type TurnResult } from "../server/runner";
 import type { GameMode, GameView } from "../server/events";
 import { CATEGORIES, type Category, type GameResult } from "../engine/types";
-import type { CapsStatus, ClaimGameOptions } from "./caps";
+import type { CapsStatus, ClaimGameOptions, RecentGame } from "./caps";
 
 type Awaitable<T> = T | Promise<T>;
 
@@ -21,6 +21,7 @@ export interface CapsApi {
   useReport(visitor: string): Awaitable<boolean>;
   useStats?(visitor: string): Awaitable<boolean>;
   addCost?(dollars: number, model?: string): Awaitable<void>;
+  recentGames?(): Awaitable<RecentGame[]>;
 }
 
 export type ResumeResult = "ok" | "not_paused" | "expired";
@@ -36,6 +37,8 @@ export interface GamesApi {
   // Interactive human-guesser endpoints.
   turn?(id: string, input: HumanTurnInput): Promise<TurnResult>;
   giveUp?(id: string, playToken?: string): Promise<GiveUpResult>;
+  // Read-only live/paused/unarchived snapshot for Access-gated /api/debug/* only.
+  debugSnapshot?(id: string): Promise<DebugGame | null>;
 }
 
 // Read-only views of archived games for the debug page.
@@ -44,6 +47,7 @@ export interface DebugApi {
   things(): Promise<ThingListing[]>;
   game(id: string): Promise<DebugGame | null>;
   feedback(game?: string): Promise<FeedbackRow[]>;
+  archivedByIds?(ids: readonly string[]): Promise<Map<string, ArchivedGameSummary>>;
 }
 
 // Viewers' reports on a game.
@@ -135,7 +139,11 @@ async function startHumanGame(req: Request, body: any, visitor: string, d: Relay
   const answerer = await d.caps.pickAnswererModel();
   if (!answerer) return gameError(429, "daily_budget", CAPS_MESSAGES.daily_budget!);
   // Human games enforce daily caps without holding an idle AI concurrency slot between turns.
-  const claim = await d.caps.claimGame(visitor, id, { holdSlot: false, models: [answerer] });
+  const claim = await d.caps.claimGame(visitor, id, {
+    holdSlot: false,
+    models: [answerer],
+    recent: { mode: "human", category, guesser: "human", answerer },
+  });
   if ("error" in claim) return gameError(429, claim.error, CAPS_MESSAGES[claim.error] ?? "No free games right now.");
 
   const playToken = randomPlayToken();
@@ -189,7 +197,10 @@ async function startGame(req: Request, body: any, visitor: string, d: RelayDeps)
   const resolved = await d.caps.pickAiModels();
   if (!resolved) return gameError(429, "daily_budget", CAPS_MESSAGES.daily_budget!);
   const { guesser, answerer } = resolved;
-  const claim = await d.caps.claimGame(visitor, id, { models: [guesser, answerer] });
+  const claim = await d.caps.claimGame(visitor, id, {
+    models: [guesser, answerer],
+    recent: { mode: "ai", category, guesser, answerer },
+  });
   if ("error" in claim) return gameError(429, claim.error, CAPS_MESSAGES[claim.error] ?? "No free games right now.");
 
   const config: GameConfig = {
@@ -356,17 +367,82 @@ async function debugGate(req: Request, d: RelayDeps): Promise<Response | null> {
   return null;
 }
 
-async function debugApi(url: URL, d: DebugApi): Promise<Response | null> {
+async function liveGames(debug: DebugApi, d: RelayDeps): Promise<LiveGameListing[]> {
+  const recent = (await d.caps.recentGames?.()) ?? [];
+  if (!recent.length) return [];
+  const archived = debug.archivedByIds ? await debug.archivedByIds(recent.map((r) => r.id)) : new Map<string, ArchivedGameSummary>();
+  return Promise.all(
+    recent.map(async (r): Promise<LiveGameListing> => {
+      const row = archived.get(r.id);
+      if (row) {
+        return {
+          id: r.id,
+          startedAt: r.startedAt,
+          mode: r.mode,
+          category: r.category,
+          guesser: row.guesser,
+          answerer: row.answerer,
+          status: "archived",
+          title: row.target_title,
+          turns_used: row.turns_used,
+          cost_usd: row.cost_usd,
+          outcome: row.outcome,
+          finished_at: row.finished_at,
+        };
+      }
+      if (!debug.archivedByIds) {
+        const hit = await debug.game(r.id);
+        if (hit) {
+          return {
+            id: r.id,
+            startedAt: r.startedAt,
+            mode: r.mode,
+            category: r.category,
+            guesser: hit.game.guesser,
+            answerer: hit.game.answerer,
+            status: "archived",
+            title: hit.game.target_title,
+            turns_used: hit.game.turns_used,
+            cost_usd: hit.game.cost_usd,
+            outcome: hit.game.outcome,
+            finished_at: hit.game.finished_at,
+          };
+        }
+      }
+      const snap = d.games.debugSnapshot ? await d.games.debugSnapshot(r.id).catch(() => null) : null;
+      if (!snap) return { ...r, status: "missing" };
+      return {
+        id: r.id,
+        startedAt: snap.startedAt ?? r.startedAt,
+        mode: r.mode,
+        category: r.category,
+        guesser: snap.game.guesser,
+        answerer: snap.game.answerer,
+        status: snap.status ?? "running",
+        title: snap.game.target_title,
+        turns_used: snap.game.turns_used,
+        cost_usd: snap.game.cost_usd,
+        outcome: snap.game.outcome,
+        ...(snap.result.reason ? { reason: snap.result.reason } : {}),
+        finished_at: snap.game.finished_at,
+      };
+    }),
+  );
+}
+
+async function debugApi(url: URL, debug: DebugApi, d: RelayDeps): Promise<Response | null> {
   const p = url.searchParams;
+  if (url.pathname === "/api/debug/live") return json(200, { games: await liveGames(debug, d) });
   if (url.pathname === "/api/debug/games") {
     const limit = p.has("limit") ? Number(p.get("limit")) : undefined;
-    return json(200, { games: await d.findGames({ q: p.get("q")?.slice(0, 200) ?? undefined, limit, before: p.get("before") ?? undefined }) });
+    return json(200, { games: await debug.findGames({ q: p.get("q")?.slice(0, 200) ?? undefined, limit, before: p.get("before") ?? undefined }) });
   }
-  if (url.pathname === "/api/debug/feedback") return json(200, { feedback: await d.feedback(p.get("game")?.slice(0, 64) || undefined) });
-  if (url.pathname === "/api/debug/things") return json(200, { things: await d.things() });
+  if (url.pathname === "/api/debug/feedback") return json(200, { feedback: await debug.feedback(p.get("game")?.slice(0, 64) || undefined) });
+  if (url.pathname === "/api/debug/things") return json(200, { things: await debug.things() });
   const m = url.pathname.match(DEBUG_GAME);
   if (!m) return null;
-  const game = await d.game(m[1]!);
+  const id = m[1]!;
+  const game = (await debug.game(id)) ?? (d.games.debugSnapshot ? await d.games.debugSnapshot(id) : null);
   return game ? json(200, game) : json(404, { error: "not_found" });
 }
 
@@ -379,7 +455,7 @@ export async function handleApi(req: Request, visitor: string, d: RelayDeps): Pr
   if (req.method === "GET" && path === "/api/stats") return gameStats(new URL(req.url).searchParams.get("title") ?? "", visitor, d);
   if (req.method === "GET" && path.startsWith("/api/stats/")) return (await siteStats(new URL(req.url), visitor, d)) ?? json(404, { error: "not_found" });
   if (path === "/api/debug" || path.startsWith("/api/debug/")) {
-    const res = (await debugGate(req, d)) ?? (req.method !== "GET" ? json(405, { error: "method" }) : d.debug && (await debugApi(new URL(req.url), d.debug))) ?? json(404, { error: "not_found" });
+    const res = (await debugGate(req, d)) ?? (req.method !== "GET" ? json(405, { error: "method" }) : d.debug && (await debugApi(new URL(req.url), d.debug, d))) ?? json(404, { error: "not_found" });
     res.headers.set("Cache-Control", "no-store");
     return res;
   }

@@ -3,7 +3,7 @@ import type { Message } from "../src/engine/openrouter";
 import { CORRECTION, MALFORMED_CALL, NUDGE } from "../src/engine/rules";
 import type { GameResult } from "../src/engine/types";
 import { debugTranscript } from "../src/server/archive";
-import { byCategory, bashCommand, exactMatch, fromEvents, lineCount, load, marks, shape, turnLabel } from "../web/src/lib/debug";
+import { byCategory, bashCommand, exactMatch, fromEvents, inProgress, isGameUuid, lineCount, load, marks, shape, turnLabel } from "../web/src/lib/debug";
 
 const result = (events: GameResult["events"]): GameResult => ({
   id: "g1",
@@ -83,6 +83,18 @@ describe("shape", () => {
   it("falls back to events without one", () => {
     expect(shape({ game: {} as never, result: result(events), transcript: null }).rebuilt).toBe(true);
   });
+
+  it("handles live DebugGame snapshots with null outcome and partial transcript", () => {
+    const partial = { ...result(events.slice(0, 2)), outcome: null };
+    const transcript = debugTranscript(
+      { guesser: [{ role: "system", content: "S" }], answerer: { system: "A", turns: [{ question: "Is it a city?", messages: [{ role: "user", content: "Is it a city?" }] }] } },
+      partial,
+    );
+    const s = shape({ game: { outcome: null, finished_at: null } as never, result: partial, transcript, live: true, status: "running" });
+    expect(s.rebuilt).toBe(false);
+    expect(s.answerer.turns).toHaveLength(1);
+    expect(turnLabel(s.answerer.turns[0]!)).toBe("Turn 1 · Is it a city? → yes");
+  });
 });
 
 describe("turnLabel", () => {
@@ -129,6 +141,23 @@ describe("helpers", () => {
     expect(lineCount("")).toBe(0);
     expect(lineCount("a\nb")).toBe(2);
     expect(bashCommand("ask_question", '{"command":"x"}')).toBeNull();
+  });
+
+  it("filters in-progress live games and detects UUID searches", () => {
+    const item = (id: string, status: "running" | "human" | "paused" | "archived" | "missing") => ({
+      id,
+      startedAt: "2026-12-05T11:00:00.000Z",
+      mode: "ai" as const,
+      category: "place" as const,
+      guesser: "g",
+      answerer: "a",
+      status,
+    });
+    expect(inProgress([item("a", "running"), item("b", "archived"), item("c", "human"), item("d", "paused")]).map((g) => g.id)).toEqual(["a", "c", "d"]);
+    expect(isGameUuid("0b8a3c52-1f2e-4c8b-9a0d-2e5f6a7b8c9d")).toBe(true);
+    expect(isGameUuid("  0B8A3C52-1F2E-4C8B-9A0D-2E5F6A7B8C9D  ")).toBe(true);
+    expect(isGameUuid("Paris")).toBe(false);
+    expect(isGameUuid("0b8a3c52")).toBe(false);
   });
 });
 

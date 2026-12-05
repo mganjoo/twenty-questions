@@ -933,10 +933,15 @@ select.chip option { color: #000; }
 .dbg-games li, .dbg-reports li { padding: 6px 0; border-bottom: 1px solid var(--line); }
 .dbg-games a:hover b, .dbg-reports a:hover b { text-decoration: underline; }
 .dbg-report-text { margin-top: 2px; white-space: pre-wrap; }
+.dbg-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.dbg-head h3 { margin: 0; }
+.dbg-refresh { font-size: 13px; color: var(--muted); }
+.dbg-refresh:hover { color: var(--text); }
 .dbg-outcome { font-size: 12px; font-weight: 600; }
 .dbg-outcome.won { color: var(--yes); }
-.dbg-outcome.lost { color: var(--maybe); }
-.dbg-outcome.forfeit, .dbg-outcome.error { color: var(--no); }
+.dbg-outcome.lost, .dbg-outcome.paused { color: var(--maybe); }
+.dbg-outcome.forfeit, .dbg-outcome.error, .dbg-outcome.missing { color: var(--no); }
+.dbg-outcome.running, .dbg-outcome.resuming, .dbg-outcome.human, .dbg-outcome.pending { color: var(--accent-2); }
 .dbg-back { font-size: 13px; }
 .dbg-summary { line-height: 1.6; }
 .dbg-summary a:hover b { text-decoration: underline; }

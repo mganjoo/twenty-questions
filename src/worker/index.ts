@@ -84,6 +84,9 @@ export class CapsStore extends DurableObject<Env> {
   addCost(dollars: number, model?: string) {
     return this.caps.addCost(dollars, model);
   }
+  recentGames() {
+    return this.caps.recentGames();
+  }
 }
 
 export class GameRunner extends DurableObject<Env> {
@@ -97,7 +100,8 @@ export class GameRunner extends DurableObject<Env> {
       put: (k, v) => s.put(k, v),
       list: (prefix) => s.list({ prefix }),
     };
-    this.game = new GameRun(store, new D1Archive(env.DB, env.VERSION.tag || env.VERSION.id || "dev"));
+    const version = env.VERSION.tag || env.VERSION.id || "dev";
+    this.game = new GameRun(store, new D1Archive(env.DB, version), version);
   }
 
   async start(config: GameConfig) {
@@ -162,6 +166,10 @@ export class GameRunner extends DurableObject<Env> {
     return this.game.reportSource();
   }
 
+  debugSnapshot() {
+    return this.game.debugSnapshot();
+  }
+
   async fetch(req: Request): Promise<Response> {
     const after = Number(req.headers.get("Last-Event-ID") ?? new URL(req.url).searchParams.get("after") ?? -1);
     const res = await this.game.stream(Number.isFinite(after) ? after : -1);
@@ -197,6 +205,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext): Promise<Respo
         finished: (id) => archiveFor(env).result(id),
         turn: (id, input) => games.getByName(id).turn(input),
         giveUp: (id, playToken) => games.getByName(id).giveUp(playToken),
+        debugSnapshot: (id) => games.getByName(id).debugSnapshot(),
       },
     });
   } catch (e) {

@@ -2,9 +2,10 @@ import games from "../../migrations/0001_games.sql?raw";
 import transcripts from "../../migrations/0002_transcripts.sql?raw";
 import feedback from "../../migrations/0003_feedback.sql?raw";
 import type { Message } from "../engine/openrouter";
-import type { GameResult, Transcript } from "../engine/types";
+import type { Category, GameResult, Transcript } from "../engine/types";
+import type { GameMode } from "./events";
 import type { FeedbackKind, FeedbackRow, ReportSource } from "./feedback";
-import type { Archive, GameConfig } from "./runner";
+import type { Archive, GameConfig, RunnerStatus } from "./runner";
 
 // The slice of D1Database this uses, so tests can stand in a local SQLite.
 export interface SqlDb {
@@ -91,14 +92,46 @@ export interface DebugAnswerTurn {
   messages: Message[];
 }
 
+export type DebugGameRow = Omit<GameRow, "result_json" | "outcome" | "finished_at"> & {
+  outcome: GameResult["outcome"] | null;
+  finished_at: string | null;
+};
+
+export type DebugResult = Omit<GameResult, "outcome"> & {
+  outcome: GameResult["outcome"] | null;
+};
+
 export interface DebugGame {
-  game: Omit<GameRow, "result_json">;
-  result: GameResult;
+  game: DebugGameRow;
+  result: DebugResult;
   transcript: { guesser: Message[]; answerer: { system: string; turns: DebugAnswerTurn[] } } | null;
+  live?: true;
+  status?: RunnerStatus;
+  startedAt?: string;
 }
 
+export type LiveGameStatus = RunnerStatus | "archived" | "missing";
+
+export interface LiveGameListing {
+  id: string;
+  startedAt: string;
+  mode: GameMode;
+  category: Category;
+  guesser: string;
+  answerer: string;
+  status: LiveGameStatus;
+  title?: string;
+  turns_used?: number;
+  cost_usd?: number;
+  outcome?: GameResult["outcome"] | null;
+  reason?: string;
+  finished_at?: string | null;
+}
+
+export type ArchivedGameSummary = Pick<GameRow, "id" | "target_title" | "guesser" | "answerer" | "outcome" | "turns_used" | "cost_usd" | "finished_at">;
+
 // Answerer turns run in the same order as the question events, one each.
-export function debugTranscript(t: Transcript, result: GameResult): NonNullable<DebugGame["transcript"]> {
+export function debugTranscript(t: Transcript, result: Pick<GameResult, "events">): NonNullable<DebugGame["transcript"]> {
   const questions = result.events.filter((e) => e.type === "question");
   return {
     guesser: t.guesser,
@@ -204,6 +237,24 @@ export class D1Archive implements Archive {
     const { result_json, ...game } = row;
     const result = JSON.parse(result_json) as GameResult;
     return { game, result, transcript: t ? debugTranscript(JSON.parse(t.json), result) : null };
+  }
+
+  // Batch lookup for /api/debug/live so archived games don't wake their DOs.
+  async archivedByIds(ids: readonly string[]): Promise<Map<string, ArchivedGameSummary>> {
+    if (!ids.length) return new Map();
+    await this.schema();
+    const unique = [...new Set(ids)];
+    const out = new Map<string, ArchivedGameSummary>();
+    for (let i = 0; i < unique.length; i += 50) {
+      const chunk = unique.slice(i, i + 50);
+      const placeholders = chunk.map(() => "?").join(", ");
+      const { results } = await this.db
+        .prepare(`SELECT id, target_title, guesser, answerer, outcome, turns_used, cost_usd, finished_at FROM games WHERE id IN (${placeholders})`)
+        .bind(...chunk)
+        .all<ArchivedGameSummary>();
+      for (const r of results) out.set(r.id, r);
+    }
+    return out;
   }
 
   // A finished game as its page shows it; nothing about who played it.

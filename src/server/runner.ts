@@ -12,6 +12,7 @@ import { type Category, type GameEvent, type GameResult, type GuessEvent, type Q
 import type { GameMode, PauseReason, StreamEvent } from "./events";
 import { FAILOVER_PATIENCE_MS, Failover, FailoverExhaustedError, type FailoverKind } from "./failover";
 import type { ReportSource } from "./feedback";
+import { debugTranscript, type DebugGame, type DebugResult } from "./archive";
 
 type Awaitable<T> = T | Promise<T>;
 
@@ -92,7 +93,8 @@ export interface RunnerStore {
 // pending → running → done, or running → paused (a model stayed unavailable)
 // → resuming (a viewer asked to carry on) → running.
 // Human-guesser games stay in `human` until won, out of turns, or given up.
-type Status = "pending" | "running" | "paused" | "resuming" | "human" | "done";
+export type RunnerStatus = "pending" | "running" | "paused" | "resuming" | "human" | "done";
+type Status = RunnerStatus;
 
 // Everything needed to carry on a paused game.
 interface Paused {
@@ -258,17 +260,25 @@ export class GameRun {
   private subs = new Set<(seq: number | null, e: StreamEvent) => void>();
   private running = false;
   private turnInFlight = false;
+  private activeSession: {
+    transcript: () => Transcript;
+    usage: () => GameResult["usage"];
+    currentModels: () => { guesser: string; answerer: string };
+    startedAt: number;
+  } | null = null;
 
   constructor(
     private readonly store: RunnerStore,
     private readonly archive?: Archive,
+    private readonly appVersion = "dev",
   ) {}
 
   async init(config: GameConfig, now = Date.now): Promise<number | undefined> {
     if (await this.store.get("config")) throw new Error(`game ${config.id} already exists`);
+    const t = now();
     await this.store.put("config", config);
+    await this.store.put("startedAt", t);
     if (config.mode === "human") {
-      const t = now();
       await this.store.put("status", "human" satisfies Status);
       await this.store.put("human", { turn: 0, startedAt: t, lastActivityAt: t, judge: emptyUsage(), events: [] } satisfies HumanState);
       this.emit({
@@ -282,9 +292,11 @@ export class GameRun {
       });
       await Promise.all(this.writes);
       this.writes = [];
+      console.log("game started", { game: config.id, mode: "human", category: config.category, guesser: config.guesser, answerer: config.answerer });
       return humanDeadline(t, t);
     }
     await this.store.put("status", "pending" satisfies Status);
+    console.log("game started", { game: config.id, mode: "ai", category: config.category, guesser: config.guesser, answerer: config.answerer });
   }
 
   private load(): Promise<void> {
@@ -369,7 +381,14 @@ export class GameRun {
       release = deps.budget?.releaseGame ? () => deps.budget!.releaseGame!(config.id) : undefined;
       await this.store.put("status", "running" satisfies Status);
       if (status === "resuming") this.emit({ type: "resumed" });
+      const storedStartedAt = await this.store.get<number>("startedAt");
       const session = this.session(config, deps, status === "resuming" ? paused : undefined);
+      this.activeSession = {
+        transcript: session.transcript,
+        usage: session.usage,
+        currentModels: session.currentModels,
+        startedAt: paused?.play.startedAt ?? storedStartedAt ?? now(),
+      };
       try {
         const raw = await session.play();
         const result: GameResult = {
@@ -397,6 +416,7 @@ export class GameRun {
         return p.at + PAUSE_MS;
       }
     } finally {
+      this.activeSession = null;
       try {
         await release?.();
       } catch (e) {
@@ -506,6 +526,8 @@ export class GameRun {
       recap,
       transcript: (): Transcript =>
         structuredClone({ guesser: [...guesserPrior, ...gf.current.messages], answerer: { system: af.current.system, turns: af.current.turns } }),
+      usage: (): GameResult["usage"] => structuredClone({ guesser: gf.current.usage, answerer: af.current.usage, judge: judge.usage }),
+      currentModels: () => ({ guesser: gf.model, answerer: af.model }),
       timedOut: () => signal.aborted,
       // The last checkpoint, with usage as of now so calls since then still count.
       saved: () =>
@@ -842,6 +864,150 @@ export class GameRun {
     }
     await this.load();
     return { title: config.title, revid: config.revid, guesser: config.guesser, answerer: config.answerer, events: this.events };
+  }
+
+  // Read-only debug view of a live, paused, or unarchived game. Strictly for
+  // Cloudflare Access-gated /api/debug/* routes; never called on public routes.
+  async debugSnapshot(now = Date.now): Promise<DebugGame | null> {
+    const config = await this.store.get<GameConfig>("config");
+    if (!config) return null;
+    const status = (await this.store.get<RunnerStatus>("status")) ?? (config.mode === "human" ? "human" : "pending");
+    await this.load();
+
+    const totalCost = (u: GameResult["usage"]) =>
+      u.guesser.cost + u.answerer.cost + u.judge.cost + (u.notes?.cost ?? 0) + (u.recap?.cost ?? 0);
+
+    if (config.mode === "human") {
+      const state = await this.store.get<HumanState>("human");
+      const storedStartedAt = await this.store.get<number>("startedAt");
+      const final = status === "done" ? await this.result() : undefined;
+      const startedAtMs = state?.startedAt ?? storedStartedAt ?? now();
+      const startedAt = final?.startedAt ?? new Date(startedAtMs).toISOString();
+      const events = final?.events ?? state?.events ?? [];
+      const answerer = final?.answerer ?? state?.answererModel ?? config.answerer;
+      const usage: GameResult["usage"] = final?.usage ?? {
+        guesser: emptyUsage(),
+        answerer: state?.answerer?.usage ?? emptyUsage(),
+        judge: state?.judge ?? emptyUsage(),
+      };
+      const turnsUsed = final?.turnsUsed ?? state?.turn ?? events.filter((e) => e.type !== "nudge").length;
+      const result: DebugResult = final ?? {
+        id: config.id,
+        target: { id: config.title, title: config.title, category: config.category, revid: config.revid },
+        guesser: config.guesser,
+        answerer,
+        ...(config.answererAuto ? { answererAuto: true } : {}),
+        revealCategory: config.revealCategory,
+        outcome: null,
+        turnsUsed,
+        events,
+        usage,
+        durationMs: Math.max(0, now() - startedAtMs),
+        startedAt,
+      };
+      const rawTranscript: Transcript = {
+        guesser: [],
+        answerer: {
+          system: answererSystem(config, config.article.split("\n").length),
+          turns: state?.answerer?.turns ?? [],
+        },
+      };
+      return {
+        live: true,
+        status,
+        startedAt,
+        game: {
+          id: config.id,
+          finished_at: null,
+          target_title: config.title,
+          target_revid: config.revid,
+          category: config.category,
+          guesser: config.guesser,
+          answerer,
+          reveal_category: config.revealCategory ? 1 : 0,
+          outcome: result.outcome,
+          turns_used: turnsUsed,
+          cost_usd: totalCost(usage),
+          free: 1,
+          app_version: this.appVersion,
+        },
+        result,
+        transcript: debugTranscript(rawTranscript, result),
+      };
+    }
+
+    const paused = await this.store.get<Paused>("paused");
+    const storedStartedAt = await this.store.get<number>("startedAt");
+    const final = status === "done" ? await this.result() : undefined;
+    const liveSession = status === "running" ? this.activeSession : null;
+
+    const startedAtMs = liveSession?.startedAt ?? paused?.play.startedAt ?? storedStartedAt ?? now();
+    const startedAt = final?.startedAt ?? new Date(startedAtMs).toISOString();
+    const streamMoves = this.events.filter((e): e is GameEvent => e.type === "question" || e.type === "guess" || e.type === "nudge");
+    const pausedMoves = paused?.play.events ?? [];
+    const events = final?.events ?? (streamMoves.length >= pausedMoves.length ? streamMoves : pausedMoves);
+    const activeModels = liveSession?.currentModels();
+    const guesser = final?.guesser ?? activeModels?.guesser ?? paused?.guesserModel ?? config.guesser;
+    const answerer = final?.answerer ?? activeModels?.answerer ?? paused?.answererModel ?? config.answerer;
+    const usage: GameResult["usage"] = final?.usage ??
+      liveSession?.usage() ??
+      (paused
+        ? { guesser: paused.guesser.usage, answerer: paused.answerer.usage, judge: paused.judge }
+        : { guesser: emptyUsage(), answerer: emptyUsage(), judge: emptyUsage() });
+    const turnsUsed = final?.turnsUsed ?? events.filter((e) => e.type !== "nudge").length;
+    const reason = final?.reason ?? (status === "paused" || status === "resuming" ? paused?.problem : undefined);
+
+    const result: DebugResult = final ?? {
+      id: config.id,
+      target: { id: config.title, title: config.title, category: config.category, revid: config.revid },
+      guesser,
+      ...(config.guesserAuto ? { guesserAuto: true } : {}),
+      answerer,
+      ...(config.answererAuto ? { answererAuto: true } : {}),
+      revealCategory: config.revealCategory,
+      outcome: null,
+      ...(reason ? { reason } : {}),
+      turnsUsed,
+      events,
+      usage,
+      durationMs: Math.max(0, now() - startedAtMs),
+      startedAt,
+    };
+
+    let rawTranscript: Transcript | null = null;
+    if (liveSession) {
+      rawTranscript = liveSession.transcript();
+    } else if (paused && streamMoves.length <= pausedMoves.length) {
+      rawTranscript = savedTranscript(config, paused);
+    } else if (status === "pending") {
+      rawTranscript = {
+        guesser: [],
+        answerer: { system: answererSystem(config, config.article.split("\n").length), turns: [] },
+      };
+    }
+
+    return {
+      live: true,
+      status,
+      startedAt,
+      game: {
+        id: config.id,
+        finished_at: null,
+        target_title: config.title,
+        target_revid: config.revid,
+        category: config.category,
+        guesser,
+        answerer,
+        reveal_category: config.revealCategory ? 1 : 0,
+        outcome: result.outcome,
+        turns_used: turnsUsed,
+        cost_usd: totalCost(usage),
+        free: 1,
+        app_version: this.appVersion,
+      },
+      result,
+      transcript: rawTranscript ? debugTranscript(rawTranscript, result) : null,
+    };
   }
 
   // The final result: with the recap, once there's been one.
