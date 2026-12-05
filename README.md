@@ -129,6 +129,22 @@ TQ_DEV_UPSTREAM=http://localhost:5399 pnpm dev
 curl -X POST 'localhost:5399/control?down=4'   # simulate a model outage; see the file for more
 ```
 
+### Browser QA and screenshots
+
+Headless, for unattended runs: start `pnpm dev` (real games via `.dev.vars`, or the fake upstream above for free, repeatable ones), then
+
+```sh
+node factory/scripts/shot.mjs http://localhost:5173/ out/home.png [--mobile] [--click <sel>] [--type <sel>=<text>] [--wait <ms>]
+```
+
+It drives the system Chrome headlessly through `playwright-core`, so there's nothing to set up. Steps run in order before the shot and page errors are printed. For longer flows, such as a whole game, import `open` from the script in your own.
+
+Live, in your own Chrome (a DevTools-based browser agent):
+
+- Once: turn on remote debugging at `chrome://inspect/#remote-debugging`. It survives restarts and writes `DevToolsActivePort`.
+- macOS: if the agent gets `EPERM` reading `DevToolsActivePort` under `~/Library/Application Support/Google/Chrome/`, give the host app Full Disk Access in System Settings → Privacy & Security.
+- Run `pnpm dev` and have the agent play a real game on http://localhost:5173/, taking shots of Home, mid-game, the composer while a turn is in flight, the end card and the post-game notes.
+
 ### Staging previews
 
 Any branch pushed to `preview/<name>` deploys to a temporary Cloudflare Worker Preview URL via GitHub Actions (`.github/workflows/preview.yml`) without touching production (`https://20questions.ganjoo.xyz`). Deleting the `preview/<name>` branch deletes the preview.

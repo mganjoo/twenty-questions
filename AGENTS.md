@@ -14,6 +14,8 @@ When a task needs project context you don't have yet (a new session about to dis
 
 Stop when you can explain what the product is, how the parts fit, what's settled, what's in flight, and where the relevant code lives. Don't recap all of it to the user unless they ask.
 
+To check a change in the browser (a real game played locally, with screenshots), see Browser QA in `README.md`: `factory/scripts/shot.mjs` for headless runs, or a live Chrome browser agent against `pnpm dev` when asked.
+
 ## Work tracking: the factory
 
 Work in this repo goes through a ticket queue (`factory/README.md`). A mayor session triages it and a pool of worker sessions implements it. If you're a factory worker or the mayor, your role prompt has the details; the rest of this section is for everyone else.
