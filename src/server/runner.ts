@@ -115,7 +115,6 @@ interface Paused {
 interface HumanState {
   turn: number;
   startedAt: number;
-  lastActivityAt?: number;
   answerer?: AnswererSnapshot;
   // Set once the answerer has handed over to another model mid-game.
   answererModel?: string;
@@ -147,9 +146,7 @@ export type GiveUpResult =
   | { ok: false; code: "not_found" | "not_human" | "forbidden" | "finished" | "busy"; message: string };
 
 export const PAUSE_MS = 60 * 60_000;
-export const HUMAN_IDLE_MS = 2 * 60 * 60_000;
 export const HUMAN_MAX_MS = 24 * 60 * 60_000;
-export const humanDeadline = (startedAt: number, lastActivityAt: number) => Math.min(lastActivityAt + HUMAN_IDLE_MS, startedAt + HUMAN_MAX_MS);
 const GAME_TIMEOUT_MS = 12 * 60_000;
 const TURN_TIMEOUT_MS = 90_000;
 const HEARTBEAT_MS = 15_000;
@@ -280,7 +277,7 @@ export class GameRun {
     await this.store.put("startedAt", t);
     if (config.mode === "human") {
       await this.store.put("status", "human" satisfies Status);
-      await this.store.put("human", { turn: 0, startedAt: t, lastActivityAt: t, judge: emptyUsage(), events: [] } satisfies HumanState);
+      await this.store.put("human", { turn: 0, startedAt: t, judge: emptyUsage(), events: [] } satisfies HumanState);
       this.emit({
         type: "start",
         id: config.id,
@@ -293,7 +290,7 @@ export class GameRun {
       await Promise.all(this.writes);
       this.writes = [];
       console.log("game started", { game: config.id, mode: "human", category: config.category, guesser: config.guesser, answerer: config.answerer });
-      return humanDeadline(t, t);
+      return t + HUMAN_MAX_MS;
     }
     await this.store.put("status", "pending" satisfies Status);
     console.log("game started", { game: config.id, mode: "ai", category: config.category, guesser: config.guesser, answerer: config.answerer });
@@ -702,11 +699,9 @@ export class GameRun {
         liveEvent = sanitizeLiveQuestion(fullEvent);
       }
 
-      const activityAt = now();
       const nextState: HumanState = {
         turn,
         startedAt: state.startedAt,
-        lastActivityAt: activityAt,
         answerer: af.current.snapshot(),
         ...(af.model !== config.answerer ? { answererModel: af.model } : {}),
         judge: judgeUsage,
@@ -727,7 +722,7 @@ export class GameRun {
           turnsUsed: turn,
           events: nextState.events,
           usage: { guesser: emptyUsage(), answerer: af.current.usage, judge: judgeUsage },
-          durationMs: Math.max(0, activityAt - state.startedAt),
+          durationMs: Math.max(0, now() - state.startedAt),
           startedAt: new Date(state.startedAt).toISOString(),
         };
         const transcript: Transcript = structuredClone({
@@ -788,7 +783,7 @@ export class GameRun {
     return result;
   }
 
-  // Next inactivity/max-lifetime alarm timestamp for an active human game, if any.
+  // Expiry alarm timestamp for an active human game (24h from start), if any.
   async humanAlarm(): Promise<number | undefined> {
     const config = await this.store.get<GameConfig>("config");
     if (!config || config.mode !== "human") return undefined;
@@ -796,7 +791,7 @@ export class GameRun {
     if (status !== "human") return undefined;
     const state = await this.store.get<HumanState>("human");
     if (!state) return undefined;
-    return humanDeadline(state.startedAt, state.lastActivityAt ?? state.startedAt);
+    return state.startedAt + HUMAN_MAX_MS;
   }
 
   // Handles the Durable Object alarm for human-mode games before `run()`.
@@ -810,7 +805,7 @@ export class GameRun {
       const status = await this.store.get<Status>("status");
       if (status !== "human") return { handled: true };
       const state = (await this.store.get<HumanState>("human")) ?? { turn: 0, startedAt: now(), judge: emptyUsage(), events: [] };
-      const deadline = humanDeadline(state.startedAt, state.lastActivityAt ?? state.startedAt);
+      const deadline = state.startedAt + HUMAN_MAX_MS;
       if (now() < deadline) return { handled: true, again: deadline };
       await this.load();
       await this.finishHumanForfeit(config, state, "abandoned", now);

@@ -148,7 +148,7 @@ export class GameRunner extends DurableObject<Env> {
     if (r.ok) {
       if (r.result) {
         await this.ctx.storage.deleteAlarm();
-      } else {
+      } else if ((await this.ctx.storage.getAlarm()) === null) {
         const next = await this.game.humanAlarm();
         if (next !== undefined) await this.ctx.storage.setAlarm(next);
       }

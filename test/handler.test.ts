@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { handleApi, type CapsApi, type DebugApi, type GamesApi, type RelayDeps } from "../src/relay/handler";
 import { Caps, type CapsKV, SplitCaps } from "../src/relay/caps";
 import { D1Archive } from "../src/server/archive";
-import { type GameConfig, GameRun, HUMAN_IDLE_MS } from "../src/server/runner";
+import { type GameConfig, GameRun, HUMAN_MAX_MS } from "../src/server/runner";
 import type { JevClient } from "../src/engine/jev";
 import { emptyUsage } from "../src/engine/types";
 import { LocalD1, MemoryStore } from "./helpers";
@@ -271,9 +271,9 @@ describe("live debug endpoints (/api/debug/live and /api/debug/games/<id> DO fal
       ],
     });
 
-    // Expire and archive the human game (0094): /api/debug/live marks it "archived" without waking its DO,
+    // Expire and archive the human game at the 24h limit (0097): /api/debug/live marks it "archived" without waking its DO,
     // and /api/debug/games/<id> serves the D1 archived copy (live: undefined) instead of DO.
-    now += HUMAN_IDLE_MS + 1000;
+    now += HUMAN_MAX_MS + 1000;
     expect(await runs.get(humanId)!.expireHuman(() => now)).toEqual({ handled: true });
 
     snapshotCalls.length = 0;

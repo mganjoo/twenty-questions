@@ -12,7 +12,7 @@ import { emptyUsage, type GameResult } from "../src/engine/types";
 import { Caps } from "../src/relay/caps";
 import type { StreamEvent } from "../src/server/events";
 import { FAILOVER_PATIENCE_MS } from "../src/server/failover";
-import { type GameConfig, GameRun, HUMAN_IDLE_MS, HUMAN_MAX_MS, type RunDeps, hashPlayToken } from "../src/server/runner";
+import { type GameConfig, GameRun, HUMAN_MAX_MS, type RunDeps, hashPlayToken } from "../src/server/runner";
 import type { Transcript } from "../src/engine/types";
 import { FakeUpstream } from "./fake-upstream";
 import { MemoryStore, ScriptedClient, reply, toolCall } from "./helpers";
@@ -707,7 +707,7 @@ describe("mid-game model failover", () => {
   });
 });
 
-describe("human game idle expiry", () => {
+describe("human game 24h expiry", () => {
   const token = "human-expiry-token";
   const humanJev: JevClient = {
     async decide(state) {
@@ -747,36 +747,37 @@ describe("human game idle expiry", () => {
     return { run, store, archive, saved, alarmAt };
   }
 
-  it("schedules an idle alarm, resets on turns, and archives turns/usage/transcript on rehydrated expiry", async () => {
+  it("schedules a 24h alarm, stays playable past 2h idle, and archives turns/usage/transcript on rehydrated expiry", async () => {
     const t0 = 1_700_000_000_000;
     const { run, store, archive, saved, alarmAt } = await startHuman(t0);
-    expect(alarmAt).toBe(t0 + HUMAN_IDLE_MS);
-    expect(await run.humanAlarm()).toBe(t0 + HUMAN_IDLE_MS);
+    expect(alarmAt).toBe(t0 + HUMAN_MAX_MS);
+    expect(await run.humanAlarm()).toBe(t0 + HUMAN_MAX_MS);
 
     const chat = new ScriptedClient([yes(), no()]);
     const deps = (): RunDeps => ({ chat, jev: humanJev, callsPerSide: 45 });
 
-    // Turn 1 at +1h resets idle deadline to +3h.
+    // Turn 1 at +1h keeps the same 24h deadline.
     const t1 = t0 + 60 * 60_000;
     expect(await run.playTurn({ text: "Is it in Europe?", playToken: token }, deps, () => t1)).toMatchObject({ ok: true, event: { type: "question", turn: 1 } });
-    expect(await run.humanAlarm()).toBe(t1 + HUMAN_IDLE_MS);
+    expect(await run.humanAlarm()).toBe(t0 + HUMAN_MAX_MS);
 
-    // Early alarm at +2h does not expire; reschedules for +3h.
-    expect(await run.expireHuman(() => t0 + HUMAN_IDLE_MS)).toEqual({ handled: true, again: t1 + HUMAN_IDLE_MS });
+    // Alarms at +2h and +10h (well past 2h of inactivity) do not expire; they reschedule for +24h.
+    expect(await run.expireHuman(() => t0 + 2 * 60 * 60_000)).toEqual({ handled: true, again: t0 + HUMAN_MAX_MS });
+    expect(await run.expireHuman(() => t0 + 10 * 60 * 60_000)).toEqual({ handled: true, again: t0 + HUMAN_MAX_MS });
     expect(await store.get("status")).toBe("human");
     expect(saved).toHaveLength(0);
 
-    // Turn 2 (non-winning bare input routed to Answerer) at +2h30m resets deadline to +4h30m.
-    const t2 = t0 + 150 * 60_000;
+    // Turn 2 after 11h of inactivity (non-winning bare input routed to Answerer) still succeeds; deadline stays at +24h.
+    const t2 = t0 + 12 * 60 * 60_000;
     expect(await run.playTurn({ text: "Big Ben", playToken: token }, deps, () => t2)).toMatchObject({
       ok: true,
       event: { type: "question", turn: 2, question: "Big Ben", answer: "no" },
     });
-    expect(await run.humanAlarm()).toBe(t2 + HUMAN_IDLE_MS);
+    expect(await run.humanAlarm()).toBe(t0 + HUMAN_MAX_MS);
 
-    // Simulate DO eviction during idle time: a fresh GameRun handles the alarm at +4h30m.
+    // Simulate DO eviction before expiry: a fresh GameRun handles the alarm at +24h.
     const rehydrated = new GameRun(store, archive);
-    const tExpire = t2 + HUMAN_IDLE_MS;
+    const tExpire = t0 + HUMAN_MAX_MS;
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       expect(await rehydrated.expireHuman(() => tExpire)).toEqual({ handled: true });
@@ -797,7 +798,7 @@ describe("human game idle expiry", () => {
       answerer: HAIKU,
       answererAuto: true,
       target: { title: "Eiffel Tower" },
-      durationMs: tExpire - t0,
+      durationMs: HUMAN_MAX_MS,
       startedAt: new Date(t0).toISOString(),
     });
     expect(saved[0]!.result.events).toHaveLength(2);
@@ -824,12 +825,12 @@ describe("human game idle expiry", () => {
     expect(saved).toHaveLength(1);
   });
 
-  it("caps the alarm at startedAt + 24h even with recent turns, and archives zero-turn abandonments", async () => {
+  it("holds the 24h deadline regardless of late turns, and archives zero-turn abandonments at 24h", async () => {
     const t0 = 1_700_000_000_000;
     const { run, store, saved } = await startHuman(t0, "h-cap");
     const deps = (): RunDeps => ({ chat: new ScriptedClient([yes()]), jev: humanJev, callsPerSide: 45 });
 
-    // Turn at +23h cannot extend past +24h hard cap.
+    // Turn at +23h does not extend past +24h.
     const t23 = t0 + 23 * 60 * 60_000;
     expect(await run.playTurn({ text: "Is it tall?", playToken: token }, deps, () => t23)).toMatchObject({ ok: true });
     expect(await run.humanAlarm()).toBe(t0 + HUMAN_MAX_MS);
@@ -839,9 +840,11 @@ describe("human game idle expiry", () => {
     expect(saved).toHaveLength(1);
     expect(saved[0]!.result).toMatchObject({ outcome: "forfeit", forfeitBy: "guesser", reason: "abandoned", turnsUsed: 1 });
 
-    // Zero-turn game archives cleanly when idle timer fires.
+    // Zero-turn game survives past 2h and archives cleanly at +24h.
     const zero = await startHuman(t0, "h-zero");
-    expect(await zero.run.expireHuman(() => t0 + HUMAN_IDLE_MS)).toEqual({ handled: true });
+    expect(await zero.run.expireHuman(() => t0 + 3 * 60 * 60_000)).toEqual({ handled: true, again: t0 + HUMAN_MAX_MS });
+    expect(zero.saved).toHaveLength(0);
+    expect(await zero.run.expireHuman(() => t0 + HUMAN_MAX_MS)).toEqual({ handled: true });
     expect(zero.saved).toHaveLength(1);
     expect(zero.saved[0]!.result).toMatchObject({ outcome: "forfeit", forfeitBy: "guesser", reason: "abandoned", turnsUsed: 0, events: [] });
     expect(zero.saved[0]!.transcript!.answerer.turns).toEqual([]);
@@ -867,7 +870,7 @@ describe("human game idle expiry", () => {
     expect(gaveUp.saved).toHaveLength(1);
     expect(gaveUp.saved[0]!.result.reason).toBe("gave up");
 
-    // 3. Alarm firing while a turn is in flight reschedules instead of expiring out from under the turn.
+    // 3. Alarm firing while a turn is in flight at +24h reschedules instead of expiring out from under the turn.
     const inFlight = await startHuman(t0, "h-busy");
     let releaseChat!: () => void;
     const slowChat: ChatClient = {
@@ -876,16 +879,19 @@ describe("human game idle expiry", () => {
         return yes();
       },
     };
-    const tLate = t0 + HUMAN_IDLE_MS - 100;
+    const tLate = t0 + HUMAN_MAX_MS - 100;
     const turnPromise = inFlight.run.playTurn({ text: "Is it in Europe?", playToken: token }, () => ({ chat: slowChat, jev: humanJev, callsPerSide: 45 }), () => tLate);
     while (!releaseChat) await new Promise((r) => setTimeout(r, 1));
-    const midAlarm = await inFlight.run.expireHuman(() => t0 + HUMAN_IDLE_MS);
+    const midAlarm = await inFlight.run.expireHuman(() => t0 + HUMAN_MAX_MS);
     expect(midAlarm.handled).toBe(true);
-    expect(midAlarm.again).toBeGreaterThan(t0 + HUMAN_IDLE_MS);
+    expect(midAlarm.again).toBeGreaterThan(t0 + HUMAN_MAX_MS);
     expect(inFlight.saved).toHaveLength(0);
     releaseChat();
     expect(await turnPromise).toMatchObject({ ok: true });
-    expect(await inFlight.run.humanAlarm()).toBe(tLate + HUMAN_IDLE_MS);
+    expect(await inFlight.run.humanAlarm()).toBe(t0 + HUMAN_MAX_MS);
+    expect(await inFlight.run.expireHuman(() => midAlarm.again!)).toEqual({ handled: true });
+    expect(inFlight.saved).toHaveLength(1);
+    expect(inFlight.saved[0]!.result).toMatchObject({ outcome: "forfeit", reason: "abandoned", turnsUsed: 1 });
 
     // 4. AI game: init returns undefined and expireHuman returns { handled: false } so run() drives it.
     const aiStore = new MemoryStore();

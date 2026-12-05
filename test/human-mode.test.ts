@@ -10,7 +10,7 @@ import { handleApi, type RelayDeps } from "../src/relay/handler";
 import { D1Archive } from "../src/server/archive";
 import type { StreamEvent } from "../src/server/events";
 import { HUMAN_POOL, pickRandomTargets, pickRandomTitles, type HumanTarget } from "../src/server/humanPool";
-import { GameRun, HUMAN_IDLE_MS, type GameConfig, type RunDeps, type RunnerStore } from "../src/server/runner";
+import { GameRun, HUMAN_MAX_MS, type GameConfig, type RunDeps, type RunnerStore } from "../src/server/runner";
 import { modelName } from "../web/src/lib/clients";
 import { LocalD1 } from "./helpers";
 
@@ -765,7 +765,7 @@ describe("You vs AI backend", () => {
     expect(g2Debug?.result.answererAuto).toBe(true);
   });
 
-  it("archives abandoned human games on idle expiry, serves them from /api/games/<id>, rejects later turns, and keeps public stats unchanged", async () => {
+  it("keeps human games playable past 2h idle, archives abandoned games at 24h expiry, serves them from /api/games/<id>, rejects later turns, and keeps public stats unchanged", async () => {
     const h = harness();
     const startRes = await h.req("POST", "/api/games", { mode: "human", category: "place" });
     expect(startRes.status).toBe(200);
@@ -775,11 +775,17 @@ describe("You vs AI backend", () => {
     expect((await h.req("POST", `/api/games/${id}/turn`, { text: "Is it in Europe?" }, cookie)).status).toBe(200);
     expect(await h.archive.result(id)).toBeNull();
 
-    // Simulate DO alarm firing after HUMAN_IDLE_MS of inactivity (with fresh rehydrated GameRun).
+    // Simulate DO alarm firing after >2h of inactivity (e.g. a pre-deploy 2h alarm): does NOT expire.
     const store = h.stores.get(id)!;
     const rehydrated = new GameRun(store, h.archive);
     const deadline = (await rehydrated.humanAlarm())!;
-    expect(deadline).toBeGreaterThan(Date.now() + HUMAN_IDLE_MS - 60_000);
+    expect(deadline).toBeGreaterThan(Date.now() + HUMAN_MAX_MS - 60_000);
+    expect(await rehydrated.expireHuman(() => Date.now() + 3 * 60 * 60_000)).toEqual({ handled: true, again: deadline });
+    expect(await h.archive.result(id)).toBeNull();
+    // Game remains playable after >2h of inactivity.
+    expect((await h.req("POST", `/api/games/${id}/turn`, { text: "Is it in France?" }, cookie)).status).toBe(200);
+
+    // At the 24h deadline, DO alarm expires and archives the game as abandoned.
     expect(await rehydrated.expireHuman(() => deadline)).toEqual({ handled: true });
 
     // Subsequent turn and give-up fail cleanly as finished (409) without mutating the archive.
@@ -802,17 +808,18 @@ describe("You vs AI backend", () => {
         outcome: "forfeit",
         forfeitBy: "guesser",
         reason: "abandoned",
-        turnsUsed: 1,
+        turnsUsed: 2,
         target: { title: "Eiffel Tower" },
       },
     });
 
     const dbg = await h.archive.game(id);
     expect(dbg?.game.outcome).toBe("forfeit");
-    expect(dbg?.game.turns_used).toBe(1);
+    expect(dbg?.game.turns_used).toBe(2);
     expect(dbg?.game.cost_usd).toBeGreaterThan(0);
-    expect(dbg?.transcript?.answerer.turns).toHaveLength(1);
+    expect(dbg?.transcript?.answerer.turns).toHaveLength(2);
     expect(dbg?.transcript?.answerer.turns[0]?.question).toBe("Is it in Europe?");
+    expect(dbg?.transcript?.answerer.turns[1]?.question).toBe("Is it in France?");
 
     // Public stats remain unaffected (exclude human & forfeit games).
     expect(await h.archive.stats("Eiffel Tower")).toEqual({ played: 0, stumped: 0, lastId: null, lastStumpedId: null });
