@@ -12,7 +12,6 @@ import type { Provider } from "../engine/models";
 import { OpenAIClient } from "../engine/openai";
 import { OpenRouterClient } from "../engine/openrouter";
 import { type RouteTable, RoutingChatClient, parseRouteOverrides, resolveProvider } from "../engine/router";
-import { formatSafetySummary, screenArticle } from "../engine/safety";
 import { type LeaderboardRow, formatGuesserKey, leaderboard, parseGuesserSpec } from "../engine/scoring";
 import type { GameResult } from "../engine/types";
 import { annualViews, fetchArticle, fetchRedirects } from "../engine/wiki";
@@ -116,14 +115,8 @@ async function snapshot(force: boolean) {
     t.jevConfidence = c.confidence;
     mkdirSync(paths.articles(t.private), { recursive: true });
     writeFileSync(articlePath(t), article.markdown);
-    const safety = screenArticle(article.title, article.markdown);
-    const safetyFlag = safety.blocked
-      ? `   <-- SAFETY BLOCK (${formatSafetySummary(safety, "block")})`
-      : safety.findings.length
-        ? `   <-- SAFETY WARN (${formatSafetySummary(safety, "warn")})`
-        : "";
     const flag = t.jevCategory === t.category ? "" : `   <-- Jev says ${t.jevCategory}`;
-    console.log(`${t.id.padEnd(22)} rev ${t.revid}  ${String(t.redirects.length).padStart(3)} redirects  ${article.markdown.split("\n").length} lines${flag}${safetyFlag}`);
+    console.log(`${t.id.padEnd(22)} rev ${t.revid}  ${String(t.redirects.length).padStart(3)} redirects  ${article.markdown.split("\n").length} lines${flag}`);
     saveTargets(targets);
     await sleep(500);
   }
@@ -140,11 +133,9 @@ export async function runBench(
     route?: string;
     answerer?: string;
     stratify?: number;
-    allowSensitive?: boolean;
   },
   deps: {
     loadTargets?: typeof loadTargets;
-    loadArticle?: typeof loadArticle;
     runJobs?: typeof runJobs;
     env?: Record<string, string | undefined>;
     factories?: Partial<Record<Provider, (apiKey: string) => ChatClient>>;
@@ -160,20 +151,6 @@ export async function runBench(
   const listed = args.targets ? args.targets.split(",").map((id) => all.find((t) => t.id === id) ?? fail(`unknown target ${id}`)) : all;
   const targets = args.stratify !== undefined ? stratify(listed, args.stratify) : listed;
   if (args.stratify !== undefined) for (const line of describeSample(targets)) log(line);
-  if (!args.allowSensitive) {
-    const blocked: string[] = [];
-    for (const t of targets) {
-      let md: string | null = null;
-      if (deps.loadArticle) md = deps.loadArticle(t);
-      else if (existsSync(articlePath(t))) md = loadArticle(t);
-      if (md === null) continue;
-      const report = screenArticle(t.title, md);
-      if (report.blocked) blocked.push(`${t.id} (${t.title}): ${formatSafetySummary(report, "block")}`);
-    }
-    if (blocked.length) {
-      fail(`safety screen blocked ${blocked.length} target(s):\n  ${blocked.join("\n  ")}\nRemove/replace them or pass --allow-sensitive.`);
-    }
-  }
   const guesserSpecs = (args.guessers ? args.guessers.split(",") : [...GUESSERS]).map(parseGuesserSpec);
   const { chat, summary } = createBenchChat({
     models: [...guesserSpecs.map((g) => g.model), answerer],
@@ -271,31 +248,6 @@ async function accuracy(runName: string, fraction: number) {
   for (const c of r.checks.filter((c) => !c.agrees)) console.log(`  ${c.gameId} T${c.turn}: ${c.question} -> ${c.answer}, Jev ${c.jevAnswer} (${c.jevConfidence.toFixed(2)})`);
 }
 
-function screenTargets(targetFilter?: string) {
-  const all = loadTargets();
-  const targets = targetFilter ? targetFilter.split(",").map((id) => all.find((t) => t.id === id) ?? fail(`unknown target ${id}`)) : all;
-  let blockedCount = 0;
-  let warnCount = 0;
-  for (const t of targets) {
-    if (!existsSync(articlePath(t))) {
-      console.log(`MISSING  ${t.id.padEnd(24)} (${t.title})`);
-      continue;
-    }
-    const report = screenArticle(t.title, loadArticle(t));
-    if (report.blocked) {
-      blockedCount++;
-      console.log(`BLOCK    ${t.id.padEnd(24)} (${t.title}) — ${formatSafetySummary(report, "block")}`);
-    } else if (report.findings.length) {
-      warnCount++;
-      console.log(`WARN     ${t.id.padEnd(24)} (${t.title}) — ${formatSafetySummary(report, "warn")}`);
-    } else {
-      console.log(`OK       ${t.id.padEnd(24)} (${t.title})`);
-    }
-  }
-  console.log(`\nscreened ${targets.length} targets: ${blockedCount} blocked, ${warnCount} warnings`);
-  if (blockedCount > 0) process.exitCode = 1;
-}
-
 export function parseBenchArgs(argv: string[]) {
   const [cmd, ...rest] = argv;
   const { values } = parseArgs({
@@ -314,7 +266,6 @@ export function parseBenchArgs(argv: string[]) {
       base: { type: "string" },
       alt: { type: "string" },
       force: { type: "boolean", default: false },
-      "allow-sensitive": { type: "boolean", default: false },
     },
   });
   return { cmd, values };
@@ -331,9 +282,6 @@ async function main(argv = process.argv.slice(2)) {
     case "snapshot":
       await snapshot(values.force!);
       break;
-    case "screen":
-      screenTargets(values.targets);
-      break;
     case "run":
       if (!values.budget) fail("--budget is required");
       await runBench({
@@ -346,7 +294,6 @@ async function main(argv = process.argv.slice(2)) {
         route: values.route,
         answerer: values.answerer,
         stratify: values.stratify !== undefined ? Number(values.stratify) : undefined,
-        allowSensitive: values["allow-sensitive"],
       });
       break;
     case "compare":
@@ -361,7 +308,7 @@ async function main(argv = process.argv.slice(2)) {
       break;
     default:
       console.log(
-        "usage: bench snapshot | screen [--targets a,b] | run --budget N [--run name --guessers a,b --targets x,y --trials 2 --route spec --answerer model --stratify n --allow-sensitive] | aggregate | accuracy | compare --base run --alt run | adversarial [all|pool|search|verify|screen] --budget N --run name --category cat",
+        "usage: bench snapshot | run --budget N [--run name --guessers a,b --targets x,y --trials 2 --route spec --answerer model --stratify n] | aggregate | accuracy | compare --base run --alt run | adversarial [all|pool|search|verify|screen] --budget N --run name --category cat",
       );
   }
 }

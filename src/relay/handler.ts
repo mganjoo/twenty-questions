@@ -2,7 +2,6 @@ import type { AccessVerifier } from "../auth/access";
 import { type AuthDeps, type Session, handleAuth, readCookie, readSession } from "../auth/session";
 import type { JevClient } from "../engine/jev";
 import { classifyCategory, classifyMany } from "../engine/judge";
-import { screenArticle } from "../engine/safety";
 import { fetchArticle, fetchRedirects, resolveTitle } from "../engine/wiki";
 import type { DebugGame, GameListing, GameStats, SiteStats, StumpedGame, ThingListing } from "../server/archive";
 import { MAX_REPORT_CHARS, type FeedbackKind, type FeedbackRow, type ReportSource, reportSnapshot } from "../server/feedback";
@@ -140,7 +139,6 @@ async function startHumanGame(req: Request, body: any, visitor: string, session:
     try {
       const article = await fetchArticle(candidate.title, d.fetch);
       if (article.markdown.length > MAX_ARTICLE_CHARS) continue;
-      if (screenArticle(article.title, article.markdown).blocked) continue;
       const redirects = await fetchRedirects(article.title, d.fetch).catch(() => []);
       picked = { title: article.title, revid: article.revid, markdown: article.markdown, redirects, themes: [...candidate.themes] };
       break;
@@ -228,7 +226,6 @@ async function startGame(req: Request, body: any, visitor: string, session: Sess
     return gameError(502, "wikipedia", "Couldn't reach Wikipedia. Try again.");
   }
   if (article.markdown.length > MAX_ARTICLE_CHARS) return gameError(422, "unsupported", "That article is too long to play.");
-  if (screenArticle(article.title, article.markdown).blocked) return gameError(422, "unsupported", "That one can't be played.");
   const [{ category, usage: classifyUsage }, redirects] = await Promise.all([
     classifyCategory(d.jev, article.title, article.summary),
     fetchRedirects(article.title, d.fetch).catch(() => []),
