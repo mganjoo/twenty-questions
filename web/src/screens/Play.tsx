@@ -3,7 +3,7 @@ import { useEffect, useReducer, useRef, useState } from "react";
 import { fetchArticle, searchArticles, type SearchHit } from "../../../src/engine/wiki";
 import { refreshFreeStatus, signIn, signInTo, signOut, useAuth, useConnectError, useFreeStatus } from "../lib/auth";
 import { AUTO_ANSWERER, AUTO_MODEL, FREE_PAIR, classify, classifyHits, fetchStats, statsLine, isFreePair, type Pair, type StatsPart } from "../lib/clients";
-import { EXHAUSTED_MESSAGE, keyNote, keyWorks, pickerState, roundsLabel, roundsLeft, type FreeStatus, type KeyNote, type PickerBeside } from "../lib/picker";
+import { EXHAUSTED_MESSAGE, freeGamesLabel, keyNote, keyWorks, pickerState, roundsLeft, type FreeStatus, type KeyNote, type PickerBeside } from "../lib/picker";
 import { emptyWatch, endLabel, fetchGame, finishedWatch, giveUpGame, liveTurns, recapView, resumeGame, startGame, startHumanGame, submitHumanTurn, turnsShown, watchGame, watchLabels, watchReducer, type Asked } from "../lib/watch";
 import { Confetti, Link, Thinking, categoryColor } from "../ui";
 import { EndCard, MysteryPill, ReportError, SecretPill, Turn, WatchHeader } from "../convo";
@@ -50,10 +50,11 @@ function FreeRounds({ beside, rounds, id }: { beside: PickerBeside; rounds: numb
       </p>
     );
   }
-  if (beside === "rounds") {
+  const low = beside === "rounds" ? freeGamesLabel(rounds) : null;
+  if (low) {
     return (
-      <p id={id} className="rounds-status">
-        {roundsLabel(rounds)}
+      <p id={id} className="rounds-status warn">
+        {low}
       </p>
     );
   }

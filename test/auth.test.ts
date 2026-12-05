@@ -320,7 +320,7 @@ describe("games on the player's key", () => {
     expect(config).toMatchObject({ ...paid, payer: { kind: "user", owner: expect.any(String) } });
     expect(JSON.stringify(config)).not.toContain(key);
     expect(JSON.stringify(config)).not.toContain("user_1");
-    expect(t.caps.status("1.2.3.4").gamesLeft).toBe(5);
+    expect(t.caps.status("1.2.3.4").gamesLeft).toBe(20);
   });
 
   it("rejects a body that isn't an object", async () => {
@@ -440,9 +440,9 @@ describe("OPENROUTER_CONNECT feature flag", () => {
     expect(await (await disabled.call("/api/free/status")).json()).toEqual({
       connectEnabled: false,
       available: true,
-      gamesLeft: 5,
+      gamesLeft: 20,
       humanAvailable: true,
-      humanGamesLeft: 5,
+      humanGamesLeft: 20,
     });
     expect((await disabled.call("/api/auth/start")).status).toBe(503);
     expect((await disabled.call("/api/auth/me")).status).toBe(503);
@@ -465,7 +465,7 @@ describe("OPENROUTER_CONNECT feature flag", () => {
       answererAuto: true,
       payer: { kind: "free", visitor: "1.2.3.4" },
     });
-    expect(disabled.caps.status("1.2.3.4").gamesLeft).toBe(4);
+    expect(disabled.caps.status("1.2.3.4").gamesLeft).toBe(19);
   });
 });
 

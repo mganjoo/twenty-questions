@@ -77,7 +77,7 @@ describe("POST /api/games", () => {
       }),
     ]);
     expect(started[0]!.article).toContain("wrought-iron lattice tower");
-    expect(caps.status("1.2.3.4").gamesLeft).toBe(4);
+    expect(caps.status("1.2.3.4").gamesLeft).toBe(19);
   });
 
   it("rolls AI guesser and answerer independently as per-model budgets fill when Connect is off", async () => {
@@ -111,7 +111,7 @@ describe("POST /api/games", () => {
     expect(res.status).toBe(422);
     expect(await res.json()).toEqual({ error: "unsupported", message: "That one can't be played." });
     expect(started).toHaveLength(0);
-    expect(caps.status("1.2.3.4").gamesLeft).toBe(5);
+    expect(caps.status("1.2.3.4").gamesLeft).toBe(20);
   });
 
   it("rejects titles with no article, and empty titles", async () => {
@@ -147,7 +147,7 @@ describe("POST /api/games", () => {
       expect(await res.json()).toMatchObject({ error: "needs_key" });
     }
     expect(started).toHaveLength(0);
-    expect(caps.status("1.2.3.4").gamesLeft).toBe(5);
+    expect(caps.status("1.2.3.4").gamesLeft).toBe(20);
   });
 
   it("rejects non-mainspace Wikipedia pages and oversized articles without consuming a game", async () => {
@@ -155,7 +155,7 @@ describe("POST /api/games", () => {
     expect((await post({ title: "User:Attacker/Sandbox" })).status).toBe(404);
     expect((await post({ title: "Huge Article" })).status).toBe(422);
     expect(started).toHaveLength(0);
-    expect(caps.status("1.2.3.4").gamesLeft).toBe(5);
+    expect(caps.status("1.2.3.4").gamesLeft).toBe(20);
   });
 
   it("rejects oversized Content-Length before reading body and throttles /api/stats", async () => {

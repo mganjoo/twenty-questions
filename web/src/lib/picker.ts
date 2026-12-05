@@ -27,6 +27,13 @@ export const roundsLeft = (free: FreeStatus | null, mode: "ai" | "human" = "ai")
 /** "1 round left", "3 rounds left". */
 export const roundsLabel = (n: number) => `${n} ${n === 1 ? "round" : "rounds"} left`;
 
+/** Free games left is only worth showing once it gets low. */
+export const LOW_ROUNDS_THRESHOLD = 3;
+
+/** "2 free games left" once at or under the threshold, otherwise null. */
+export const freeGamesLabel = (n: number) =>
+  n >= 1 && n <= LOW_ROUNDS_THRESHOLD ? `${n} free ${n === 1 ? "game" : "games"} left` : null;
+
 /**
  * What sits beside the controls, and whether starting/searching is locked.
  * When OpenRouter Connect is off, every game plays on the site's free auto budgets:

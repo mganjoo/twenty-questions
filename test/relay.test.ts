@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { ACTIVE_GAME_TTL_MS, Caps, type CapsKV, OUTAGE_COOLDOWN_MS, SplitCaps, visitorBucket } from "../src/relay/caps";
+import { ACTIVE_GAME_TTL_MS, Caps, type CapsKV, DEFAULT_LIMITS, OUTAGE_COOLDOWN_MS, SplitCaps, visitorBucket } from "../src/relay/caps";
 
 const limits = { dailyBudget: 1, gamesPerVisitor: 2, callsPerGame: 3, judgeCallsPerVisitor: 2, reportsPerVisitor: 2 };
+
+describe("DEFAULT_LIMITS", () => {
+  it("gives each visitor 20 games and 200 judge calls a day", () => {
+    expect(DEFAULT_LIMITS.gamesPerVisitor).toBe(20);
+    expect(DEFAULT_LIMITS.judgeCallsPerVisitor).toBe(200);
+  });
+});
 
 class MemoryKV implements CapsKV {
   data = new Map<string, unknown>();
@@ -88,7 +95,7 @@ describe("Caps", () => {
     expect(caps.modelBudgetLeft("anthropic/claude-haiku-5.5")).toBe(true);
     expect(caps.modelBudgetLeft("google/gemini-4-hydrogen")).toBe(true);
     expect(caps.modelBudgetLeft("anthropic/claude-opus-5.5")).toBe(true);
-    expect(caps.status("ip1")).toEqual({ available: true, gamesLeft: 5, humanAvailable: true, humanGamesLeft: 5 });
+    expect(caps.status("ip1")).toEqual({ available: true, gamesLeft: 20, humanAvailable: true, humanGamesLeft: 20 });
 
     // Exhausting Hydrogen ($2) rolls AI guesser to Opus ($2) while answerer stays on Haiku ($3).
     caps.addCost(2.0, "google/gemini-4-hydrogen");
@@ -96,10 +103,10 @@ describe("Caps", () => {
     expect(caps.pickGuesserModel()).toBe("anthropic/claude-opus-5.5");
     expect(caps.pickAnswererModel()).toBe("anthropic/claude-haiku-5.5");
     expect(caps.pickAiModels()).toEqual({ guesser: "anthropic/claude-opus-5.5", answerer: "anthropic/claude-haiku-5.5" });
-    expect(caps.status("ip1")).toEqual({ available: true, gamesLeft: 5, humanAvailable: true, humanGamesLeft: 5 });
+    expect(caps.status("ip1")).toEqual({ available: true, gamesLeft: 20, humanAvailable: true, humanGamesLeft: 20 });
     expect(caps.claimGame("ip1", "ai-blocked", { models: ["google/gemini-4-hydrogen", "anthropic/claude-haiku-5.5"] })).toEqual({ error: "daily_budget" });
     expect(caps.claimGame("ip1", "ai1", { models: ["anthropic/claude-opus-5.5", "anthropic/claude-haiku-5.5"] })).toEqual({ ok: true });
-    expect(caps.status("ip1")).toEqual({ available: true, gamesLeft: 4, humanAvailable: true, humanGamesLeft: 4 });
+    expect(caps.status("ip1")).toEqual({ available: true, gamesLeft: 19, humanAvailable: true, humanGamesLeft: 19 });
 
     // Exhausting Opus ($2) rolls AI guesser to Haiku ($3); Haiku now serves both roles.
     caps.addCost(2.0, "anthropic/claude-opus-5.5");
@@ -127,7 +134,7 @@ describe("Caps", () => {
     // UTC midnight resets spentByModel alongside spent and visitor counters.
     now += 2 * 3600_000;
     expect(caps.pickAiModels()).toEqual({ guesser: "google/gemini-4-hydrogen", answerer: "anthropic/claude-haiku-5.5" });
-    expect(caps.status("ip1")).toEqual({ available: true, gamesLeft: 5, humanAvailable: true, humanGamesLeft: 5 });
+    expect(caps.status("ip1")).toEqual({ available: true, gamesLeft: 20, humanAvailable: true, humanGamesLeft: 20 });
   });
 
   it("closes AI mode when all answerer tiers are exhausted even if Opus still has guesser budget", () => {
@@ -229,10 +236,10 @@ describe("SplitCaps", () => {
     expect(await restarted.modelBudgetLeft("anthropic/claude-haiku-5.5")).toBe(true);
     expect(await restarted.pickAnswererModel()).toBe("anthropic/claude-haiku-5.5");
     expect(await restarted.pickAiModels()).toEqual({ guesser: "anthropic/claude-opus-5.5", answerer: "anthropic/claude-haiku-5.5" });
-    expect(await restarted.status("1.2.3.4")).toEqual({ available: true, gamesLeft: 5, humanAvailable: true, humanGamesLeft: 5 });
+    expect(await restarted.status("1.2.3.4")).toEqual({ available: true, gamesLeft: 20, humanAvailable: true, humanGamesLeft: 20 });
 
     expect(await restarted.claimGame("1.2.3.4", "h1", { holdSlot: false, models: ["anthropic/claude-haiku-5.5"] })).toEqual({ ok: true });
-    expect(await restarted.status("1.2.3.4")).toEqual({ available: true, gamesLeft: 4, humanAvailable: true, humanGamesLeft: 4 });
+    expect(await restarted.status("1.2.3.4")).toEqual({ available: true, gamesLeft: 19, humanAvailable: true, humanGamesLeft: 19 });
 
     await restarted.addCost(3.0, "anthropic/claude-haiku-5.5");
     const restarted2 = new SplitCaps(kv, undefined, () => now);
@@ -246,7 +253,7 @@ describe("SplitCaps", () => {
     now += 2 * 3600_000;
     expect(await restarted2.pickAnswererModel()).toBe("anthropic/claude-haiku-5.5");
     expect(await restarted2.pickAiModels()).toEqual({ guesser: "google/gemini-4-hydrogen", answerer: "anthropic/claude-haiku-5.5" });
-    expect(await restarted2.status("1.2.3.4")).toEqual({ available: true, gamesLeft: 5, humanAvailable: true, humanGamesLeft: 5 });
+    expect(await restarted2.status("1.2.3.4")).toEqual({ available: true, gamesLeft: 20, humanAvailable: true, humanGamesLeft: 20 });
   });
 
   it("circuit breaker: a key failure skips the model until UTC midnight, an outage for the cooldown, and both survive a restart", async () => {

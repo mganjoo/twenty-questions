@@ -477,7 +477,7 @@ describe("You vs AI backend", () => {
     });
     const res = await h.req("POST", "/api/games", { mode: "human", category: "place" });
     expect(res.status).toBe(200);
-    expect(caps.status("1.2.3.4").gamesLeft).toBe(4);
+    expect(caps.status("1.2.3.4").gamesLeft).toBe(19);
     // All 4 AI concurrency slots remain free while human plays
     for (let i = 0; i < 4; i++) {
       expect(caps.claimGame(`visitor-${i}`, `ai-${i}`)).toEqual({ ok: true });
@@ -834,7 +834,7 @@ describe("You vs AI backend", () => {
     expect(seenModels).toEqual([ANSWERER_TIERS[0]]);
     // User's key was never passed to depsFor; game billed against site's free caps
     expect(h.seenKeys).toEqual([undefined]);
-    expect(h.caps.status("1.2.3.4").humanGamesLeft).toBe(4);
+    expect(h.caps.status("1.2.3.4").humanGamesLeft).toBe(19);
     expect(h.caps.snapshot().spentByModel?.[ANSWERER_TIERS[0]]).toBeCloseTo(0.01, 6);
   });
 });

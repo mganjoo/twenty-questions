@@ -31,9 +31,9 @@ describe("handleApi", () => {
     expect(await (await call("/api/free/status")).json()).toEqual({
       connectEnabled: false,
       available: true,
-      gamesLeft: 5,
+      gamesLeft: 20,
       humanAvailable: true,
-      humanGamesLeft: 5,
+      humanGamesLeft: 20,
     });
 
     // Exhausting Hydrogen ($2) rolls AI guesser to Opus ($2) while answerer stays on Haiku ($3).
@@ -41,9 +41,9 @@ describe("handleApi", () => {
     expect(await (await call("/api/free/status")).json()).toEqual({
       connectEnabled: false,
       available: true,
-      gamesLeft: 5,
+      gamesLeft: 20,
       humanAvailable: true,
-      humanGamesLeft: 5,
+      humanGamesLeft: 20,
     });
 
     // Exhausting Haiku ($3) as well leaves no answerer tier -> closes both AI and Me modes even though Opus has $2.
@@ -62,9 +62,9 @@ describe("handleApi", () => {
     expect(await (await callConnected("/api/free/status")).json()).toEqual({
       connectEnabled: true,
       available: true,
-      gamesLeft: 5,
+      gamesLeft: 20,
       humanAvailable: true,
-      humanGamesLeft: 5,
+      humanGamesLeft: 20,
     });
   });
 
@@ -106,7 +106,7 @@ describe("Caps snapshot", () => {
     a.claimGame("ip");
     a.addCost(0.4, "google/gemini-4-hydrogen");
     const b = new Caps(undefined, now).restore(JSON.parse(JSON.stringify(a.snapshot())));
-    expect(b.status("ip")).toEqual({ available: true, gamesLeft: 4, humanAvailable: true, humanGamesLeft: 4 });
+    expect(b.status("ip")).toEqual({ available: true, gamesLeft: 19, humanAvailable: true, humanGamesLeft: 19 });
     b.addCost(1.7, "google/gemini-4-hydrogen");
     b.addCost(3.0, "anthropic/claude-haiku-5.5");
     expect(b.status("other").available).toBe(false);

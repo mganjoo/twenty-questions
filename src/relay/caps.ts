@@ -17,9 +17,9 @@ export interface Limits {
 
 export const DEFAULT_LIMITS: Required<Limits> = {
   dailyBudget: 2,
-  gamesPerVisitor: 5,
+  gamesPerVisitor: 20,
   callsPerGame: 45,
-  judgeCallsPerVisitor: 80,
+  judgeCallsPerVisitor: 200,
   reportsPerVisitor: 10,
   maxConcurrentFreeGames: 4,
   gamesPerOwner: 50,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AUTO_ANSWERER, FREE_PAIR } from "../src/engine/models";
-import { EXHAUSTED_MESSAGE, keyNote, keyWorks, pickerState, roundsLabel, roundsLeft, type FreeStatus } from "../web/src/lib/picker";
+import { EXHAUSTED_MESSAGE, freeGamesLabel, keyNote, keyWorks, pickerState, roundsLabel, roundsLeft, type FreeStatus } from "../web/src/lib/picker";
 
 const some: FreeStatus = { connectEnabled: true, available: true, gamesLeft: 5, humanAvailable: true, humanGamesLeft: 5 };
 const someOff: FreeStatus = { connectEnabled: false, available: true, gamesLeft: 5, humanAvailable: true, humanGamesLeft: 5 };
@@ -146,5 +146,20 @@ describe("roundsLabel", () => {
   it("uses the plural otherwise, including zero", () => {
     expect(roundsLabel(0)).toBe("0 rounds left");
     expect(roundsLabel(2)).toBe("2 rounds left");
+  });
+});
+
+describe("freeGamesLabel", () => {
+  it("stays hidden above three", () => {
+    expect(freeGamesLabel(20)).toBeNull();
+    expect(freeGamesLabel(4)).toBeNull();
+  });
+  it("shows the count from three down to one", () => {
+    expect(freeGamesLabel(3)).toBe("3 free games left");
+    expect(freeGamesLabel(2)).toBe("2 free games left");
+    expect(freeGamesLabel(1)).toBe("1 free game left");
+  });
+  it("leaves zero to the exhausted message", () => {
+    expect(freeGamesLabel(0)).toBeNull();
   });
 });
