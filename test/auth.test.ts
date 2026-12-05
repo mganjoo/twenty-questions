@@ -411,7 +411,7 @@ describe("without a session secret", () => {
     expect((await call("/api/auth/start")).status).toBe(503);
     const res = await call("/api/games", { method: "POST", headers: { Origin: SITE }, body: JSON.stringify({ title: "Paris", ...FREE_PAIR }) });
     expect(res.status).toBe(200);
-    expect(started[0]!.payer).toEqual({ kind: "free", visitor: "ip" });
+    expect(started[0]!.payer).toEqual({ kind: "free" });
   });
 });
 
@@ -463,7 +463,7 @@ describe("OPENROUTER_CONNECT feature flag", () => {
       answerer: ANSWERER_TIERS[0],
       guesserAuto: true,
       answererAuto: true,
-      payer: { kind: "free", visitor: "1.2.3.4" },
+      payer: { kind: "free" },
     });
     expect(disabled.caps.status("1.2.3.4").gamesLeft).toBe(19);
   });

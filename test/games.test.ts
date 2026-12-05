@@ -73,7 +73,7 @@ describe("POST /api/games", () => {
         answerer: ANSWERER_TIERS[0],
         guesserAuto: true,
         answererAuto: true,
-        payer: { kind: "free", visitor: "1.2.3.4" },
+        payer: { kind: "free" },
       }),
     ]);
     expect(started[0]!.article).toContain("wrought-iron lattice tower");

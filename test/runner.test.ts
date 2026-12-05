@@ -31,7 +31,7 @@ const config: GameConfig = {
   revealCategory: true,
   guesser: "google/gemini-4-hydrogen",
   answerer: "google/gemini-3.8-flash",
-  payer: { kind: "free", visitor: "ip" },
+  payer: { kind: "free" },
 };
 
 const ask = (q: string) => reply(null, [toolCall("ask_question", { question: q })]);
@@ -188,6 +188,18 @@ describe("GameRun", () => {
     expect(await new GameRun(new MemoryStore()).stream(-1)).toBeNull();
   });
 
+  it("never stores a visitor IP in RunnerStore config or events", async () => {
+    const store = new MemoryStore();
+    const run = new GameRun(store);
+    await run.init(config);
+    await run.run(() => ({ chat: new ScriptedClient([guess("Eiffel Tower")]), jev, callsPerSide: 45 }));
+
+    const storedConfig = await store.get<GameConfig>("config");
+    expect(storedConfig?.payer).toEqual({ kind: "free" });
+    expect("visitor" in (storedConfig?.payer ?? {})).toBe(false);
+    expect(JSON.stringify([...store.data.entries()])).not.toContain('"visitor"');
+  });
+
   it("masks StartEvent and lets already-started AI and human Auto games finish after tier budgets fill while billing per-model spend", async () => {
     // 1. AI Auto game masks StartEvent to "auto"/"auto", finishes cleanly even when both tier budgets
     //    are crossed mid-game, bills per-model spend to both guesser and answerer, and keeps real models on GameResult.
@@ -262,7 +274,7 @@ describe("GameRun", () => {
       answererAuto: true,
       mode: "human",
       playTokenHash: await hashPlayToken(token),
-      payer: { kind: "free", visitor: "ip" },
+      payer: { kind: "free" },
     });
 
     const humanJev: JevClient = {

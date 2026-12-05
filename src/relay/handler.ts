@@ -181,7 +181,7 @@ async function startHumanGame(req: Request, body: any, visitor: string, session:
     mode: "human",
     themes: picked.themes,
     playTokenHash,
-    payer: session ? { kind: "user", owner: session.owner } : { kind: "free", visitor },
+    payer: session ? { kind: "user", owner: session.owner } : { kind: "free" },
   };
   await d.games.start(config);
   const secure = new URL(req.url).protocol === "https:";
@@ -272,7 +272,7 @@ async function startGame(req: Request, body: any, visitor: string, session: Sess
     answerer,
     ...(guesserAuto ? { guesserAuto: true } : {}),
     ...(answererAuto ? { answererAuto: true } : {}),
-    payer: session ? { kind: "user", owner: session.owner } : { kind: "free", visitor },
+    payer: session ? { kind: "user", owner: session.owner } : { kind: "free" },
   };
   await d.games.start(config, session?.key);
   return json(200, { id });

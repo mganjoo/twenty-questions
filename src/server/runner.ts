@@ -55,7 +55,7 @@ export interface GameConfig {
   // OpenRouter key. The player's key is never part of the config; the Durable
   // Object holds it in memory while the game plays.
   // `owner` is a hash of the player's OpenRouter user id, so only they can resume it.
-  payer: { kind: "free"; visitor: string } | { kind: "user"; owner: string };
+  payer: { kind: "free" } | { kind: "user"; owner: string };
 }
 
 export interface Budget {

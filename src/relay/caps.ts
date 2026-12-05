@@ -355,9 +355,10 @@ export class Caps {
 }
 
 // Per-visitor-bucket KV storage backing for CapsStore (Durable Object).
-// Stores global state in one tiny "meta" row and each visitor's counters in its
-// own "v:<bucket>" row, avoiding the single-key DO value size limit (~2 MB) under
-// rotating IPv6 traffic.
+// Stores global state (including an ephemeral daily salt) in one tiny "meta"
+// row and each visitor's counters under a daily-salted SHA-256 hash key
+// "v:<hash>", avoiding both raw IP persistence and the single-key DO value
+// size limit (~2 MB) under rotating IPv6 traffic.
 export interface CapsKV {
   get<T>(key: string): Promise<T | undefined>;
   put(key: string, value: unknown): Promise<void>;
@@ -366,6 +367,8 @@ export interface CapsKV {
 
 interface CapsMeta {
   today: string;
+  // Ephemeral 128-bit random hex salt rotated and wiped at 00:00 UTC.
+  salt?: string;
   spent: number;
   spentByModel?: Record<string, number>;
   // Model -> epoch ms until which the circuit breaker skips it.
@@ -383,10 +386,24 @@ interface VisitorRow {
 
 const META_KEY = "meta";
 const MAX_CACHE_ENTRIES = 1024;
+const encoder = new TextEncoder();
+
+const toHex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+
+function randomSalt(): string {
+  return toHex(crypto.getRandomValues(new Uint8Array(16)));
+}
+
+async function hashBucket(salt: string, bucket: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(`${salt}:${bucket}`));
+  // 128 bits (32 hex chars): compact DO key with negligible daily collision risk.
+  return toHex(new Uint8Array(digest, 0, 16));
+}
 
 export class SplitCaps {
   readonly limits: Required<Limits>;
   private today = "";
+  private salt = "";
   private spent = 0;
   private spentByModel = new Map<string, number>();
   private tripped = new Map<string, number>();
@@ -395,6 +412,8 @@ export class SplitCaps {
   private visitors = new Map<string, VisitorRow>();
   private owners = new Map<string, number>();
   private loaded = false;
+  private loading: Promise<void> | null = null;
+  private rolling: Promise<void> | null = null;
   private seq = 0;
 
   constructor(
@@ -405,11 +424,11 @@ export class SplitCaps {
     this.limits = resolvedLimits(limits);
   }
 
-  private async ensureLoaded(): Promise<void> {
-    if (this.loaded) return;
+  private async load(): Promise<void> {
     const meta = await this.kv.get<CapsMeta>(META_KEY);
     if (meta) {
       this.today = meta.today;
+      this.salt = meta.salt ?? "";
       this.spent = meta.spent;
       this.spentByModel = new Map(Object.entries(meta.spentByModel ?? {}));
       this.tripped = new Map(Object.entries(meta.tripped ?? {}));
@@ -428,6 +447,16 @@ export class SplitCaps {
     this.loaded = true;
   }
 
+  private async ensureLoaded(): Promise<void> {
+    if (this.loaded) return;
+    if (!this.loading) {
+      this.loading = this.load().finally(() => {
+        this.loading = null;
+      });
+    }
+    await this.loading;
+  }
+
   private async safePut(key: string, value: unknown): Promise<void> {
     try {
       await this.kv.put(key, value);
@@ -439,6 +468,7 @@ export class SplitCaps {
   private async saveMeta(): Promise<void> {
     await this.safePut(META_KEY, {
       today: this.today,
+      ...(this.salt ? { salt: this.salt } : {}),
       spent: this.spent,
       spentByModel: Object.fromEntries(this.spentByModel),
       tripped: Object.fromEntries(this.tripped),
@@ -447,12 +477,24 @@ export class SplitCaps {
     } satisfies CapsMeta);
   }
 
+  private async resetStorage(): Promise<void> {
+    try {
+      await this.kv.deleteAll();
+    } catch (e) {
+      console.error("caps storage deleteAll failed", (e as Error).name);
+    }
+    await this.saveMeta();
+  }
+
   private async roll(): Promise<void> {
+    if (this.rolling) await this.rolling;
     await this.ensureLoaded();
+    if (this.rolling) await this.rolling;
     const t = this.now();
     const d = day(t);
     if (d !== this.today) {
       this.today = d;
+      this.salt = randomSalt();
       this.spent = 0;
       this.spentByModel.clear();
       this.tripped.clear();
@@ -460,13 +502,22 @@ export class SplitCaps {
       this.active.clear();
       this.visitors.clear();
       this.owners.clear();
-      try {
-        await this.kv.deleteAll();
-      } catch (e) {
-        console.error("caps storage deleteAll failed", (e as Error).name);
-      }
-      await this.saveMeta();
+      this.rolling = this.resetStorage().finally(() => {
+        this.rolling = null;
+      });
+      await this.rolling;
       return;
+    }
+    if (!this.salt) {
+      // Mid-day upgrade from pre-salt storage: preserve today's global budgets
+      // and circuit-breaker state while purging any legacy plaintext IP keys.
+      this.salt = randomSalt();
+      this.visitors.clear();
+      this.owners.clear();
+      this.rolling = this.resetStorage().finally(() => {
+        this.rolling = null;
+      });
+      await this.rolling;
     }
     let pruned = false;
     for (const [id, at] of this.active) {
@@ -478,25 +529,33 @@ export class SplitCaps {
     if (pruned) await this.saveMeta();
   }
 
-  private cacheVisitor(bucket: string, row: VisitorRow) {
-    if (this.visitors.size >= MAX_CACHE_ENTRIES && !this.visitors.has(bucket)) {
+  private visitorKey(visitor: string): Promise<string> {
+    return hashBucket(this.salt, visitorBucket(visitor));
+  }
+
+  private ownerKey(owner: string): Promise<string> {
+    return hashBucket(this.salt, `o:${owner}`);
+  }
+
+  private cacheVisitor(key: string, row: VisitorRow) {
+    if (this.visitors.size >= MAX_CACHE_ENTRIES && !this.visitors.has(key)) {
       const oldest = this.visitors.keys().next().value;
       if (oldest !== undefined) this.visitors.delete(oldest);
     }
-    this.visitors.set(bucket, row);
+    this.visitors.set(key, row);
   }
 
-  private async getVisitor(bucket: string): Promise<VisitorRow> {
-    const cached = this.visitors.get(bucket);
+  private async getVisitor(key: string): Promise<VisitorRow> {
+    const cached = this.visitors.get(key);
     if (cached) return cached;
-    const stored = await this.kv.get<Partial<VisitorRow>>(`v:${bucket}`);
+    const stored = await this.kv.get<Partial<VisitorRow>>(`v:${key}`);
     const row: VisitorRow = {
       games: stored?.games ?? 0,
       judge: stored?.judge ?? 0,
       reports: stored?.reports ?? 0,
       stats: stored?.stats ?? 0,
     };
-    this.cacheVisitor(bucket, row);
+    this.cacheVisitor(key, row);
     return row;
   }
 
@@ -549,13 +608,13 @@ export class SplitCaps {
 
   async status(visitor: string): Promise<CapsStatus> {
     await this.roll();
-    const bucket = visitorBucket(visitor);
     const aiAvailable = this.findAiModels() !== null;
     const humanAvailable = this.findAnswererModel() !== null;
     if (!aiAvailable && !humanAvailable) {
       return { available: false, gamesLeft: 0, humanAvailable: false, humanGamesLeft: 0 };
     }
-    const row = await this.getVisitor(bucket);
+    const key = await this.visitorKey(visitor);
+    const row = await this.getVisitor(key);
     const left = Math.max(0, this.limits.gamesPerVisitor - row.games);
     return {
       available: aiAvailable,
@@ -570,15 +629,15 @@ export class SplitCaps {
     const holdSlot = opts?.holdSlot !== false;
     if (!this.withinBudgetFor(opts)) return { error: "daily_budget" };
     if (holdSlot && this.active.size >= this.limits.maxConcurrentFreeGames) return { error: "busy" };
-    const bucket = visitorBucket(visitor);
-    const row = await this.getVisitor(bucket);
+    const key = await this.visitorKey(visitor);
+    const row = await this.getVisitor(key);
     if (row.games >= this.limits.gamesPerVisitor) return { error: "visitor_limit" };
     row.games += 1;
     if (holdSlot) {
       this.active.set(gameId ?? `g:${++this.seq}`, this.now());
-      await Promise.all([this.safePut(`v:${bucket}`, row), this.saveMeta()]);
+      await Promise.all([this.safePut(`v:${key}`, row), this.saveMeta()]);
     } else {
-      await this.safePut(`v:${bucket}`, row);
+      await this.safePut(`v:${key}`, row);
     }
     return { ok: true };
   }
@@ -590,48 +649,49 @@ export class SplitCaps {
 
   async claimUserGame(owner: string): Promise<boolean> {
     await this.roll();
-    let count = this.owners.get(owner);
-    if (count === undefined) count = (await this.kv.get<number>(`o:${owner}`)) ?? 0;
+    const key = await this.ownerKey(owner);
+    let count = this.owners.get(key);
+    if (count === undefined) count = (await this.kv.get<number>(`o:${key}`)) ?? 0;
     if (count >= this.limits.gamesPerOwner) return false;
     count += 1;
-    if (this.owners.size >= MAX_CACHE_ENTRIES && !this.owners.has(owner)) {
+    if (this.owners.size >= MAX_CACHE_ENTRIES && !this.owners.has(key)) {
       const oldest = this.owners.keys().next().value;
       if (oldest !== undefined) this.owners.delete(oldest);
     }
-    this.owners.set(owner, count);
-    await this.safePut(`o:${owner}`, count);
+    this.owners.set(key, count);
+    await this.safePut(`o:${key}`, count);
     return true;
   }
 
   async useJudge(visitor: string, opts?: { ignoreGlobal?: boolean }): Promise<boolean> {
     await this.roll();
     if (!opts?.ignoreGlobal && this.judgeTotal >= this.limits.maxDailyJudgeCalls) return false;
-    const bucket = visitorBucket(visitor);
-    const row = await this.getVisitor(bucket);
+    const key = await this.visitorKey(visitor);
+    const row = await this.getVisitor(key);
     if (row.judge >= this.limits.judgeCallsPerVisitor) return false;
     row.judge += 1;
     this.judgeTotal += 1;
-    await Promise.all([this.safePut(`v:${bucket}`, row), this.saveMeta()]);
+    await Promise.all([this.safePut(`v:${key}`, row), this.saveMeta()]);
     return true;
   }
 
   async useReport(visitor: string): Promise<boolean> {
     await this.roll();
-    const bucket = visitorBucket(visitor);
-    const row = await this.getVisitor(bucket);
+    const key = await this.visitorKey(visitor);
+    const row = await this.getVisitor(key);
     if (row.reports >= this.limits.reportsPerVisitor) return false;
     row.reports += 1;
-    await this.safePut(`v:${bucket}`, row);
+    await this.safePut(`v:${key}`, row);
     return true;
   }
 
   async useStats(visitor: string): Promise<boolean> {
     await this.roll();
-    const bucket = visitorBucket(visitor);
-    const row = await this.getVisitor(bucket);
+    const key = await this.visitorKey(visitor);
+    const row = await this.getVisitor(key);
     if (row.stats >= this.limits.statsCallsPerVisitor) return false;
     row.stats += 1;
-    await this.safePut(`v:${bucket}`, row);
+    await this.safePut(`v:${key}`, row);
     return true;
   }
 

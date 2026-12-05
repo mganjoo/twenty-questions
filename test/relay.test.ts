@@ -160,18 +160,20 @@ describe("SplitCaps", () => {
     const kv = new MemoryKV();
     const caps = new SplitCaps(kv, { ...limits, gamesPerOwner: 2, statsCallsPerVisitor: 2 }, () => now);
 
-    // Distinct IPv6 /64 prefixes write separate tiny rows rather than one growing blob
+    // Distinct IPv6 /64 prefixes write separate tiny hashed rows rather than one growing blob
     for (let i = 0; i < 5; i++) {
       expect(await caps.useJudge(`2001:db8:0:${i}::1`)).toBe(true);
     }
     expect(kv.data.has("meta")).toBe(true);
     expect(kv.data.has("caps")).toBe(false);
-    expect(kv.data.has("v:2001:db8:0:0::/64")).toBe(true);
-    expect(kv.data.has("v:2001:db8:0:4::/64")).toBe(true);
+    const day1VisitorKeys = [...kv.data.keys()].filter((k) => k.startsWith("v:"));
+    expect(day1VisitorKeys).toHaveLength(5);
+    for (const k of day1VisitorKeys) expect(k).toMatch(/^v:[0-9a-f]{32}$/);
 
-    // Same /64 shares a single row
+    // Same /64 shares a single hashed row
     expect(await caps.useJudge("2001:db8:0:0::999")).toBe(true);
     expect(await caps.useJudge("2001:db8:0:0::aaa")).toBe(false);
+    expect([...kv.data.keys()].filter((k) => k.startsWith("v:"))).toHaveLength(5);
 
     // Owner and stats caps
     expect(await caps.claimUserGame("owner1")).toBe(true);
@@ -181,10 +183,107 @@ describe("SplitCaps", () => {
     expect(await caps.useStats("1.2.3.4")).toBe(true);
     expect(await caps.useStats("1.2.3.4")).toBe(false);
 
-    // Day rollover clears all rows
+    // Day rollover clears all rows and rotates the salt
+    const day1Salt = (kv.data.get("meta") as { salt?: string }).salt;
+    expect(day1Salt).toMatch(/^[0-9a-f]{32}$/);
     now += 2 * 3600_000;
     expect(await caps.useJudge("2001:db8:0:0::1")).toBe(true);
-    expect(kv.data.has("v:2001:db8:0:4::/64")).toBe(false);
+    const day2VisitorKeys = [...kv.data.keys()].filter((k) => k.startsWith("v:"));
+    expect(day2VisitorKeys).toHaveLength(1);
+    expect(day1VisitorKeys).not.toContain(day2VisitorKeys[0]);
+    expect((kv.data.get("meta") as { salt?: string }).salt).not.toBe(day1Salt);
+  });
+
+  it("never writes raw IPv4 or IPv6 addresses to CapsKV, preserves /64 and IPv4-mapped equivalence, and rotates hashes at UTC midnight", async () => {
+    let now = Date.UTC(2026, 10, 27, 23);
+    const kv = new MemoryKV();
+    const caps = new SplitCaps(kv, { ...limits, gamesPerVisitor: 2, gamesPerOwner: 2, statsCallsPerVisitor: 2 }, () => now);
+
+    const ipv4 = "192.0.2.1";
+    const ipv4Mapped = "::ffff:192.0.2.1";
+    const ipv6a = "2001:0db8:85a3:0001:0000:8a2e:0370:7334";
+    const ipv6b = "2001:db8:85a3:1::ffff";
+    const anonOwner = `anon:${visitorBucket("203.0.113.7")}`;
+
+    // IPv4 and IPv4-mapped IPv6 share the exact same hashed key and counter within the day
+    expect(await caps.claimGame(ipv4, "g1")).toEqual({ ok: true });
+    const keysAfterIpv4 = [...kv.data.keys()].filter((k) => k.startsWith("v:"));
+    expect(keysAfterIpv4).toHaveLength(1);
+    expect(keysAfterIpv4[0]).toMatch(/^v:[0-9a-f]{32}$/);
+
+    // Survives a cold DO restart with the same daily salt
+    const restarted = new SplitCaps(kv, { ...limits, gamesPerVisitor: 2, gamesPerOwner: 2, statsCallsPerVisitor: 2 }, () => now);
+    expect(await restarted.claimGame(ipv4Mapped, "g2")).toEqual({ ok: true });
+    expect(await restarted.claimGame(ipv4, "g3")).toEqual({ error: "visitor_limit" });
+    expect([...kv.data.keys()].filter((k) => k.startsWith("v:"))).toEqual(keysAfterIpv4);
+
+    // IPv6 /64 siblings share the exact same hashed key and counter within the day
+    expect(await restarted.useJudge(ipv6a)).toBe(true);
+    const keysAfterIpv6 = [...kv.data.keys()].filter((k) => k.startsWith("v:"));
+    expect(keysAfterIpv6).toHaveLength(2);
+    const ipv6KeyDay1 = keysAfterIpv6.find((k) => k !== keysAfterIpv4[0])!;
+    expect(ipv6KeyDay1).toMatch(/^v:[0-9a-f]{32}$/);
+    expect(await restarted.useJudge(ipv6b)).toBe(true);
+    expect(await restarted.useJudge(ipv6a)).toBe(false);
+    expect([...kv.data.keys()].filter((k) => k.startsWith("v:"))).toHaveLength(2);
+
+    // Report, stats, status, and anonymous owner caps all avoid writing raw IPs
+    expect(await restarted.useReport(ipv4)).toBe(true);
+    expect(await restarted.useStats(ipv6b)).toBe(true);
+    expect(await restarted.status(ipv4Mapped)).toMatchObject({ gamesLeft: 0 });
+    expect(await restarted.claimUserGame(anonOwner)).toBe(true);
+
+    // No raw IPv4, IPv6, or /64 prefix appears anywhere in any key or value in CapsKV
+    const dump = JSON.stringify([...kv.data.entries()]);
+    for (const forbidden of [ipv4, "192.0.2", "203.0.113.7", ipv6a, ipv6b, "2001:db8:85a3", "2001:0db8"]) {
+      expect(dump).not.toContain(forbidden);
+    }
+
+    const saltDay1 = (kv.data.get("meta") as { salt?: string }).salt!;
+    expect(saltDay1).toMatch(/^[0-9a-f]{32}$/);
+
+    // UTC rollover rotates salt, wipes old rows, and produces new hashes for the same IPs
+    now += 2 * 3600_000;
+    expect(await restarted.claimGame(ipv4, "g4")).toEqual({ ok: true });
+    expect(await restarted.useJudge(ipv6a)).toBe(true);
+
+    const saltDay2 = (kv.data.get("meta") as { salt?: string }).salt!;
+    expect(saltDay2).toMatch(/^[0-9a-f]{32}$/);
+    expect(saltDay2).not.toBe(saltDay1);
+
+    const keysDay2 = [...kv.data.keys()].filter((k) => k.startsWith("v:"));
+    expect(keysDay2).toHaveLength(2);
+    expect(keysDay2).not.toContain(keysAfterIpv4[0]);
+    expect(keysDay2).not.toContain(ipv6KeyDay1);
+    expect(JSON.stringify([...kv.data.entries()])).not.toContain(ipv4);
+    expect(JSON.stringify([...kv.data.entries()])).not.toContain("2001:db8");
+  });
+
+  it("upgrades legacy pre-salt CapsMeta mid-day without losing global spend or breaker state and purges plaintext IP rows", async () => {
+    const now = Date.UTC(2026, 10, 27, 15);
+    const kv = new MemoryKV();
+    // Simulate pre-upgrade DO state from earlier today: meta has no salt, and a raw IP row exists.
+    await kv.put("meta", {
+      today: "2026-11-27",
+      spent: 1.5,
+      spentByModel: { "google/gemini-4-hydrogen": 2.0 },
+      tripped: { "anthropic/claude-haiku-5.5": Date.UTC(2026, 10, 28) },
+      judgeTotal: 2,
+      active: [["g-live", now]],
+    });
+    await kv.put("v:198.51.100.9", { games: 1, judge: 1, reports: 0, stats: 0 });
+
+    const caps = new SplitCaps(kv, { ...limits, maxDailyJudgeCalls: 3 }, () => now);
+    expect(await caps.useJudge("198.51.100.9")).toBe(true);
+    // Global judgeTotal (2 + 1 = 3) preserved -> 4th call blocked
+    expect(await caps.useJudge("198.51.100.10")).toBe(false);
+    // Per-model spend and circuit breaker preserved
+    expect(await caps.modelBudgetLeft("google/gemini-4-hydrogen")).toBe(false);
+    expect(await caps.modelUsable("anthropic/claude-haiku-5.5")).toBe(false);
+    // Legacy plaintext IP row purged and replaced by salted hash
+    expect(kv.data.has("v:198.51.100.9")).toBe(false);
+    expect(JSON.stringify([...kv.data.entries()])).not.toContain("198.51.100.9");
+    expect((kv.data.get("meta") as { salt?: string }).salt).toMatch(/^[0-9a-f]{32}$/);
   });
 
   it("enforces global maxDailyJudgeCalls across distinct IPv6 /64 prefixes and recovers after a failed KV load", async () => {

@@ -224,7 +224,7 @@ describe("a free game", () => {
   it("ends as an error when the site's key fails, rather than pausing", async () => {
     const w = world({ call: 2, status: "invalid" });
     const key = w.key();
-    const { run, store } = await newGame({ ...config, payer: { kind: "free", visitor: "ip" } });
+    const { run, store } = await newGame({ ...config, payer: { kind: "free" } });
     expect(await run.run(() => w.deps(key))).toBeUndefined();
     expect(await store.get("status")).toBe("done");
     expect(await run.result()).toMatchObject({ outcome: "error" });
@@ -316,7 +316,7 @@ describe("a model that stays unavailable", () => {
 
   it("pauses a free game too, and anyone with the game can resume it", async () => {
     const o = outage(2);
-    const { run, store } = await newGame({ ...config, payer: { kind: "free", visitor: "ip" } });
+    const { run, store } = await newGame({ ...config, payer: { kind: "free" } });
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     await run.run(o.deps);
     errors.mockRestore();
@@ -405,7 +405,7 @@ describe("a game that runs out of time", () => {
 
   it("pauses a free game too, and anyone can resume it", async () => {
     const h = hang(2);
-    const { run, store } = await newGame({ ...config, payer: { kind: "free", visitor: "ip" } });
+    const { run, store } = await newGame({ ...config, payer: { kind: "free" } });
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     await run.run(h.deps);
     errors.mockRestore();

@@ -18,7 +18,7 @@ const baseConfig: GameConfig = {
   revealCategory: true,
   guesser: "google/gemini-4-hydrogen",
   answerer: "google/gemini-3.8-flash",
-  payer: { kind: "free", visitor: "ip" },
+  payer: { kind: "free" },
 };
 
 function makeEnv(caps: Caps, overrides: Partial<WorkerDepsEnv> = {}): WorkerDepsEnv {
@@ -80,7 +80,7 @@ describe("Worker depsFor routing", () => {
       ...baseConfig,
       guesser: "openai/gpt-5.6-sol",
       answerer: "google/gemini-3.8-flash",
-      payer: { kind: "free", visitor: "ip" },
+      payer: { kind: "free" },
     };
 
     const deps = depsFor(env, config, undefined, {
@@ -119,7 +119,7 @@ describe("Worker depsFor routing", () => {
       ...baseConfig,
       guesser: "anthropic/claude-opus-5.5",
       answerer: "google/gemini-3.8-flash",
-      payer: { kind: "free", visitor: "ip" },
+      payer: { kind: "free" },
     };
 
     const deps = depsFor(env, config, undefined, {
@@ -181,7 +181,7 @@ describe("Worker depsFor routing", () => {
       ...baseConfig,
       guesser: "openai/gpt-5.6-sol",
       answerer: "google/gemini-3.8-flash",
-      payer: { kind: "free", visitor: "ip" },
+      payer: { kind: "free" },
     };
     const envNoOpenAI = makeEnv(caps, { OPENAI_API_KEY: undefined });
     expect(() =>
