@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { pendingJobs, runJobs, type Job } from "../src/bench/runner";
 import { gameId, type StoredTarget } from "../src/bench/store";
+import { answererSystem } from "../src/engine/answerer";
 import type { JevClient } from "../src/engine/jev";
 import { type ChatClient, type ChatRequest, type ChatResponse, KeyError, ModelError, UnavailableError } from "../src/engine/chat";
 import { ANSWERER_TIERS, GUESSER_TIERS } from "../src/engine/models";
@@ -527,6 +528,78 @@ describe("mid-game model failover", () => {
 
     const gaveUp = await run.giveUp(token);
     expect(gaveUp).toMatchObject({ ok: true, result: { turnsUsed: 3, answerer: HYDROGEN, usage: { answerer: { calls: 3 } } } });
+  });
+
+  it("gates human shorthand prompt to human playTurn (initial, fallback, debug, forfeit) and leaves AI run unchanged", async () => {
+    const lines = config.article.split("\n").length;
+    const aiPrompt = answererSystem(config, lines);
+    const humanPrompt = answererSystem(config, lines, { humanGuesser: true });
+    expect(humanPrompt).not.toBe(aiPrompt);
+
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      // 1. Human mode: initial answerer, mid-game fallback spawn, live debugSnapshot, and giveUp transcript all use humanGuesser: true.
+      const token = "tok-shorthand";
+      let humanTranscript: Transcript | undefined;
+      const humanRun = new GameRun(new MemoryStore(), {
+        async save(_c, _r, t) {
+          humanTranscript = t;
+        },
+      });
+      await humanRun.init({
+        ...config,
+        id: "h-shorthand",
+        guesser: "human",
+        answerer: HAIKU,
+        answererAuto: true,
+        mode: "human",
+        playTokenHash: await hashPlayToken(token),
+      });
+      const questionJev: JevClient = {
+        async decide() {
+          return { answers: { is_guess: { type: "noul", noul: 0.05 }, same: { type: "noul", noul: 0.05 } }, usage: { ...emptyUsage(), calls: 1, cost: 0.0001 } };
+        },
+      };
+      const humanChat = new RoleClient({
+        [`answerer:${HAIKU}`]: [yes(), outOfCredit()],
+        [`answerer:${HYDROGEN}`]: [no()],
+      });
+      const humanDeps = (): RunDeps => ({ ...freeDeps(humanChat, new Caps()), jev: questionJev });
+
+      expect(await humanRun.playTurn({ text: "Tower", playToken: token }, humanDeps)).toMatchObject({ ok: true, event: { type: "question", answer: "yes" } });
+      expect(await humanRun.playTurn({ text: "Big Ben", playToken: token }, humanDeps)).toMatchObject({ ok: true, event: { type: "question", answer: "no" } });
+
+      const humanAnsReqs = humanChat.requests.filter((r) => r.role === "answerer");
+      expect(humanAnsReqs.map((r) => r.model)).toEqual([HAIKU, HAIKU, HYDROGEN]);
+      for (const req of humanAnsReqs) {
+        expect(req.messages[0]).toEqual({ role: "system", content: humanPrompt });
+      }
+
+      const liveDebug = await humanRun.debugSnapshot();
+      expect(liveDebug?.transcript?.answerer.system).toBe(humanPrompt);
+
+      expect(await humanRun.giveUp(token)).toMatchObject({ ok: true });
+      expect(humanTranscript?.answerer.system).toBe(humanPrompt);
+
+      // 2. AI vs AI mode (including mid-game answerer fallback): keeps humanGuesser: false everywhere.
+      const { run: aiRun, transcript: aiTranscript } = await autoGame({ id: "ai-shorthand" });
+      const aiChat = new RoleClient({
+        [`guesser:${HYDROGEN}`]: [ask("Is it in Europe?"), ask("Is it tall?"), guess("Eiffel Tower")],
+        [`answerer:${HAIKU}`]: [yes(), outOfCredit()],
+        [`answerer:${HYDROGEN}`]: [yes()],
+      });
+      await aiRun.run(() => freeDeps(aiChat, new Caps()));
+      expect(await aiRun.result()).toMatchObject({ outcome: "won", answerer: HYDROGEN });
+
+      const aiAnsReqs = aiChat.requests.filter((r) => r.role === "answerer");
+      expect(aiAnsReqs.map((r) => r.model)).toEqual([HAIKU, HAIKU, HYDROGEN]);
+      for (const req of aiAnsReqs) {
+        expect(req.messages[0]).toEqual({ role: "system", content: aiPrompt });
+      }
+      expect(aiTranscript()?.answerer.system).toBe(aiPrompt);
+    } finally {
+      errors.mockRestore();
+    }
   });
 
   it("uses FAILOVER_PATIENCE_MS only while a usable fallback remains, and omits it on the last model or without failover", async () => {

@@ -246,7 +246,10 @@ const isEnd = (e: StreamEvent | undefined) => (e?.type === "result" && !e.recap)
 function savedTranscript(config: GameConfig, p: Pick<Paused, "guesser" | "answerer" | "guesserPrior">): Transcript {
   return {
     guesser: [...(p.guesserPrior ?? []), ...p.guesser.messages],
-    answerer: { system: answererSystem(config, config.article.split("\n").length), turns: p.answerer.turns ?? [] },
+    answerer: {
+      system: answererSystem(config, config.article.split("\n").length, { humanGuesser: config.mode === "human" }),
+      turns: p.answerer.turns ?? [],
+    },
   };
 }
 
@@ -651,7 +654,7 @@ export class GameRun {
         gaveUp: (side, model, e) => console.error("model call gave up", { game: config.id, side, turn, model, attempts: e.attempts }),
       };
       const answererClient = new MeteredClient(deps.chat, "answerer", deps.callsPerSide, deps.budget, state.answerer?.usage.calls ?? 0, hooks, !config.answererAuto);
-      const answerer = new LlmAnswerer(answererClient, state.answererModel ?? config.answerer, target, config.article, true, turnTimeout());
+      const answerer = new LlmAnswerer(answererClient, state.answererModel ?? config.answerer, target, config.article, true, turnTimeout(), { humanGuesser: true });
       if (state.answerer) answerer.restore(state.answerer);
       // Each model handed the turn gets its own timeout, so one that hung can be replaced.
       const af = new Failover<LlmAnswerer>({
@@ -663,7 +666,7 @@ export class GameRun {
         trip: (m, reason) => deps.budget?.markModelUnavailable?.(m, reason),
         onHandoff: (fromModel, to, kind, e) => console.error("model handoff", { game: config.id, side: "answerer", turn, from: fromModel, to, kind, error: (e as Error).message }),
         spawn: (model, old) =>
-          new LlmAnswerer(answererClient, model, target, config.article, true, turnTimeout()).carryOver(
+          new LlmAnswerer(answererClient, model, target, config.article, true, turnTimeout(), { humanGuesser: true }).carryOver(
             old,
             state.events.flatMap((e) => (e.type === "guess" && !e.correct ? [e.guess] : [])),
           ),
@@ -777,7 +780,7 @@ export class GameRun {
     };
     const transcript: Transcript = {
       guesser: [],
-      answerer: { system: answererSystem(config, config.article.split("\n").length), turns: state.answerer?.turns ?? [] },
+      answerer: { system: answererSystem(config, config.article.split("\n").length, { humanGuesser: true }), turns: state.answerer?.turns ?? [] },
     };
     await this.finish(config, result, undefined, transcript);
     return result;
@@ -902,7 +905,7 @@ export class GameRun {
       const rawTranscript: Transcript = {
         guesser: [],
         answerer: {
-          system: answererSystem(config, config.article.split("\n").length),
+          system: answererSystem(config, config.article.split("\n").length, { humanGuesser: true }),
           turns: state?.answerer?.turns ?? [],
         },
       };

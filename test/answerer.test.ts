@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AnswerFormatError, CORRECTION, LlmAnswerer } from "../src/engine/answerer";
+import { AnswerFormatError, CORRECTION, LlmAnswerer, answererSystem } from "../src/engine/answerer";
 import { ScriptedClient, reply, toolCall } from "./helpers";
 
 const article = ["# Ibn Battuta", "", "Ibn Battuta was a Maghrebi traveller from Tangier.", "He visited China in 1345."].join("\n");
@@ -100,5 +100,38 @@ describe("LlmAnswerer", () => {
     expect(out).toContain("command not found");
     expect(out).not.toContain("root:");
     expect(out).toContain("article.md");
+  });
+
+  it("keeps the default answererSystem prompt byte-for-byte unchanged and gates human shorthand guidance on humanGuesser", async () => {
+    const baseline = `You are the answerer in a game of 20 Questions. The secret answer is:
+
+  Ibn Battuta  (category: person)
+
+The Wikipedia article about it is at /article.md (4 lines). You have a bash tool with the usual text tools (grep, sed, awk, head, cat -n, ...) if you want to look things up.
+
+The player will ask you yes/no questions, one per message. Answer the most natural reading of each question. Compound questions ("Is it associated with art, music, or literature?") are fine: an "or" question is true if any part is. Don't say Not sure to dodge a question that has a clear answer.
+
+Format every reply like this:
+- First line: exactly one of Yes, No, Not sure, Invalid question.
+- After that: a sentence or two on why, citing the article lines it rests on, like [L14] or [L14-L16]. The player never sees this part.`;
+
+    expect(answererSystem(target, 4)).toBe(baseline);
+    expect(answererSystem(target, 4, { humanGuesser: false })).toBe(baseline);
+    expect(answererSystem(target, 4)).not.toContain("shorthand");
+
+    const humanPrompt = answererSystem(target, 4, { humanGuesser: true });
+    expect(humanPrompt).toContain(
+      'Human players often type shorthand—a single word or phrase without a question mark. If an input X makes sense as a yes/no question read as "Is it X?" or "X?", take that reading and answer.',
+    );
+
+    const defaultClient = new ScriptedClient([reply("Yes")]);
+    await new LlmAnswerer(defaultClient, "m", target, article).answer("Is it a person?");
+    expect(defaultClient.requests[0]!.messages[0]).toEqual({ role: "system", content: baseline });
+
+    const humanClient = new ScriptedClient([reply("Yes")]);
+    const humanAnswerer = new LlmAnswerer(humanClient, "m", target, article, true, undefined, { humanGuesser: true });
+    await humanAnswerer.answer("Traveler");
+    expect(humanAnswerer.system).toBe(humanPrompt);
+    expect(humanClient.requests[0]!.messages[0]).toEqual({ role: "system", content: humanPrompt });
   });
 });

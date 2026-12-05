@@ -24,14 +24,22 @@ export class AnswerFormatError extends ModelError {}
 const MAX_OUTPUT_CHARS = 20_000;
 const COMMAND_TIMEOUT_MS = 10_000;
 
-export function answererSystem(target: Pick<Target, "title" | "category">, articleLines: number): string {
+export interface AnswererOptions {
+  humanGuesser?: boolean;
+}
+
+const HUMAN_SHORTHAND_NOTE =
+  '\n\nHuman players often type shorthand—a single word or phrase without a question mark. If an input X makes sense as a yes/no question read as "Is it X?" or "X?", take that reading and answer.';
+
+export function answererSystem(target: Pick<Target, "title" | "category">, articleLines: number, opts?: AnswererOptions): string {
+  const shorthand = opts?.humanGuesser ? HUMAN_SHORTHAND_NOTE : "";
   return `You are the answerer in a game of 20 Questions. The secret answer is:
 
   ${target.title}  (category: ${target.category})
 
 The Wikipedia article about it is at /article.md (${articleLines} lines). You have a bash tool with the usual text tools (grep, sed, awk, head, cat -n, ...) if you want to look things up.
 
-The player will ask you yes/no questions, one per message. Answer the most natural reading of each question. Compound questions ("Is it associated with art, music, or literature?") are fine: an "or" question is true if any part is. Don't say Not sure to dodge a question that has a clear answer.
+The player will ask you yes/no questions, one per message. Answer the most natural reading of each question. Compound questions ("Is it associated with art, music, or literature?") are fine: an "or" question is true if any part is. Don't say Not sure to dodge a question that has a clear answer.${shorthand}
 
 Format every reply like this:
 - First line: exactly one of Yes, No, Not sure, Invalid question.
@@ -86,9 +94,10 @@ export class LlmAnswerer implements Answerer {
     private readonly article: string,
     private readonly keepHistory = true,
     private readonly signal?: AbortSignal,
+    opts?: AnswererOptions,
   ) {
     this.lines = article.split("\n");
-    this.system = answererSystem(target, this.lines.length);
+    this.system = answererSystem(target, this.lines.length, opts);
     this.bash = this.freshBash();
   }
 
