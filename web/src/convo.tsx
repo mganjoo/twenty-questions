@@ -186,7 +186,7 @@ export function Turn({ t }: { t: TurnView }) {
         <div className={`q-bubble ${t.kind === "guess" ? "guess" : ""} ${t.text === null ? "wait" : ""}`}>
           {t.text === null ? (
             <Dots />
-          ) : t.kind === "guess" ? (
+          ) : t.kind === "guess" && !t.verbatim ? (
             <>
               Is it <b>{t.text}</b>?
             </>
@@ -279,6 +279,9 @@ export function EndCard({
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const MAX_REPORT = 1000;
 
+export const reportTurnLabel = (t: TurnView) =>
+  `${t.turn} · ${clip(t.kind === "guess" && !t.verbatim ? `Is it ${t.text}?` : t.text!, 70)} → ${answerWord(t.answer!)}`;
+
 // Below the conversation: flag a wrong answer or note. The game carries on underneath.
 export function ReportError({ gameId, turns }: { gameId: string; turns: TurnView[] }) {
   const [state, setState] = useState<"closed" | "open" | "sending" | "sent">("closed");
@@ -352,7 +355,7 @@ export function ReportError({ gameId, turns }: { gameId: string; turns: TurnView
       <select value={turn} onChange={(e) => setTurn(e.target.value)} aria-label="Turn">
         {answered.map((t) => (
           <option key={t.turn} value={t.turn}>
-            {t.turn} · {clip(t.kind === "guess" ? `Is it ${t.text}?` : t.text!, 70)} → {answerWord(t.answer!)}
+            {reportTurnLabel(t)}
           </option>
         ))}
         <option value="whole">Whole game</option>

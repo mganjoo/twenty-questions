@@ -85,15 +85,20 @@ export interface TurnView {
   note?: string;
   // The pending side's model call is being tried again.
   retrying?: boolean;
+  // Render `text` verbatim without wrapping guesses in `Is it …?` (You mode).
+  verbatim?: boolean;
 }
 
 export interface TurnViewOptions {
   // Keep turns free of answerer reasoning while the secret is concealed (live You games, in-progress Replays).
   hideNotes?: boolean;
+  // Preserve player text verbatim even on guesses (You mode).
+  verbatim?: boolean;
 }
 
 export function turnViews(events: GameEvent[], opts?: TurnViewOptions): TurnView[] {
   const out: TurnView[] = [];
+  const verbatim = opts?.verbatim ? { verbatim: true as const } : undefined;
   for (const e of events) {
     if (e.type === "nudge") continue;
     const note =
@@ -102,8 +107,8 @@ export function turnViews(events: GameEvent[], opts?: TurnViewOptions): TurnView
         : (e.reason ? stripCites(e.reason) : "") || e.note || undefined;
     out.push(
       e.type === "question"
-        ? { turn: e.turn, kind: "question", text: e.question, answer: e.answer, thinking: e.guesserReasoning, note }
-        : { turn: e.turn, kind: "guess", text: e.guess, answer: e.correct ? "correct" : "wrong", thinking: e.guesserReasoning },
+        ? { turn: e.turn, kind: "question", text: e.question, answer: e.answer, thinking: e.guesserReasoning, note, ...verbatim }
+        : { turn: e.turn, kind: "guess", text: e.guess, answer: e.correct ? "correct" : "wrong", thinking: e.guesserReasoning, ...verbatim },
     );
   }
   return out;
@@ -113,10 +118,17 @@ export function turnViews(events: GameEvent[], opts?: TurnViewOptions): TurnView
 // In You vs AI mode, never show an AI guesser-thinking bubble while waiting for the human.
 export function liveTurns(s: WatchState, over: boolean, pending?: Asked | null): TurnView[] {
   const isHuman = s.start?.mode === "human" || s.start?.guesser === "human" || s.result?.guesser === "human";
-  const turns = turnViews(s.events, isHuman && !over ? { hideNotes: true } : undefined);
+  const turns = turnViews(s.events, isHuman ? { hideNotes: !over, verbatim: true } : undefined);
   if (over) return turns;
   const inFlight = s.asked ?? (pending && !turns.some((t) => t.turn === pending.turn) ? pending : null);
-  if (inFlight) turns.push({ ...inFlight, answer: null, pending: s.paused ? undefined : "answer", ...(s.retrying === "answerer" && !s.paused ? { retrying: true } : {}) });
+  if (inFlight)
+    turns.push({
+      ...inFlight,
+      answer: null,
+      pending: s.paused ? undefined : "answer",
+      ...(isHuman ? { verbatim: true } : {}),
+      ...(s.retrying === "answerer" && !s.paused ? { retrying: true } : {}),
+    });
   else if (!isHuman && !s.paused && turns.length < MAX_TURNS)
     turns.push({ turn: turnsShown(s.events) + 1, kind: "question", text: null, answer: null, pending: "question", ...(s.retrying === "guesser" ? { retrying: true } : {}) });
   return turns;

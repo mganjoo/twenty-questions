@@ -54,7 +54,7 @@ const RELATIONAL_AFTER_WRAPPER =
   /^(?:in|on|at|from|by|of|for|with|about|near|under|over|between|before|after|during|inside|outside|around|through|into|onto|part\s+of|made|located|built|written|painted|directed|created|born|set|based|related|similar|bigger|smaller|older|newer|taller|shorter|heavier|lighter|faster|slower|more|less)\b/i;
 
 export interface NormalizedGuess {
-  // Clean display text for `GuessEvent.guess` (rendered as `Is it <b>{display}</b>?`).
+  // Unwrapped/unquoted candidate string passed to Jev as `candidate_guess`.
   display: string;
   // Candidate with optional leading article (a/an/the) stripped for alias matching.
   candidate: string;

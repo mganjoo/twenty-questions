@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { EndCard, ReportError, Turn, WatchHeader } from "../web/src/convo";
+import { EndCard, ReportError, Turn, WatchHeader, reportTurnLabel } from "../web/src/convo";
 import { watchLabels } from "../web/src/lib/watch";
 
 describe("RetryNote copy", () => {
@@ -31,6 +31,53 @@ describe("ReportError", () => {
     expect(standalone).toContain('class="report-link"');
     expect(standalone).not.toContain("watch-actions");
     expect(standalone).not.toContain("Give up");
+  });
+
+  it("formats You-mode turns verbatim and keeps AI-mode guesses wrapped as 'Is it …?'", () => {
+    expect(reportTurnLabel({ turn: 4, kind: "guess", text: "Jane Austen", answer: "correct", verbatim: true })).toBe("4 · Jane Austen → ✓ Correct");
+    expect(reportTurnLabel({ turn: 4, kind: "guess", text: "Is it Jane Austen?", answer: "correct", verbatim: true })).toBe("4 · Is it Jane Austen? → ✓ Correct");
+    expect(reportTurnLabel({ turn: 2, kind: "question", text: "Cat", answer: "no", verbatim: true })).toBe("2 · Cat → No");
+    expect(reportTurnLabel({ turn: 5, kind: "guess", text: "Paris", answer: "wrong" })).toBe("5 · Is it Paris? → ✗ Wrong");
+    expect(reportTurnLabel({ turn: 6, kind: "guess", text: "Eiffel Tower", answer: "correct" })).toBe("6 · Is it Eiffel Tower? → ✓ Correct");
+  });
+});
+
+describe("Turn verbatim vs AI guess formatting", () => {
+  it("renders You-mode winning guesses verbatim without rewriting into 'Is it …?'", () => {
+    const bareWin = renderToStaticMarkup(
+      createElement(Turn, {
+        t: { turn: 4, kind: "guess", text: "Jane Austen", answer: "correct", verbatim: true },
+      }),
+    );
+    expect(bareWin).toContain('<div class="q-bubble guess ">Jane Austen</div>');
+    expect(bareWin).toContain("✓ Correct");
+    expect(bareWin).not.toContain("Is it ");
+
+    const wrappedWin = renderToStaticMarkup(
+      createElement(Turn, {
+        t: { turn: 5, kind: "guess", text: "Is it Alexander the Great?", answer: "correct", verbatim: true },
+      }),
+    );
+    expect(wrappedWin).toContain('<div class="q-bubble guess ">Is it Alexander the Great?</div>');
+    expect(wrappedWin).not.toContain("Is it <b>");
+  });
+
+  it("keeps AI-mode guesses wrapped in 'Is it <b>…</b>?' and preserves wrong/correct badges", () => {
+    const aiWrong = renderToStaticMarkup(
+      createElement(Turn, {
+        t: { turn: 3, kind: "guess", text: "Big Ben", answer: "wrong" },
+      }),
+    );
+    expect(aiWrong).toContain('<div class="q-bubble guess ">Is it <b>Big Ben</b>?</div>');
+    expect(aiWrong).toContain("✗ Wrong");
+
+    const aiWin = renderToStaticMarkup(
+      createElement(Turn, {
+        t: { turn: 4, kind: "guess", text: "Eiffel Tower", answer: "correct" },
+      }),
+    );
+    expect(aiWin).toContain('<div class="q-bubble guess ">Is it <b>Eiffel Tower</b>?</div>');
+    expect(aiWin).toContain("✓ Correct");
   });
 });
 

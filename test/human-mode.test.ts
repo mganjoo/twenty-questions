@@ -43,6 +43,16 @@ const PARIS_TARGET: HumanTarget = {
   themes: ["capital of France", "Seine River / Eiffel Tower"],
 };
 
+const TIGER_TARGET: HumanTarget = {
+  title: "Tiger",
+  themes: ["largest big cat", "orange coat with black stripes"],
+};
+
+const PENGUIN_TARGET: HumanTarget = {
+  title: "Penguin",
+  themes: ["flightless aquatic bird", "Southern Hemisphere / tuxedo plumage"],
+};
+
 const ARTICLES: Record<string, { extract: string; redirects?: string[] }> = {
   "Eiffel Tower": {
     extract: "The Eiffel Tower is a wrought-iron lattice tower in Paris, France.\n\n== History ==\nBuilt in 1889.",
@@ -55,6 +65,12 @@ const ARTICLES: Record<string, { extract: string; redirects?: string[] }> = {
   Paris: {
     extract: "Paris is the capital and largest city of France.\n\n== Geography ==\nLocated on the Seine.",
     redirects: ["City of Light"],
+  },
+  Tiger: {
+    extract: "The tiger is a large cat and a member of the genus Panthera native to Asia.",
+  },
+  Penguin: {
+    extract: "Penguins are a group of aquatic flightless birds from the Southern Hemisphere.",
   },
   "Huge Article": {
     extract: "x".repeat(410_000),
@@ -250,8 +266,13 @@ describe("You vs AI backend", () => {
       chat: {
         async chat(req) {
           seenMessages.push(structuredClone(req.messages));
+          const lastUser = [...req.messages].reverse().find((m) => m.role === "user");
+          const isBigBen = typeof lastUser?.content === "string" && lastUser.content.includes("Big Ben");
           return {
-            message: { role: "assistant", content: "Yes\nThe Eiffel Tower stands in Paris [L1]." },
+            message: {
+              role: "assistant",
+              content: isBigBen ? "No\nThe Eiffel Tower is in Paris, not London [L1]." : "Yes\nThe Eiffel Tower stands in Paris [L1].",
+            },
             finishReason: "stop",
             usage: { calls: 1, promptTokens: 100, completionTokens: 10, cachedTokens: 0, cost: 0.001 },
           };
@@ -292,17 +313,17 @@ describe("You vs AI backend", () => {
     expect(t1.result).toBeUndefined();
     expect(t1.event).toMatchObject({ type: "question", turn: 1, question: "Is it in Europe?", answer: "yes", reason: "", commands: [] });
 
-    // Turn 2: wrong guess -> skips Answerer, records noteWrongGuess persisted across rehydration
-    const answerCallsBeforeGuess = seenMessages.length;
+    // Turn 2: non-winning guess-like input -> routes to Answerer (never emits wrong GuessEvent), sanitized live
+    const answerCallsBeforeBigBen = seenMessages.length;
     const t2Res = await h.req("POST", `/api/games/${id}/turn`, { text: "Big Ben" }, cookie);
     expect(t2Res.status).toBe(200);
-    expect(seenMessages.length).toBe(answerCallsBeforeGuess);
+    expect(seenMessages.length).toBe(answerCallsBeforeBigBen + 1);
     const t2Raw = await t2Res.text();
     expect(t2Raw).not.toContain("Eiffel");
     expect(t2Raw).not.toContain("wrought-iron");
-    expect(JSON.parse(t2Raw).event).toMatchObject({ type: "guess", turn: 2, guess: "Big Ben", correct: false });
+    expect(JSON.parse(t2Raw).event).toMatchObject({ type: "question", turn: 2, question: "Big Ben", answer: "no", reason: "", commands: [] });
 
-    // Turn 3: another question -> verifies AnswererSnapshot kept turn 1 history + wrong guess note
+    // Turn 3: another question -> verifies AnswererSnapshot kept turn 1 & turn 2 history across rehydration
     const t3Res = await h.req("POST", `/api/games/${id}/turn`, { text: "Is it in France?" }, cookie);
     expect(t3Res.status).toBe(200);
     const lastMessages = seenMessages.at(-1)!;
@@ -326,13 +347,13 @@ describe("You vs AI backend", () => {
     expect("title" in liveEvents[0]!).toBe(false);
     expect("themes" in liveEvents[0]!).toBe(false);
 
-    // Turn 4: winning guess (redirect match wrapped in "Is it ...?") -> fast-path win, clean display text, reveals title & archives
+    // Turn 4: winning guess (redirect match wrapped in "Is it ...?") -> fast-path win with exact verbatim input, reveals title & archives
     const answerCallsBeforeWin = seenMessages.length;
     const t4Res = await h.req("POST", `/api/games/${id}/turn`, { text: "Is it the Tour Eiffel?" }, cookie);
     expect(t4Res.status).toBe(200);
     expect(seenMessages.length).toBe(answerCallsBeforeWin);
     const t4 = (await t4Res.json()) as { event: { guess: string; correct: boolean; method: string }; result: GameResult };
-    expect(t4.event).toMatchObject({ guess: "the Tour Eiffel", correct: true, method: "alias" });
+    expect(t4.event).toMatchObject({ guess: "Is it the Tour Eiffel?", correct: true, method: "alias" });
     expect(t4.result.outcome).toBe("won");
     expect(t4.result.turnsUsed).toBe(4);
     expect(t4.result.target.title).toBe("Eiffel Tower");
@@ -422,10 +443,10 @@ describe("You vs AI backend", () => {
     const aCookie = cookiePair(aStart.headers.get("Set-Cookie"));
     const { id: aId } = (await aStart.json()) as { id: string };
 
-    // Turn 1: premature "Alexander" -> empty history, wrong guess, skips Answerer
+    // Turn 1: premature "Alexander" -> empty history, not a win -> routes to Answerer as a normal QuestionEvent
     const t1 = await (await alexHarness.req("POST", `/api/games/${aId}/turn`, { text: "Alexander" }, aCookie)).json();
-    expect(t1.event).toMatchObject({ type: "guess", turn: 1, guess: "Alexander", correct: false, method: "jev" });
-    expect(alexAnswerCalls).toBe(0);
+    expect(t1.event).toMatchObject({ type: "question", turn: 1, question: "Alexander", answer: "yes" });
+    expect(alexAnswerCalls).toBe(1);
     expect(alexStates[0]).toMatchObject({
       category: "person",
       target: "Alexander the Great",
@@ -438,19 +459,68 @@ describe("You vs AI backend", () => {
       const r = await (await alexHarness.req("POST", `/api/games/${aId}/turn`, { text: `Question ${turn}?` }, aCookie)).json();
       expect(r.event.type).toBe("question");
     }
-    expect(alexAnswerCalls).toBe(11);
+    expect(alexAnswerCalls).toBe(12);
 
-    // Turn 13: "Is it Alexander?" -> sends full 12-turn history + themes + category, wins, skips Answerer
+    // Turn 13: "Is it Alexander?" -> sends full 12-turn history + themes + category, wins verbatim, skips Answerer
     const t13 = await (await alexHarness.req("POST", `/api/games/${aId}/turn`, { text: "Is it Alexander?" }, aCookie)).json();
-    expect(alexAnswerCalls).toBe(11);
-    expect(t13.event).toMatchObject({ type: "guess", turn: 13, guess: "Alexander", correct: true, method: "jev" });
+    expect(alexAnswerCalls).toBe(12);
+    expect(t13.event).toMatchObject({ type: "guess", turn: 13, guess: "Is it Alexander?", correct: true, method: "jev" });
     expect(t13.result).toMatchObject({ outcome: "won", turnsUsed: 13, target: { title: "Alexander the Great" } });
     const t13State = alexStates.at(-1)!;
     expect(t13State.category).toBe("person");
     expect(t13State.themes).toEqual(["ancient Greece / Macedon", "king / military conqueror"]);
     expect(t13State.history).toHaveLength(12);
-    expect(t13State.history[0]).toEqual({ turn: 1, guess: "Alexander", result: "wrong" });
+    expect(t13State.history[0]).toEqual({ turn: 1, question: "Alexander", answer: "Yes" });
     expect(t13State.history[1]).toEqual({ turn: 2, question: "Question 2?", answer: "Yes" });
+
+    // 3. Bare-word "Cat" against Tiger -> Yes (QuestionEvent), against Penguin -> No (QuestionEvent), never wrong GuessEvent
+    const alwaysGuessWrongJev: JevClient = {
+      async decide() {
+        return {
+          answers: { is_guess: { type: "noul", noul: 0.95 }, same: { type: "noul", noul: 0.05 } },
+          usage: { calls: 1, promptTokens: 50, completionTokens: 1, cachedTokens: 0, cost: 0.0001 },
+        };
+      },
+    };
+    const tigerHarness = harness({
+      pickTargets: () => [TIGER_TARGET],
+      jev: alwaysGuessWrongJev,
+      chat: {
+        async chat() {
+          return {
+            message: { role: "assistant", content: "Yes\nA tiger is a large cat [L1]." },
+            finishReason: "stop",
+            usage: { calls: 1, promptTokens: 50, completionTokens: 5, cachedTokens: 0, cost: 0.0001 },
+          };
+        },
+      },
+    });
+    const tgStart = await tigerHarness.req("POST", "/api/games", { mode: "human", category: "animal" });
+    const tgCookie = cookiePair(tgStart.headers.get("Set-Cookie"));
+    const { id: tgId } = (await tgStart.json()) as { id: string };
+    const tgTurn = await (await tigerHarness.req("POST", `/api/games/${tgId}/turn`, { text: "Cat" }, tgCookie)).json();
+    expect(tgTurn.event).toMatchObject({ type: "question", turn: 1, question: "Cat", answer: "yes" });
+    expect(tgTurn.result).toBeUndefined();
+
+    const penguinHarness = harness({
+      pickTargets: () => [PENGUIN_TARGET],
+      jev: alwaysGuessWrongJev,
+      chat: {
+        async chat() {
+          return {
+            message: { role: "assistant", content: "No\nPenguins are birds, not cats [L1]." },
+            finishReason: "stop",
+            usage: { calls: 1, promptTokens: 50, completionTokens: 5, cachedTokens: 0, cost: 0.0001 },
+          };
+        },
+      },
+    });
+    const pgStart = await penguinHarness.req("POST", "/api/games", { mode: "human", category: "animal" });
+    const pgCookie = cookiePair(pgStart.headers.get("Set-Cookie"));
+    const { id: pgId } = (await pgStart.json()) as { id: string };
+    const pgTurn = await (await penguinHarness.req("POST", `/api/games/${pgId}/turn`, { text: "Cat" }, pgCookie)).json();
+    expect(pgTurn.event).toMatchObject({ type: "question", turn: 1, question: "Cat", answer: "no" });
+    expect(pgTurn.result).toBeUndefined();
   });
 
   it("retries up to 3 titles when Wikipedia fails or exceeds MAX_ARTICLE_CHARS and does not hold AI concurrency slots", async () => {
@@ -552,7 +622,7 @@ describe("You vs AI backend", () => {
     const cookie = cookiePair(startRes.headers.get("Set-Cookie"));
     const { id } = (await startRes.json()) as { id: string };
 
-    // Turn 1: question, Turn 2: wrong guess
+    // Turn 1: question, Turn 2: bare-word non-winning input (routed to Answerer as question)
     expect((await h.req("POST", `/api/games/${id}/turn`, { text: "Is it in Europe?" }, cookie)).status).toBe(200);
     expect((await h.req("POST", `/api/games/${id}/turn`, { text: "Big Ben" }, cookie)).status).toBe(200);
 
@@ -563,8 +633,8 @@ describe("You vs AI backend", () => {
     expect(r1Body).toBe('{"ok":true}');
     expect(r1Body).not.toContain("Eiffel");
 
-    // Report Turn 2 (wrong guess) and whole game while still live
-    const r2 = await h.req("POST", "/api/feedback", { gameId: id, turn: 2, text: "Judge error on turn 2" });
+    // Report Turn 2 (routed to Answerer) and whole game while still live
+    const r2 = await h.req("POST", "/api/feedback", { gameId: id, turn: 2, text: "Answerer error on turn 2" });
     expect(r2.status).toBe(200);
     const rWhole = await h.req("POST", "/api/feedback", { gameId: id, turn: null, text: "Whole game issue" });
     expect(rWhole.status).toBe(200);
@@ -589,7 +659,7 @@ describe("You vs AI backend", () => {
       revid: 99,
       guesser: "human",
       answerer: ANSWERER_TIERS[0],
-      turn: { turn: 2, kind: "guess", question: "Big Ben", answer: "wrong" },
+      turn: { turn: 2, kind: "question", question: "Big Ben", answer: "yes", reason: "The Eiffel Tower is in Paris [L1]." },
     });
     expect(byTurn.get(null)).toEqual({
       title: "Eiffel Tower",

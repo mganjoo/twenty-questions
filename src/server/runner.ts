@@ -683,18 +683,17 @@ export class GameRun {
       let liveEvent: QuestionEvent | GuessEvent;
       let won = false;
 
-      if (evaluated.kind === "guess") {
+      if (evaluated.kind === "guess" && evaluated.correct) {
         fullEvent = {
           type: "guess",
           turn,
-          guess: evaluated.guess,
-          correct: evaluated.correct,
+          guess: input.text,
+          correct: true,
           method: evaluated.method,
           ...(evaluated.probability !== undefined ? { probability: evaluated.probability } : {}),
         };
         liveEvent = fullEvent;
-        if (evaluated.correct) won = true;
-        else af.current.noteWrongGuess(evaluated.guess);
+        won = true;
       } else {
         const a = await af.run((cur, _fresh, hasFallback) =>
           answererClient.withPatience(hasFallback ? FAILOVER_PATIENCE_MS : undefined, () => cur.answer(input.text)),

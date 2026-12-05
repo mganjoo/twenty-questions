@@ -108,17 +108,22 @@ describe("liveTurns", () => {
     expect(turnViews([{ ...q(1), reason: "Born in Cardiff [L5].", note: "Legacy note." }], { hideNotes: true })[0]!.note).toBeUndefined();
   });
 
-  it("omits the AI guesser-thinking bubble in human mode and merges optimistic pending turns", () => {
+  it("omits the AI guesser-thinking bubble in human mode, sets verbatim on human turns, and merges optimistic pending turns", () => {
     let s = watchReducer(emptyWatch(), { type: "start", id: "h", category: "place", revealCategory: true, guesser: "human", answerer: "a/b", mode: "human" });
     expect(liveTurns(s, false)).toEqual([]);
     expect(liveTurns(s, false, { turn: 1, kind: "question", text: "Is it in Europe?" })).toEqual([
-      { turn: 1, kind: "question", text: "Is it in Europe?", answer: null, pending: "answer" },
+      { turn: 1, kind: "question", text: "Is it in Europe?", answer: null, pending: "answer", verbatim: true },
     ]);
     s = watchReducer(s, q(1));
     // Duplicate move event for the same turn is ignored (POST + SSE idempotency).
     s = watchReducer(s, q(1));
     expect(s.events).toHaveLength(1);
-    expect(liveTurns(s, false)).toEqual([{ turn: 1, kind: "question", text: "Q1?", answer: "yes", thinking: undefined, note: undefined }]);
+    expect(liveTurns(s, false)).toEqual([{ turn: 1, kind: "question", text: "Q1?", answer: "yes", thinking: undefined, note: undefined, verbatim: true }]);
+
+    // Winning turn in finished human game stays verbatim; AI game omits verbatim.
+    s = watchReducer(s, g(2, true));
+    expect(liveTurns(s, true).map((t) => t.verbatim)).toEqual([true, true]);
+    expect(turnViews([q(1), g(2, true)]).map((t) => t.verbatim)).toEqual([undefined, undefined]);
   });
 
   it("shows stripCites(reason) live & finished on AI games, post-game only on You games, and on done Replays", () => {

@@ -39,6 +39,7 @@ const config: GameConfig = {
 const ask = (q: string) => reply(null, [toolCall("ask_question", { question: q })]);
 const guess = (g: string) => reply(null, [toolCall("make_guess", { guess: g })]);
 const yes = () => reply("Yes\nIt's in Paris [L3].");
+const no = () => reply("No\nNot that [L3].");
 
 async function readSse(res: Response): Promise<Array<{ id: number; event: StreamEvent }>> {
   const text = await res.text();
@@ -752,7 +753,7 @@ describe("human game idle expiry", () => {
     expect(alarmAt).toBe(t0 + HUMAN_IDLE_MS);
     expect(await run.humanAlarm()).toBe(t0 + HUMAN_IDLE_MS);
 
-    const chat = new ScriptedClient([yes()]);
+    const chat = new ScriptedClient([yes(), no()]);
     const deps = (): RunDeps => ({ chat, jev: humanJev, callsPerSide: 45 });
 
     // Turn 1 at +1h resets idle deadline to +3h.
@@ -765,9 +766,12 @@ describe("human game idle expiry", () => {
     expect(await store.get("status")).toBe("human");
     expect(saved).toHaveLength(0);
 
-    // Turn 2 (wrong guess) at +2h30m resets deadline to +4h30m.
+    // Turn 2 (non-winning bare input routed to Answerer) at +2h30m resets deadline to +4h30m.
     const t2 = t0 + 150 * 60_000;
-    expect(await run.playTurn({ text: "Big Ben", playToken: token }, deps, () => t2)).toMatchObject({ ok: true, event: { type: "guess", turn: 2, correct: false } });
+    expect(await run.playTurn({ text: "Big Ben", playToken: token }, deps, () => t2)).toMatchObject({
+      ok: true,
+      event: { type: "question", turn: 2, question: "Big Ben", answer: "no" },
+    });
     expect(await run.humanAlarm()).toBe(t2 + HUMAN_IDLE_MS);
 
     // Simulate DO eviction during idle time: a fresh GameRun handles the alarm at +4h30m.
@@ -798,20 +802,20 @@ describe("human game idle expiry", () => {
     });
     expect(saved[0]!.result.events).toHaveLength(2);
     expect(saved[0]!.result.events[0]).toMatchObject({ type: "question", question: "Is it in Europe?", answer: "yes", reason: "It's in Paris [L3]." });
-    expect(saved[0]!.result.events[1]).toMatchObject({ type: "guess", guess: "Big Ben", correct: false });
-    expect(saved[0]!.result.usage.answerer.calls).toBe(1);
+    expect(saved[0]!.result.events[1]).toMatchObject({ type: "question", question: "Big Ben", answer: "no", reason: "Not that [L3]." });
+    expect(saved[0]!.result.usage.answerer.calls).toBe(2);
     expect(saved[0]!.result.usage.answerer.cost).toBeGreaterThan(0);
     expect(saved[0]!.result.usage.judge.calls).toBe(2);
     expect(saved[0]!.result.usage.judge.cost).toBeCloseTo(0.0002, 8);
     expect(saved[0]!.transcript).toMatchObject({
       guesser: [],
-      answerer: { turns: [{ question: "Is it in Europe?" }] },
+      answerer: { turns: [{ question: "Is it in Europe?" }, { question: "Big Ben" }] },
     });
     expect(saved[0]!.transcript!.answerer.system).toContain("Eiffel Tower");
 
     // Replayed SSE stream keeps start + turns + result intact without overwriting e:00000.
     const sseEvents = (await readSse((await rehydrated.stream(-1))!)).map((m) => m.event);
-    expect(sseEvents.map((e) => e.type)).toEqual(["start", "question", "guess", "result"]);
+    expect(sseEvents.map((e) => e.type)).toEqual(["start", "question", "question", "result"]);
 
     // Subsequent turns, give-ups, and duplicate alarms fail/no-op cleanly without mutating the archive.
     expect(await rehydrated.playTurn({ text: "Is it tall?", playToken: token }, deps)).toMatchObject({ ok: false, code: "finished" });
@@ -888,6 +892,174 @@ describe("human game idle expiry", () => {
     const aiRun = new GameRun(aiStore);
     expect(await aiRun.init(config, () => t0)).toBeUndefined();
     expect(await aiRun.expireHuman(() => t0 + HUMAN_MAX_MS)).toEqual({ handled: false });
+  });
+});
+
+describe("You mode playTurn routing and verbatim text", () => {
+  const token = "human-routing-token";
+
+  async function initHuman(overrides: Partial<GameConfig>) {
+    const run = new GameRun(new MemoryStore());
+    await run.init({
+      ...config,
+      guesser: "human",
+      answerer: HAIKU,
+      answererAuto: true,
+      mode: "human",
+      playTokenHash: await hashPlayToken(token),
+      ...overrides,
+    });
+    return run;
+  }
+
+  it("routes non-winning guess-like inputs to LlmAnswerer ('Cat' on Tiger -> Yes, 'Cat' on Penguin -> No, 'Big Ben' -> No) and never emits wrong GuessEvents", async () => {
+    const wrongGuessJev: JevClient = {
+      async decide() {
+        return {
+          answers: { is_guess: { type: "noul", noul: 0.95 }, same: { type: "noul", noul: 0.05 } },
+          usage: { ...emptyUsage(), calls: 1, cost: 0.0001 },
+        };
+      },
+    };
+
+    // 1. "Cat" against Tiger -> Answerer says Yes
+    const tigerRun = await initHuman({
+      id: "h-tiger",
+      title: "Tiger",
+      category: "animal",
+      redirects: [],
+      article: "# Tiger\n\nThe tiger is a large cat species [L3].\n",
+    });
+    const tigerChat = new ScriptedClient([reply("Yes\nA tiger is a big cat [L3].")]);
+    const tigerTurn = await tigerRun.playTurn(
+      { text: "Cat", playToken: token },
+      () => ({ chat: tigerChat, jev: wrongGuessJev, callsPerSide: 45 }),
+    );
+    expect(tigerTurn).toMatchObject({ ok: true, event: { type: "question", turn: 1, question: "Cat", answer: "yes", reason: "" } });
+    expect(tigerChat.requests).toHaveLength(1);
+
+    // 2. "Cat" against Penguin -> Answerer says No
+    const penguinRun = await initHuman({
+      id: "h-penguin",
+      title: "Penguin",
+      category: "animal",
+      redirects: [],
+      article: "# Penguin\n\nPenguins are flightless aquatic birds [L3].\n",
+    });
+    const penguinChat = new ScriptedClient([reply("No\nPenguins are birds, not cats [L3].")]);
+    const penguinTurn = await penguinRun.playTurn(
+      { text: "Cat", playToken: token },
+      () => ({ chat: penguinChat, jev: wrongGuessJev, callsPerSide: 45 }),
+    );
+    expect(penguinTurn).toMatchObject({ ok: true, event: { type: "question", turn: 1, question: "Cat", answer: "no", reason: "" } });
+    expect(penguinChat.requests).toHaveLength(1);
+
+    // 3. "Big Ben" against Eiffel Tower -> Answerer says No (never a wrong GuessEvent), then exact win "Eiffel Tower" skips Answerer
+    const eiffelRun = await initHuman({ id: "h-eiffel" });
+    const eiffelChat = new ScriptedClient([no()]);
+    const bigBen = await eiffelRun.playTurn(
+      { text: "Big Ben", playToken: token },
+      () => ({ chat: eiffelChat, jev: wrongGuessJev, callsPerSide: 45 }),
+    );
+    expect(bigBen).toMatchObject({ ok: true, event: { type: "question", turn: 1, question: "Big Ben", answer: "no" } });
+    expect(eiffelChat.requests).toHaveLength(1);
+
+    const win = await eiffelRun.playTurn(
+      { text: "Eiffel Tower", playToken: token },
+      () => ({ chat: eiffelChat, jev: wrongGuessJev, callsPerSide: 45 }),
+    );
+    expect(eiffelChat.requests).toHaveLength(1);
+    expect(win).toMatchObject({
+      ok: true,
+      event: { type: "guess", turn: 2, guess: "Eiffel Tower", correct: true, method: "alias" },
+      result: { outcome: "won", turnsUsed: 2 },
+    });
+  });
+
+  it("keeps exact verbatim input on winning guesses, routes Turn 1 'Alexander' to Answerer and wins on Turn 13, and never wins on relational 'Is it in Paris?'", async () => {
+    // 1. Wrapped exact win preserves verbatim player text without calling Answerer
+    const alexExact = await initHuman({
+      id: "h-alex-exact",
+      title: "Alexander the Great",
+      category: "person",
+      redirects: ["Alexander III of Macedon"],
+      article: "# Alexander the Great\n\nKing of ancient Macedon.\n",
+    });
+    const unusedChat = new ScriptedClient([]);
+    const exactWin = await alexExact.playTurn(
+      { text: "Is it Alexander the Great?", playToken: token },
+      () => ({ chat: unusedChat, jev, callsPerSide: 45 }),
+    );
+    expect(unusedChat.requests).toHaveLength(0);
+    expect(exactWin).toMatchObject({
+      ok: true,
+      event: { type: "guess", turn: 1, guess: "Is it Alexander the Great?", correct: true, method: "alias" },
+      result: { outcome: "won", turnsUsed: 1 },
+    });
+
+    // 2. Turn 1 "Alexander" routes to Answerer (never wrong GuessEvent), Turn 13 "Alexander" wins via Jev without calling Answerer
+    const alexRun = await initHuman({
+      id: "h-alex-partial",
+      title: "Alexander the Great",
+      category: "person",
+      redirects: ["Alexander III of Macedon"],
+      themes: ["ancient Greece / Macedon", "king / military conqueror"],
+      article: "# Alexander the Great\n\nKing of ancient Macedon.\n",
+    });
+    const alexChat = new ScriptedClient(Array.from({ length: 12 }, () => yes()));
+    const alexJev: JevClient = {
+      async decide(state: any) {
+        const isGuess = state.candidate_guess === "Alexander";
+        return {
+          answers: {
+            is_guess: { type: "noul", noul: isGuess ? 0.96 : 0.05 },
+            same: { type: "noul", noul: isGuess && state.history.length >= 12 ? 0.92 : 0.35 },
+          },
+          usage: { ...emptyUsage(), calls: 1, cost: 0.0001 },
+        };
+      },
+    };
+    const deps = (): RunDeps => ({ chat: alexChat, jev: alexJev, callsPerSide: 45 });
+
+    const t1 = await alexRun.playTurn({ text: "Alexander", playToken: token }, deps);
+    expect(t1).toMatchObject({ ok: true, event: { type: "question", turn: 1, question: "Alexander", answer: "yes" } });
+    for (let i = 2; i <= 12; i++) {
+      expect(await alexRun.playTurn({ text: `Question ${i}?`, playToken: token }, deps)).toMatchObject({ ok: true, event: { type: "question", turn: i } });
+    }
+    expect(alexChat.requests).toHaveLength(12);
+
+    const t13 = await alexRun.playTurn({ text: "Alexander", playToken: token }, deps);
+    expect(alexChat.requests).toHaveLength(12);
+    expect(t13).toMatchObject({
+      ok: true,
+      event: { type: "guess", turn: 13, guess: "Alexander", correct: true, method: "jev" },
+      result: { outcome: "won", turnsUsed: 13 },
+    });
+
+    // 3. Relational question "Is it in Paris?" when target IS Paris routes to Answerer and never wins
+    const parisRun = await initHuman({
+      id: "h-paris-rel",
+      title: "Paris",
+      category: "place",
+      redirects: [],
+      article: "# Paris\n\nCapital of France.\n",
+    });
+    const parisChat = new ScriptedClient([yes()]);
+    const parisJev: JevClient = {
+      async decide() {
+        return {
+          answers: { is_guess: { type: "noul", noul: 0.04 }, same: { type: "noul", noul: 0.96 } },
+          usage: { ...emptyUsage(), calls: 1, cost: 0.0001 },
+        };
+      },
+    };
+    const parisTurn = await parisRun.playTurn(
+      { text: "Is it in Paris?", playToken: token },
+      () => ({ chat: parisChat, jev: parisJev, callsPerSide: 45 }),
+    );
+    expect(parisChat.requests).toHaveLength(1);
+    expect(parisTurn).toMatchObject({ ok: true, event: { type: "question", turn: 1, question: "Is it in Paris?", answer: "yes" } });
+    expect("result" in parisTurn ? parisTurn.result : undefined).toBeUndefined();
   });
 });
 
