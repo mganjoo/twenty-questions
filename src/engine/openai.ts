@@ -12,6 +12,7 @@ import {
   type ToolCall,
   retryAfterMs,
   runWithRetries,
+  withPatience,
 } from "./chat";
 import { type DirectSpec, calculateCost, directSpecFor } from "./models";
 import type { Usage } from "./types";
@@ -164,7 +165,7 @@ export class OpenAIClient implements ChatClient {
     let tier: ServiceTier = req.tier === "standard" ? "auto" : "flex";
 
     return runWithRetries(
-      this.opts,
+      withPatience(this.opts, req.patienceMs),
       async ({ signal: attemptSignal, now, scrub }) => {
         let res: Response;
         let text: string;

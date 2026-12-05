@@ -35,6 +35,8 @@ export interface ChatRequest {
   // Provider-neutral latency hint: "standard" opts out of slower flex tiers.
   tier?: "standard";
   reasoningEffort?: ReasoningEffort;
+  // Per-call override for the client's retry patience (ms); never sent upstream.
+  patienceMs?: number;
 }
 
 export interface RetryInfo {
@@ -118,6 +120,10 @@ export function retryAfterMs(h: string | null, now: number): number | null {
 // Error text never carries the key, even if an upstream echoes it.
 export function scrubKey(text: string, apiKey?: string): string {
   return apiKey ? text.split(apiKey).join("[key]") : text;
+}
+
+export function withPatience(opts: RetryOptions, patienceMs?: number): RetryOptions {
+  return patienceMs === undefined ? opts : { ...opts, patienceMs };
 }
 
 export async function runWithRetries<T>(

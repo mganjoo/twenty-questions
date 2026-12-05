@@ -10,7 +10,7 @@ import { MAX_TURNS } from "../engine/rules";
 import { firstParagraph } from "../engine/wiki";
 import { type Category, type GameEvent, type GameResult, type GuessEvent, type QuestionEvent, type Side, type Transcript, type Usage, addUsage, emptyUsage } from "../engine/types";
 import type { GameMode, PauseReason, StreamEvent } from "./events";
-import { Failover, FailoverExhaustedError, type FailoverKind } from "./failover";
+import { FAILOVER_PATIENCE_MS, Failover, FailoverExhaustedError, type FailoverKind } from "./failover";
 import type { ReportSource } from "./feedback";
 
 type Awaitable<T> = T | Promise<T>;
@@ -174,6 +174,8 @@ interface CallHooks {
 }
 
 class MeteredClient implements ChatClient {
+  private patienceMs?: number;
+
   constructor(
     private readonly inner: ChatClient,
     private readonly side: CallSide,
@@ -183,6 +185,16 @@ class MeteredClient implements ChatClient {
     private readonly hooks: CallHooks = {},
     private readonly enforceBudget = true,
   ) {}
+
+  async withPatience<T>(patienceMs: number | undefined, fn: () => Promise<T>): Promise<T> {
+    const prev = this.patienceMs;
+    this.patienceMs = patienceMs;
+    try {
+      return await fn();
+    } finally {
+      this.patienceMs = prev;
+    }
+  }
 
   async chat(req: ChatRequest, signal?: AbortSignal) {
     if (++this.calls > this.cap) throw new InfraError(`${this.side} went over ${this.cap} calls`);
@@ -194,8 +206,9 @@ class MeteredClient implements ChatClient {
       retried = true;
       this.hooks.retrying?.(this.side, r);
     };
+    const callReq = this.patienceMs !== undefined && req.patienceMs === undefined ? { ...req, patienceMs: this.patienceMs } : req;
     try {
-      const res = await this.inner.chat(req, signal, onRetry);
+      const res = await this.inner.chat(callReq, signal, onRetry);
       if (retried) this.hooks.recovered?.(this.side);
       if (this.budget) await this.budget.addCost(res.usage.cost, req.model);
       return res;
@@ -511,10 +524,18 @@ export class GameRun {
           id: config.id,
           target,
           guesser: {
-            next: (input, onNudge) => (thinking("guesser"), gf.run((g, fresh) => g.next(fresh ? brief() : input, onNudge))),
+            next: (input, onNudge) =>
+              (thinking("guesser"),
+              gf.run((g, fresh, hasFallback) =>
+                guesserClient.withPatience(hasFallback ? FAILOVER_PATIENCE_MS : undefined, () => g.next(fresh ? brief() : input, onNudge)),
+              )),
           },
           answerer: {
-            answer: (q) => (thinking("answerer", q), af.run((a) => a.answer(q))),
+            answer: (q) =>
+              (thinking("answerer", q),
+              af.run((a, _fresh, hasFallback) =>
+                answererClient.withPatience(hasFallback ? FAILOVER_PATIENCE_MS : undefined, () => a.answer(q)),
+              )),
             noteWrongGuess: (g) => af.current.noteWrongGuess(g),
           },
           judge: { judge: (g) => (thinking("judge", g), judge.judge(g)) },
@@ -647,7 +668,9 @@ export class GameRun {
         if (evaluated.correct) won = true;
         else af.current.noteWrongGuess(evaluated.guess);
       } else {
-        const a = await af.run((cur) => cur.answer(input.text));
+        const a = await af.run((cur, _fresh, hasFallback) =>
+          answererClient.withPatience(hasFallback ? FAILOVER_PATIENCE_MS : undefined, () => cur.answer(input.text)),
+        );
         fullEvent = { type: "question", turn, question: input.text, ...a };
         liveEvent = sanitizeLiveQuestion(fullEvent);
       }

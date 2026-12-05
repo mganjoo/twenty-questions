@@ -43,6 +43,11 @@ export interface FailoverOptions<T> {
   onHandoff?: (from: string, to: string, kind: FailoverKind, e: unknown) => void;
 }
 
+// Retry patience (ms) when another usable fallback model remains in the role's
+// preference list: long enough to ride out a brief blip after dropping flex,
+// without stalling the player for the full two-minute last-resort patience.
+export const FAILOVER_PATIENCE_MS = 15_000;
+
 // Holds a role's current guesser or answerer and, on a failure another model
 // might not have, hands the turn to the next model in the preference list.
 export class Failover<T> {
@@ -54,13 +59,21 @@ export class Failover<T> {
     this.model = o.model;
   }
 
-  // `fresh` is true on the first call to an instance spawned during this run.
-  async run<R>(fn: (inst: T, fresh: boolean) => Promise<R>): Promise<R> {
+  // True when failover is enabled and at least one untried candidate is usable.
+  async hasFallback(tried: ReadonlySet<string> = new Set([this.model])): Promise<boolean> {
+    if (!this.o.candidates.length || this.o.canRetry?.() === false) return false;
+    return (await this.nextCandidate(tried)) !== null;
+  }
+
+  // `fresh` is true on the first call to an instance spawned during this run;
+  // `hasFallback` is true when at least one other usable candidate remains.
+  async run<R>(fn: (inst: T, fresh: boolean, hasFallback: boolean) => Promise<R>): Promise<R> {
     const tried = new Set([this.model]);
     let fresh = false;
     for (;;) {
+      const hasFallback = await this.hasFallback(tried);
       try {
-        return await fn(this.current, fresh);
+        return await fn(this.current, fresh, hasFallback);
       } catch (e) {
         const kind = failoverKind(e);
         if (!kind || !this.o.candidates.length || this.o.canRetry?.() === false) throw e;
@@ -82,7 +95,7 @@ export class Failover<T> {
     }
   }
 
-  private async nextCandidate(tried: Set<string>): Promise<string | null> {
+  private async nextCandidate(tried: ReadonlySet<string>): Promise<string | null> {
     for (const m of this.o.candidates) {
       if (tried.has(m)) continue;
       let ok = true;

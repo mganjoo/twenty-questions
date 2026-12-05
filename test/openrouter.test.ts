@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { AnthropicClient } from "../src/engine/anthropic";
 import { InfraError, KeyError, ModelError, REASONING_EFFORTS, type RetryInfo, UnavailableError, retryAfterMs } from "../src/engine/chat";
+import { GoogleClient } from "../src/engine/google";
+import { OpenAIClient } from "../src/engine/openai";
 import { DEFAULT_OPENROUTER_MAX_TOKENS, DISABLED_OPENROUTER_PLUGINS, OpenRouterClient, buildBody } from "../src/engine/openrouter";
 import { providerFor } from "../src/engine/providers";
 
@@ -226,6 +229,61 @@ describe("a live game's patience", () => {
     const e = await p.c.chat(req).catch((e) => e);
     expect(JSON.stringify(e.attempts) + e.message).not.toContain("sk-secret");
     expect(e.attempts[0].body).toBe("bad auth header Bearer [key]");
+  });
+
+  it("lets ChatRequest.patienceMs override client patienceMs across all provider clients without sending it upstream", async () => {
+    // OpenRouter: drops flex immediately on 429, then caps standard-tier retries at 15s instead of 120s.
+    const or = patient(down(20, { status: 429 }, "quota exceeded"));
+    const orErr = await or.c.chat({ ...googleReq, patienceMs: 15_000 }).catch((e) => e);
+    expect(orErr).toBeInstanceOf(UnavailableError);
+    expect(or.elapsed()).toBe(15_000);
+    expect(or.waits).toEqual([4000, 8000, 3000]);
+    for (const s of or.sent) expect("patienceMs" in JSON.parse(s.body as string)).toBe(false);
+
+    // Omitting patienceMs keeps the full 120s client patience.
+    const full = patient(down(20, { status: 503 }));
+    await expect(full.c.chat(req)).rejects.toBeInstanceOf(UnavailableError);
+    expect(full.elapsed()).toBe(120_000);
+
+    // Direct OpenAI, Anthropic, and Google clients also honour per-request patienceMs and never serialize it.
+    const directCases: Array<{
+      name: string;
+      model: string;
+      make: (opts: { fetch: typeof fetch; now: () => number; random: () => number; sleep: (ms: number) => Promise<void> }) => {
+        chat: OpenRouterClient["chat"];
+      };
+    }> = [
+      {
+        name: "openai",
+        model: "openai/gpt-5.6-luna",
+        make: (o) => new OpenAIClient({ apiKey: "k", patienceMs: 120_000, ...o }),
+      },
+      {
+        name: "anthropic",
+        model: "anthropic/claude-opus-5.5",
+        make: (o) => new AnthropicClient({ apiKey: "k", patienceMs: 120_000, ...o }),
+      },
+      {
+        name: "google",
+        model: "google/gemini-4-hydrogen",
+        make: (o) => new GoogleClient({ apiKey: "k", patienceMs: 120_000, ...o }),
+      },
+    ];
+
+    for (const tc of directCases) {
+      let t = 0;
+      const { fn, sent } = fakeFetch(down(20, { status: 503 }, "busy"));
+      const c = tc.make({ fetch: fn, now: () => t, random: () => 0.5, sleep: async (ms) => void (t += ms) });
+      const err = await c
+        .chat({ model: tc.model, messages: [{ role: "user", content: "hi" }], patienceMs: 15_000 })
+        .catch((e) => e);
+      expect(err, tc.name).toBeInstanceOf(UnavailableError);
+      expect(t, tc.name).toBe(15_000);
+      expect(sent.length, tc.name).toBeGreaterThan(1);
+      for (const s of sent) {
+        expect("patienceMs" in JSON.parse(s.body as string), tc.name).toBe(false);
+      }
+    }
   });
 });
 

@@ -13,6 +13,7 @@ import {
   type ToolCall,
   retryAfterMs,
   runWithRetries,
+  withPatience,
 } from "./chat";
 import { type ModelPricing, calculateCost, directSpecFor } from "./models";
 import type { Usage } from "./types";
@@ -276,7 +277,7 @@ export class GoogleClient implements ChatClient {
     const payload = JSON.stringify(buildBody(req));
 
     return runWithRetries(
-      this.opts,
+      withPatience(this.opts, req.patienceMs),
       async ({ signal: attemptSignal, now, scrub }) => {
         let res: Response;
         let text: string;

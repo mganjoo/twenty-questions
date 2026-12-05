@@ -15,6 +15,7 @@ import {
   UnavailableError,
   retryAfterMs,
   runWithRetries,
+  withPatience,
 } from "./chat";
 import { calculateCost, directSpecFor } from "./models";
 import { type ProviderPin, providerFor } from "./providers";
@@ -144,7 +145,7 @@ export class OpenRouterClient implements ChatClient {
     };
 
     return runWithRetries(
-      this.opts,
+      withPatience(this.opts, req.patienceMs),
       async ({ signal: attemptSignal, now, scrub }) => {
         let res: Response;
         let text: string;

@@ -1,17 +1,20 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { pendingJobs, runJobs, type Job } from "../src/bench/runner";
 import { gameId, type StoredTarget } from "../src/bench/store";
 import type { JevClient } from "../src/engine/jev";
 import { type ChatClient, type ChatRequest, type ChatResponse, KeyError, ModelError, UnavailableError } from "../src/engine/chat";
 import { ANSWERER_TIERS, GUESSER_TIERS } from "../src/engine/models";
+import { OpenRouterClient } from "../src/engine/openrouter";
 import { emptyUsage, type GameResult } from "../src/engine/types";
 import { Caps } from "../src/relay/caps";
 import type { StreamEvent } from "../src/server/events";
+import { FAILOVER_PATIENCE_MS } from "../src/server/failover";
 import { type GameConfig, GameRun, type RunDeps, hashPlayToken } from "../src/server/runner";
 import type { Transcript } from "../src/engine/types";
+import { FakeUpstream } from "./fake-upstream";
 import { MemoryStore, ScriptedClient, reply, toolCall } from "./helpers";
 
 const jev: JevClient = {
@@ -523,6 +526,183 @@ describe("mid-game model failover", () => {
 
     const gaveUp = await run.giveUp(token);
     expect(gaveUp).toMatchObject({ ok: true, result: { turnsUsed: 3, answerer: HYDROGEN, usage: { answerer: { calls: 3 } } } });
+  });
+
+  it("uses FAILOVER_PATIENCE_MS only while a usable fallback remains, and omits it on the last model or without failover", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      // 1. Guesser walks all 3 tiers: Hydrogen (has fallbacks) -> 15s, Opus (Haiku remains) -> 15s, Haiku (last) -> undefined.
+      //    Because Hydrogen was tripped by the guesser, the answerer on Haiku has no usable fallback left -> undefined.
+      const { run } = await autoGame();
+      const caps = new Caps();
+      const chat = new RoleClient({
+        [`guesser:${HYDROGEN}`]: [outage()],
+        [`guesser:${OPUS}`]: [outage()],
+        [`guesser:${HAIKU}`]: [ask("Is it in Europe?"), guess("the Eiffel Tower")],
+        [`answerer:${HAIKU}`]: [yes()],
+      });
+      await run.run(() => freeDeps(chat, caps));
+      expect(await run.result()).toMatchObject({ outcome: "won", guesser: HAIKU, answerer: HAIKU });
+
+      expect(chat.requests.filter((r) => r.role === "guesser").map((r) => [r.model, r.patienceMs])).toEqual([
+        [HYDROGEN, FAILOVER_PATIENCE_MS],
+        [OPUS, FAILOVER_PATIENCE_MS],
+        [HAIKU, undefined],
+        [HAIKU, undefined],
+      ]);
+      expect(chat.requests.filter((r) => r.role === "answerer").map((r) => [r.model, r.patienceMs])).toEqual([[HAIKU, undefined]]);
+
+      // 2. Answerer walks its 2 tiers: Haiku (Hydrogen usable) -> 15s, Hydrogen (last) -> undefined on both this turn and the next.
+      const { run: ansRun } = await autoGame({ id: "ans-fo" });
+      const ansChat = new RoleClient({
+        [`guesser:${HYDROGEN}`]: [ask("Is it in Europe?"), ask("Is it tall?"), guess("the Eiffel Tower")],
+        [`answerer:${HAIKU}`]: [outage()],
+        [`answerer:${HYDROGEN}`]: [yes(), yes()],
+      });
+      await ansRun.run(() => freeDeps(ansChat, new Caps()));
+      expect(await ansRun.result()).toMatchObject({ outcome: "won", guesser: HYDROGEN, answerer: HYDROGEN });
+      expect(ansChat.requests.filter((r) => r.role === "answerer").map((r) => [r.model, r.patienceMs])).toEqual([
+        [HAIKU, FAILOVER_PATIENCE_MS],
+        [HYDROGEN, undefined],
+        [HYDROGEN, undefined],
+      ]);
+
+      // 3. When failover is disabled (non-auto), patienceMs is omitted even when fallback lists exist.
+      const { run: nonAuto } = await autoGame({ id: "no-fo", guesserAuto: false, answererAuto: false });
+      const nonAutoChat = new RoleClient({
+        [`guesser:${HYDROGEN}`]: [ask("Is it in Europe?"), guess("the Eiffel Tower")],
+        [`answerer:${HAIKU}`]: [yes()],
+      });
+      await nonAuto.run(() => freeDeps(nonAutoChat, new Caps()));
+      expect(nonAutoChat.requests.every((r) => !("patienceMs" in r))).toBe(true);
+
+      // 4. When all other candidates are already tripped before the turn starts, patienceMs is omitted.
+      const { run: lastOnly } = await autoGame({ id: "last-only" });
+      const trippedCaps = new Caps();
+      trippedCaps.markModelUnavailable(OPUS, "outage");
+      trippedCaps.markModelUnavailable(HAIKU, "outage");
+      const lastChat = new RoleClient({
+        [`guesser:${HYDROGEN}`]: [guess("the Eiffel Tower")],
+      });
+      await lastOnly.run(() => freeDeps(lastChat, trippedCaps));
+      expect(lastChat.requests).toHaveLength(1);
+      expect("patienceMs" in lastChat.requests[0]!).toBe(false);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it("caps 429/5xx retries at 15s and hands off promptly in AI and human modes, keeping 120s on the last model", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      // 1. AI mode: Hydrogen hits 429 on turn 1 -> retries cap at 15s, hands off to Opus and wins.
+      let tAi = 0;
+      const elapsedByModel: Record<string, number> = {};
+      const fakeAi = new FakeUpstream();
+      fakeAi.questions = 1;
+      fakeAi.guess = "Eiffel Tower";
+      const aiFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).includes("/chat/")) {
+          const body = JSON.parse(init!.body as string);
+          if (body.model === HYDROGEN) return new Response("quota exceeded", { status: 429 });
+        }
+        return fakeAi.fetch(input, init);
+      }) as typeof globalThis.fetch;
+      const aiClient = new OpenRouterClient({
+        apiKey: "k",
+        baseUrl: "http://fake/openrouter",
+        fetch: aiFetch,
+        patienceMs: 120_000,
+        now: () => tAi,
+        random: () => 0.5,
+        sleep: async (ms) => {
+          tAi += ms;
+        },
+      });
+      const trackingAiClient: ChatClient = {
+        async chat(req, signal, onRetry) {
+          const start = tAi;
+          try {
+            return await aiClient.chat(req, signal, onRetry);
+          } finally {
+            elapsedByModel[req.model] = (elapsedByModel[req.model] ?? 0) + (tAi - start);
+          }
+        },
+      };
+      const { run: aiRun } = await autoGame({ id: "ai-fast-fo" });
+      await aiRun.run(() => freeDeps(trackingAiClient, new Caps()));
+      expect(await aiRun.result()).toMatchObject({ outcome: "won", guesser: OPUS, answerer: HAIKU });
+      expect(elapsedByModel[HYDROGEN]).toBe(FAILOVER_PATIENCE_MS);
+
+      // 2. AI mode with no fallback configured: 503 retries run the full 120s client patience.
+      let tNoFo = 0;
+      const noFoClient = new OpenRouterClient({
+        apiKey: "k",
+        baseUrl: "http://fake/openrouter",
+        fetch: (async () => new Response("down", { status: 503 })) as unknown as typeof globalThis.fetch,
+        patienceMs: 120_000,
+        now: () => tNoFo,
+        random: () => 0.5,
+        sleep: async (ms) => void (tNoFo += ms),
+      });
+      const { run: noFoRun } = await autoGame({ id: "ai-full-patience", guesserAuto: false, answererAuto: false });
+      await noFoRun.run(() => ({ chat: noFoClient, jev, callsPerSide: 45 }));
+      expect(tNoFo).toBe(120_000);
+
+      // 3. Human (Me) mode: Haiku hits 429 -> caps at 15s and hands off to Hydrogen;
+      //    next turn on Hydrogen (now the last usable model) hitting 503 retries the full 120s.
+      let tHuman = 0;
+      let hydrogenDown = false;
+      const fakeHuman = new FakeUpstream();
+      const humanFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).includes("/chat/")) {
+          const body = JSON.parse(init!.body as string);
+          if (body.model === HAIKU) return new Response("rate limited", { status: 429 });
+          if (body.model === HYDROGEN && hydrogenDown) return new Response("overloaded", { status: 503 });
+        }
+        return fakeHuman.fetch(input, init);
+      }) as typeof globalThis.fetch;
+      const humanClient = new OpenRouterClient({
+        apiKey: "k",
+        baseUrl: "http://fake/openrouter",
+        fetch: humanFetch,
+        patienceMs: 120_000,
+        now: () => tHuman,
+        random: () => 0.5,
+        sleep: async (ms) => void (tHuman += ms),
+      });
+      const token = "tok-patience";
+      const humanRun = new GameRun(new MemoryStore());
+      await humanRun.init({
+        ...config,
+        id: "h-patience",
+        guesser: "human",
+        answerer: HAIKU,
+        answererAuto: true,
+        mode: "human",
+        playTokenHash: await hashPlayToken(token),
+      });
+      const humanCaps = new Caps();
+      const questionJev: JevClient = {
+        async decide() {
+          return { answers: { is_guess: { type: "noul", noul: 0.05 }, same: { type: "noul", noul: 0.05 } }, usage: { ...emptyUsage(), calls: 1, cost: 0.0001 } };
+        },
+      };
+      const humanDeps = (): RunDeps => ({ ...freeDeps(humanClient, humanCaps), jev: questionJev });
+
+      const turn1 = await humanRun.playTurn({ text: "Is it in Europe?", playToken: token }, humanDeps);
+      expect(turn1).toMatchObject({ ok: true, event: { type: "question", answer: "yes" } });
+      expect(tHuman).toBe(FAILOVER_PATIENCE_MS);
+
+      // Haiku is now tripped, so Hydrogen is the last remaining answerer and gets the full 120s patience.
+      const beforeTurn2 = tHuman;
+      hydrogenDown = true;
+      const turn2 = await humanRun.playTurn({ text: "Is it tall?", playToken: token }, humanDeps);
+      expect(turn2).toEqual({ ok: false, code: "unavailable", message: "Couldn't get an answer right now." });
+      expect(tHuman - beforeTurn2).toBe(120_000);
+    } finally {
+      errors.mockRestore();
+    }
   });
 });
 
