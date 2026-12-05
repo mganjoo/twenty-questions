@@ -113,6 +113,7 @@ interface Paused {
 interface HumanState {
   turn: number;
   startedAt: number;
+  lastActivityAt?: number;
   answerer?: AnswererSnapshot;
   // Set once the answerer has handed over to another model mid-game.
   answererModel?: string;
@@ -144,6 +145,9 @@ export type GiveUpResult =
   | { ok: false; code: "not_found" | "not_human" | "forbidden" | "finished" | "busy"; message: string };
 
 export const PAUSE_MS = 60 * 60_000;
+export const HUMAN_IDLE_MS = 2 * 60 * 60_000;
+export const HUMAN_MAX_MS = 24 * 60 * 60_000;
+export const humanDeadline = (startedAt: number, lastActivityAt: number) => Math.min(lastActivityAt + HUMAN_IDLE_MS, startedAt + HUMAN_MAX_MS);
 const GAME_TIMEOUT_MS = 12 * 60_000;
 const TURN_TIMEOUT_MS = 90_000;
 const HEARTBEAT_MS = 15_000;
@@ -260,12 +264,13 @@ export class GameRun {
     private readonly archive?: Archive,
   ) {}
 
-  async init(config: GameConfig, now = Date.now): Promise<void> {
+  async init(config: GameConfig, now = Date.now): Promise<number | undefined> {
     if (await this.store.get("config")) throw new Error(`game ${config.id} already exists`);
     await this.store.put("config", config);
     if (config.mode === "human") {
+      const t = now();
       await this.store.put("status", "human" satisfies Status);
-      await this.store.put("human", { turn: 0, startedAt: now(), judge: emptyUsage(), events: [] } satisfies HumanState);
+      await this.store.put("human", { turn: 0, startedAt: t, lastActivityAt: t, judge: emptyUsage(), events: [] } satisfies HumanState);
       this.emit({
         type: "start",
         id: config.id,
@@ -277,7 +282,7 @@ export class GameRun {
       });
       await Promise.all(this.writes);
       this.writes = [];
-      return;
+      return humanDeadline(t, t);
     }
     await this.store.put("status", "pending" satisfies Status);
   }
@@ -309,8 +314,9 @@ export class GameRun {
 
   private async finish(config: GameConfig, result: GameResult, recap?: Recapper, transcript?: Transcript) {
     // The full reason goes to the Worker log; the public one may be cut short.
-    const gaveUp = result.guesser === "human" && result.outcome === "forfeit" && result.reason === "gave up";
-    if ((result.outcome === "error" || result.outcome === "forfeit") && !gaveUp)
+    const expectedHumanForfeit =
+      result.guesser === "human" && result.outcome === "forfeit" && (result.reason === "gave up" || result.reason === "abandoned");
+    if ((result.outcome === "error" || result.outcome === "forfeit") && !expectedHumanForfeit)
       console.error("game ended", { game: config.id, outcome: result.outcome, forfeitBy: result.forfeitBy, turn: result.turnsUsed, guesser: config.guesser, answerer: config.answerer, reason: result.reason });
     result = this.redact(config, result);
     const recapping = !!recap && wantsRecap(result);
@@ -675,9 +681,11 @@ export class GameRun {
         liveEvent = sanitizeLiveQuestion(fullEvent);
       }
 
+      const activityAt = now();
       const nextState: HumanState = {
         turn,
         startedAt: state.startedAt,
+        lastActivityAt: activityAt,
         answerer: af.current.snapshot(),
         ...(af.model !== config.answerer ? { answererModel: af.model } : {}),
         judge: judgeUsage,
@@ -698,7 +706,7 @@ export class GameRun {
           turnsUsed: turn,
           events: nextState.events,
           usage: { guesser: emptyUsage(), answerer: af.current.usage, judge: judgeUsage },
-          durationMs: Math.max(0, now() - state.startedAt),
+          durationMs: Math.max(0, activityAt - state.startedAt),
           startedAt: new Date(state.startedAt).toISOString(),
         };
         const transcript: Transcript = structuredClone({
@@ -730,6 +738,67 @@ export class GameRun {
     }
   }
 
+  private async finishHumanForfeit(config: GameConfig, state: HumanState, reason: "gave up" | "abandoned", now: () => number): Promise<GameResult> {
+    const result: GameResult = {
+      id: config.id,
+      target: { id: config.title, title: config.title, category: config.category, revid: config.revid },
+      guesser: config.guesser,
+      answerer: state.answererModel ?? config.answerer,
+      ...(config.answererAuto ? { answererAuto: true } : {}),
+      revealCategory: config.revealCategory,
+      outcome: "forfeit",
+      forfeitBy: "guesser",
+      reason,
+      turnsUsed: state.turn,
+      events: state.events,
+      usage: {
+        guesser: emptyUsage(),
+        answerer: state.answerer?.usage ?? emptyUsage(),
+        judge: state.judge,
+      },
+      durationMs: Math.max(0, now() - state.startedAt),
+      startedAt: new Date(state.startedAt).toISOString(),
+    };
+    const transcript: Transcript = {
+      guesser: [],
+      answerer: { system: answererSystem(config, config.article.split("\n").length), turns: state.answerer?.turns ?? [] },
+    };
+    await this.finish(config, result, undefined, transcript);
+    return result;
+  }
+
+  // Next inactivity/max-lifetime alarm timestamp for an active human game, if any.
+  async humanAlarm(): Promise<number | undefined> {
+    const config = await this.store.get<GameConfig>("config");
+    if (!config || config.mode !== "human") return undefined;
+    const status = await this.store.get<Status>("status");
+    if (status !== "human") return undefined;
+    const state = await this.store.get<HumanState>("human");
+    if (!state) return undefined;
+    return humanDeadline(state.startedAt, state.lastActivityAt ?? state.startedAt);
+  }
+
+  // Handles the Durable Object alarm for human-mode games before `run()`.
+  // Returns `{ handled: false }` for AI games so the caller proceeds to `run()`.
+  async expireHuman(now = Date.now): Promise<{ handled: boolean; again?: number }> {
+    const config = await this.store.get<GameConfig>("config");
+    if (!config || config.mode !== "human") return { handled: false };
+    if (this.turnInFlight) return { handled: true, again: now() + TURN_TIMEOUT_MS };
+    this.turnInFlight = true;
+    try {
+      const status = await this.store.get<Status>("status");
+      if (status !== "human") return { handled: true };
+      const state = (await this.store.get<HumanState>("human")) ?? { turn: 0, startedAt: now(), judge: emptyUsage(), events: [] };
+      const deadline = humanDeadline(state.startedAt, state.lastActivityAt ?? state.startedAt);
+      if (now() < deadline) return { handled: true, again: deadline };
+      await this.load();
+      await this.finishHumanForfeit(config, state, "abandoned", now);
+      return { handled: true };
+    } finally {
+      this.turnInFlight = false;
+    }
+  }
+
   // Ends an in-progress human game and reveals the secret.
   async giveUp(playToken?: string, now = Date.now): Promise<GiveUpResult> {
     const config = await this.store.get<GameConfig>("config");
@@ -744,31 +813,7 @@ export class GameRun {
     try {
       await this.load();
       const state = (await this.store.get<HumanState>("human")) ?? { turn: 0, startedAt: now(), judge: emptyUsage(), events: [] };
-      const result: GameResult = {
-        id: config.id,
-        target: { id: config.title, title: config.title, category: config.category, revid: config.revid },
-        guesser: config.guesser,
-        answerer: state.answererModel ?? config.answerer,
-        ...(config.answererAuto ? { answererAuto: true } : {}),
-        revealCategory: config.revealCategory,
-        outcome: "forfeit",
-        forfeitBy: "guesser",
-        reason: "gave up",
-        turnsUsed: state.turn,
-        events: state.events,
-        usage: {
-          guesser: emptyUsage(),
-          answerer: state.answerer?.usage ?? emptyUsage(),
-          judge: state.judge,
-        },
-        durationMs: Math.max(0, now() - state.startedAt),
-        startedAt: new Date(state.startedAt).toISOString(),
-      };
-      const transcript: Transcript = {
-        guesser: [],
-        answerer: { system: answererSystem(config, config.article.split("\n").length), turns: state.answerer?.turns ?? [] },
-      };
-      await this.finish(config, result, undefined, transcript);
+      const result = await this.finishHumanForfeit(config, state, "gave up", now);
       return { ok: true, result };
     } finally {
       this.turnInFlight = false;

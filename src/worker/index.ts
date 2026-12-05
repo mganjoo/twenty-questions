@@ -101,9 +101,8 @@ export class GameRunner extends DurableObject<Env> {
   }
 
   async start(config: GameConfig) {
-    await this.game.init(config);
-    if (config.mode === "human") return;
-    await this.ctx.storage.setAlarm(Date.now());
+    const alarmAt = await this.game.init(config);
+    await this.ctx.storage.setAlarm(alarmAt ?? Date.now());
   }
 
   async resume() {
@@ -127,6 +126,11 @@ export class GameRunner extends DurableObject<Env> {
   }
 
   async alarm() {
+    const human = await this.game.expireHuman();
+    if (human.handled) {
+      if (human.again !== undefined) await this.ctx.storage.setAlarm(human.again);
+      return;
+    }
     const again = await this.game.run((config) => depsFor(this.depsEnv(), config));
     if (again !== undefined) await this.ctx.storage.setAlarm(again);
   }
@@ -135,12 +139,23 @@ export class GameRunner extends DurableObject<Env> {
     return this.game.access(playToken);
   }
 
-  turn(input: HumanTurnInput) {
-    return this.game.playTurn(input, (config) => depsFor(this.depsEnv(), config));
+  async turn(input: HumanTurnInput) {
+    const r = await this.game.playTurn(input, (config) => depsFor(this.depsEnv(), config));
+    if (r.ok) {
+      if (r.result) {
+        await this.ctx.storage.deleteAlarm();
+      } else {
+        const next = await this.game.humanAlarm();
+        if (next !== undefined) await this.ctx.storage.setAlarm(next);
+      }
+    }
+    return r;
   }
 
-  giveUp(playToken?: string) {
-    return this.game.giveUp(playToken);
+  async giveUp(playToken?: string) {
+    const r = await this.game.giveUp(playToken);
+    if (r.ok) await this.ctx.storage.deleteAlarm();
+    return r;
   }
 
   reportSource() {

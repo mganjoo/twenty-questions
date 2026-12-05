@@ -10,7 +10,7 @@ import { handleApi, type RelayDeps } from "../src/relay/handler";
 import { D1Archive } from "../src/server/archive";
 import type { StreamEvent } from "../src/server/events";
 import { HUMAN_POOL, pickRandomTargets, pickRandomTitles, type HumanTarget } from "../src/server/humanPool";
-import { GameRun, type GameConfig, type RunDeps, type RunnerStore } from "../src/server/runner";
+import { GameRun, HUMAN_IDLE_MS, type GameConfig, type RunDeps, type RunnerStore } from "../src/server/runner";
 import { modelName } from "../web/src/lib/clients";
 import { LocalD1 } from "./helpers";
 
@@ -693,6 +693,60 @@ describe("You vs AI backend", () => {
     expect(g2Debug?.game.answerer).toBe("google/gemini-4-hydrogen");
     expect(g2Debug?.result.answerer).toBe("google/gemini-4-hydrogen");
     expect(g2Debug?.result.answererAuto).toBe(true);
+  });
+
+  it("archives abandoned human games on idle expiry, serves them from /api/games/<id>, rejects later turns, and keeps public stats unchanged", async () => {
+    const h = harness();
+    const startRes = await h.req("POST", "/api/games", { mode: "human", category: "place" });
+    expect(startRes.status).toBe(200);
+    const cookie = cookiePair(startRes.headers.get("Set-Cookie"));
+    const { id } = (await startRes.json()) as { id: string };
+
+    expect((await h.req("POST", `/api/games/${id}/turn`, { text: "Is it in Europe?" }, cookie)).status).toBe(200);
+    expect(await h.archive.result(id)).toBeNull();
+
+    // Simulate DO alarm firing after HUMAN_IDLE_MS of inactivity (with fresh rehydrated GameRun).
+    const store = h.stores.get(id)!;
+    const rehydrated = new GameRun(store, h.archive);
+    const deadline = (await rehydrated.humanAlarm())!;
+    expect(deadline).toBeGreaterThan(Date.now() + HUMAN_IDLE_MS - 60_000);
+    expect(await rehydrated.expireHuman(() => deadline)).toEqual({ handled: true });
+
+    // Subsequent turn and give-up fail cleanly as finished (409) without mutating the archive.
+    const lateTurn = await h.req("POST", `/api/games/${id}/turn`, { text: "Is it tall?" }, cookie);
+    expect(lateTurn.status).toBe(409);
+    expect(await lateTurn.json()).toMatchObject({ error: "finished" });
+
+    const lateGiveUp = await h.req("POST", `/api/games/${id}/give-up`, undefined, cookie);
+    expect(lateGiveUp.status).toBe(409);
+    expect(await lateGiveUp.json()).toMatchObject({ error: "finished" });
+
+    // GET /api/games/<id> serves the archived abandoned forfeit, and /debug has the full transcript.
+    const viewRes = await h.req("GET", `/api/games/${id}`, undefined, cookie);
+    expect(viewRes.status).toBe(200);
+    const view = await viewRes.json();
+    expect(view).toMatchObject({
+      status: "finished",
+      result: {
+        id,
+        outcome: "forfeit",
+        forfeitBy: "guesser",
+        reason: "abandoned",
+        turnsUsed: 1,
+        target: { title: "Eiffel Tower" },
+      },
+    });
+
+    const dbg = await h.archive.game(id);
+    expect(dbg?.game.outcome).toBe("forfeit");
+    expect(dbg?.game.turns_used).toBe(1);
+    expect(dbg?.game.cost_usd).toBeGreaterThan(0);
+    expect(dbg?.transcript?.answerer.turns).toHaveLength(1);
+    expect(dbg?.transcript?.answerer.turns[0]?.question).toBe("Is it in Europe?");
+
+    // Public stats remain unaffected (exclude human & forfeit games).
+    expect(await h.archive.stats("Eiffel Tower")).toEqual({ played: 0, stumped: 0, lastId: null, lastStumpedId: null });
+    expect((await h.archive.siteStats()).played).toBe(0);
   });
 });
 
