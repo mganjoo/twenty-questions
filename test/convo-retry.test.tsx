@@ -1,8 +1,10 @@
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { EndCard, ReportError, Turn, WatchHeader, reportTurnLabel } from "../web/src/convo";
-import { watchLabels } from "../web/src/lib/watch";
+import { turnViews, watchLabels } from "../web/src/lib/watch";
+import type { GameResult, GuessEvent, QuestionEvent } from "../src/engine/types";
 
 describe("RetryNote copy", () => {
   it("renders provider-neutral retry text for both guesser and answerer", () => {
@@ -33,23 +35,24 @@ describe("ReportError", () => {
     expect(standalone).not.toContain("Give up");
   });
 
-  it("formats You-mode turns verbatim and keeps AI-mode guesses wrapped as 'Is it …?'", () => {
+  it("formats You-mode turns verbatim and AI-mode guesses as plain 'Is it …?' with No/Correct badges", () => {
     expect(reportTurnLabel({ turn: 4, kind: "guess", text: "Jane Austen", answer: "correct", verbatim: true })).toBe("4 · Jane Austen → ✓ Correct");
     expect(reportTurnLabel({ turn: 4, kind: "guess", text: "Is it Jane Austen?", answer: "correct", verbatim: true })).toBe("4 · Is it Jane Austen? → ✓ Correct");
     expect(reportTurnLabel({ turn: 2, kind: "question", text: "Cat", answer: "no", verbatim: true })).toBe("2 · Cat → No");
-    expect(reportTurnLabel({ turn: 5, kind: "guess", text: "Paris", answer: "wrong" })).toBe("5 · Is it Paris? → ✗ Wrong");
+    expect(reportTurnLabel({ turn: 5, kind: "guess", text: "Paris", answer: "no" })).toBe("5 · Is it Paris? → No");
     expect(reportTurnLabel({ turn: 6, kind: "guess", text: "Eiffel Tower", answer: "correct" })).toBe("6 · Is it Eiffel Tower? → ✓ Correct");
   });
 });
 
 describe("Turn verbatim vs AI guess formatting", () => {
-  it("renders You-mode winning guesses verbatim without rewriting into 'Is it …?'", () => {
+  it("renders You-mode winning guesses in plain bubbles verbatim without rewriting into 'Is it …?'", () => {
     const bareWin = renderToStaticMarkup(
       createElement(Turn, {
         t: { turn: 4, kind: "guess", text: "Jane Austen", answer: "correct", verbatim: true },
       }),
     );
-    expect(bareWin).toContain('<div class="q-bubble guess ">Jane Austen</div>');
+    expect(bareWin).toContain('<div class="q-bubble">Jane Austen</div>');
+    expect(bareWin).not.toContain("q-bubble guess");
     expect(bareWin).toContain("✓ Correct");
     expect(bareWin).not.toContain("Is it ");
 
@@ -58,26 +61,66 @@ describe("Turn verbatim vs AI guess formatting", () => {
         t: { turn: 5, kind: "guess", text: "Is it Alexander the Great?", answer: "correct", verbatim: true },
       }),
     );
-    expect(wrappedWin).toContain('<div class="q-bubble guess ">Is it Alexander the Great?</div>');
-    expect(wrappedWin).not.toContain("Is it <b>");
+    expect(wrappedWin).toContain('<div class="q-bubble">Is it Alexander the Great?</div>');
+    expect(wrappedWin).not.toContain("<b>");
   });
 
-  it("keeps AI-mode guesses wrapped in 'Is it <b>…</b>?' and preserves wrong/correct badges", () => {
-    const aiWrong = renderToStaticMarkup(
-      createElement(Turn, {
-        t: { turn: 3, kind: "guess", text: "Big Ben", answer: "wrong" },
-      }),
-    );
-    expect(aiWrong).toContain('<div class="q-bubble guess ">Is it <b>Big Ben</b>?</div>');
-    expect(aiWrong).toContain("✗ Wrong");
+  it("renders AI-mode guesses in plain bubbles without bolding, with No on wrong guesses and ✓ Correct on wins", () => {
+    const wrongEvents: GuessEvent[] = [{ type: "guess", turn: 3, guess: "Big Ben", correct: false, method: "jev" }];
+    const [wrongTurn] = turnViews(wrongEvents);
+    const aiWrong = renderToStaticMarkup(createElement(Turn, { t: wrongTurn! }));
+    expect(aiWrong).toContain('<div class="q-bubble">Is it Big Ben?</div>');
+    expect(aiWrong).not.toContain("q-bubble guess");
+    expect(aiWrong).not.toContain("<b>");
+    expect(aiWrong).toContain('class="ans ans-no pop">No</div>');
+    expect(aiWrong).not.toContain("Wrong");
+    expect(aiWrong).not.toContain("✗");
 
-    const aiWin = renderToStaticMarkup(
-      createElement(Turn, {
-        t: { turn: 4, kind: "guess", text: "Eiffel Tower", answer: "correct" },
+    const winEvents: GuessEvent[] = [{ type: "guess", turn: 4, guess: "Eiffel Tower", correct: true, method: "alias" }];
+    const [winTurn] = turnViews(winEvents);
+    const aiWin = renderToStaticMarkup(createElement(Turn, { t: winTurn! }));
+    expect(aiWin).toContain('<div class="q-bubble">Is it Eiffel Tower?</div>');
+    expect(aiWin).not.toContain("q-bubble guess");
+    expect(aiWin).not.toContain("<b>");
+    expect(aiWin).toContain('class="ans ans-correct pop">✓ Correct</div>');
+  });
+
+  it("renders uniform purple strip cells and no wrong-guess counter in WatchHeader", () => {
+    const q1: QuestionEvent = {
+      type: "question",
+      turn: 1,
+      question: "Is it in Europe?",
+      answer: "yes",
+      reason: "",
+      rejectedReplies: [],
+      commands: [],
+      cited: [],
+      citedUnseen: [],
+    };
+    const g2: GuessEvent = { type: "guess", turn: 2, guess: "Big Ben", correct: false, method: "jev" };
+    const g3: GuessEvent = { type: "guess", turn: 3, guess: "Eiffel Tower", correct: true, method: "alias" };
+    const turns = turnViews([q1, g2, g3]);
+    const headHtml = renderToStaticMarkup(
+      createElement(WatchHeader, {
+        guesser: { label: "Guesser" },
+        answerer: { label: "Answerer" },
+        turns,
+        result: { outcome: "won", turnsUsed: 3 } as GameResult,
+        secret: null,
       }),
     );
-    expect(aiWin).toContain('<div class="q-bubble guess ">Is it <b>Eiffel Tower</b>?</div>');
-    expect(aiWin).toContain("✓ Correct");
+    expect(headHtml).toContain('class="cell c-used" data-cell="used">2</div>');
+    expect(headHtml).toContain('class="cell c-hit" data-cell="hit">✓</div>');
+    expect(headHtml).not.toContain("c-miss");
+    expect(headHtml).not.toContain("✗");
+    expect(headHtml).not.toContain("wrong");
+    expect(headHtml).toContain("Got it in 3");
+
+    const css = readFileSync(new URL("../web/src/styles.css", import.meta.url), "utf8");
+    expect(css).not.toContain(".q-bubble.guess");
+    expect(css).not.toContain(".cell.c-miss");
+    expect(css).not.toContain(".ans-wrong");
+    expect(css).not.toContain(".wh-status .x");
   });
 });
 

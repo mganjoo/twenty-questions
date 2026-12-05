@@ -78,7 +78,7 @@ export interface TurnView {
   turn: number;
   kind: "question" | "guess";
   text: string | null;
-  answer: Answer | "correct" | "wrong" | null;
+  answer: Answer | "correct" | null;
   pending?: "question" | "answer";
   thinking?: string;
   // The answerer's explanation from the article (citations stripped), or a legacy archived note.
@@ -108,7 +108,7 @@ export function turnViews(events: GameEvent[], opts?: TurnViewOptions): TurnView
     out.push(
       e.type === "question"
         ? { turn: e.turn, kind: "question", text: e.question, answer: e.answer, thinking: e.guesserReasoning, note, ...verbatim }
-        : { turn: e.turn, kind: "guess", text: e.guess, answer: e.correct ? "correct" : "wrong", thinking: e.guesserReasoning, ...verbatim },
+        : { turn: e.turn, kind: "guess", text: e.guess, answer: e.correct ? "correct" : "no", thinking: e.guesserReasoning, ...verbatim },
     );
   }
   return out;
@@ -134,7 +134,7 @@ export function liveTurns(s: WatchState, over: boolean, pending?: Asked | null):
   return turns;
 }
 
-export type Cell = "used" | "miss" | "hit" | "now" | "empty";
+export type Cell = "used" | "hit" | "now" | "empty";
 
 // The 20 cells in the header strip. Takes finished turns only.
 export function stripCells(turns: TurnView[], over: boolean): Cell[] {
@@ -142,30 +142,28 @@ export function stripCells(turns: TurnView[], over: boolean): Cell[] {
   let last = 0;
   for (const t of turns) {
     if (t.turn < 1 || t.turn > MAX_TURNS || t.answer === null) continue;
-    cells[t.turn - 1] = t.answer === "correct" ? "hit" : t.answer === "wrong" ? "miss" : "used";
+    cells[t.turn - 1] = t.answer === "correct" ? "hit" : "used";
     last = Math.max(last, t.turn);
   }
   if (!over && last < MAX_TURNS) cells[last] = "now";
   return cells;
 }
 
-export type HeadStatus = { kind: "playing"; left: number; wrong: number } | { kind: "won"; turns: number; wrong: number } | { kind: "over"; text: string };
+export type HeadStatus = { kind: "playing"; left: number } | { kind: "won"; turns: number } | { kind: "over"; text: string };
 
 export function headStatus(turns: TurnView[], result: GameResult | null): HeadStatus {
   const done = turns.filter((t) => t.answer !== null);
-  const wrong = done.filter((t) => t.answer === "wrong").length;
-  if (result?.outcome === "won") return { kind: "won", turns: result.turnsUsed, wrong };
+  if (result?.outcome === "won") return { kind: "won", turns: result.turnsUsed };
   if (result?.guesser === "human" && result.outcome === "forfeit" && result.reason === "gave up") {
     return { kind: "over", text: `${result.turnsUsed} asked` };
   }
   if (result) return { kind: "over", text: endLabel(result).text };
-  return { kind: "playing", left: MAX_TURNS - done.reduce((n, t) => Math.max(n, t.turn), 0), wrong };
+  return { kind: "playing", left: MAX_TURNS - done.reduce((n, t) => Math.max(n, t.turn), 0) };
 }
 
 export function statusText(s: HeadStatus): string {
-  const wrong = s.kind !== "over" && s.wrong ? ` · ✗ ${s.wrong} wrong` : "";
-  if (s.kind === "playing") return `${s.left} left of ${MAX_TURNS}${wrong}`;
-  if (s.kind === "won") return `✓ Got it in ${s.turns}${wrong}`;
+  if (s.kind === "playing") return `${s.left} left of ${MAX_TURNS}`;
+  if (s.kind === "won") return `✓ Got it in ${s.turns}`;
   return s.text;
 }
 

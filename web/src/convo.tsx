@@ -137,12 +137,6 @@ export function WatchHeader({
   const done = turns.filter((t) => t.answer !== null);
   const cells = stripCells(done, !!result);
   const st = headStatus(turns, result);
-  const wrong = st.kind !== "over" && st.wrong ? (
-    <>
-      {" · "}
-      <span className="x">✗</span> {st.wrong} wrong
-    </>
-  ) : null;
   return (
     <header ref={head} className={`wh ${compact ? "compact" : ""}`}>
       <div className="wh-sides">
@@ -158,7 +152,7 @@ export function WatchHeader({
       <div className="strip">
         {cells.map((c, i) => (
           <div key={i} className={`cell c-${c}`} data-cell={c}>
-            {c === "hit" ? "✓" : c === "miss" ? "✗" : i + 1}
+            {c === "hit" ? "✓" : i + 1}
           </div>
         ))}
       </div>
@@ -166,12 +160,11 @@ export function WatchHeader({
         <div className="wh-status">
           {st.kind === "playing" ? (
             <>
-              <b>{st.left} left</b> of 20{wrong}
+              <b>{st.left} left</b> of 20
             </>
           ) : st.kind === "won" ? (
             <>
               <span className="ok">✓</span> <b>Got it in {st.turns}</b>
-              {wrong}
             </>
           ) : (
             <b>{st.text}</b>
@@ -205,7 +198,7 @@ function Thought({ text }: { text: string }) {
   );
 }
 
-const answerWord = (a: NonNullable<TurnView["answer"]>) => (a === "correct" ? "✓ Correct" : a === "wrong" ? "✗ Wrong" : (ANSWER_TEXT[a] ?? a));
+const answerWord = (a: NonNullable<TurnView["answer"]>) => (a === "correct" ? "✓ Correct" : (ANSWER_TEXT[a] ?? a));
 
 const RetryNote = ({ right }: { right?: boolean }) => <div className={`retry-note rise ${right ? "right" : ""}`}>Model is busy, trying again…</div>;
 
@@ -222,16 +215,8 @@ export function Turn({ t }: { t: TurnView }) {
     <div className={`turn ${liftedOnMount ? "send-lift" : "rise"} ${thinking ? "open" : ""}`} data-turn={t.turn}>
       <div className="turn-num">{t.text === null ? "" : t.turn}</div>
       <div className="q-row">
-        <div className={`q-bubble ${t.kind === "guess" ? "guess" : ""} ${t.text === null ? "wait" : ""}`}>
-          {t.text === null ? (
-            <Dots />
-          ) : t.kind === "guess" && !t.verbatim ? (
-            <>
-              Is it <b>{t.text}</b>?
-            </>
-          ) : (
-            t.text
-          )}
+        <div className={t.text === null ? "q-bubble wait" : "q-bubble"}>
+          {t.text === null ? <Dots /> : t.kind === "guess" && !t.verbatim ? `Is it ${t.text}?` : t.text}
         </div>
         {t.thinking && (
           <button className={`think-btn ${think ? "on" : ""}`} data-think={t.turn} onClick={() => setThink(!think)} aria-label="Guesser's thinking" title="Guesser's thinking">

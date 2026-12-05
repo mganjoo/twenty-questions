@@ -202,10 +202,20 @@ describe("liveTurns", () => {
   });
 });
 
+describe("turnViews wrong guesses", () => {
+  it("maps wrong AI guesses to answer 'no' and winning guesses to 'correct'", () => {
+    expect(turnViews([q(1), g(2, false), g(3, true)]).map((t) => [t.turn, t.kind, t.text, t.answer])).toEqual([
+      [1, "question", "Q1?", "yes"],
+      [2, "guess", "G2", "no"],
+      [3, "guess", "G3", "correct"],
+    ]);
+  });
+});
+
 describe("stripCells", () => {
-  it("marks used, wrong, correct and the current turn", () => {
+  it("marks used (including wrong guesses), correct and the current turn", () => {
     const cells = stripCells(turnViews([q(1), g(2, false), q(3, "no")]), false);
-    expect(cells.slice(0, 5)).toEqual(["used", "miss", "used", "now", "empty"]);
+    expect(cells.slice(0, 5)).toEqual(["used", "used", "used", "now", "empty"]);
     expect(cells).toHaveLength(20);
     const won = stripCells(turnViews([q(1), g(2, true)]), true);
     expect(won.slice(0, 3)).toEqual(["used", "hit", "empty"]);
@@ -220,12 +230,13 @@ describe("stripCells", () => {
 
 describe("statusText", () => {
   const turns = turnViews([q(1), g(2, false), q(3)]);
-  it("counts what's left and the wrong guesses", () => {
+  it("counts what's left without a wrong-guess counter", () => {
     expect(statusText(headStatus(turnViews([q(1)]), null))).toBe("19 left of 20");
-    expect(statusText(headStatus(turns, null))).toBe("17 left of 20 · ✗ 1 wrong");
+    expect(statusText(headStatus(turns, null))).toBe("17 left of 20");
   });
-  it("says how it ended", () => {
+  it("says how it ended without a wrong-guess counter", () => {
     expect(statusText(headStatus(turnViews([q(1)]), result("won", 20)))).toBe("✓ Got it in 20");
+    expect(statusText(headStatus(turns, result("won", 4)))).toBe("✓ Got it in 4");
     expect(statusText(headStatus(turns, result("lost", 20)))).toBe("Stumped");
     expect(statusText(headStatus(turns, { outcome: "forfeit", reason: "gave up", turnsUsed: 3, guesser: "human" } as GameResult))).toBe("3 asked");
   });
@@ -264,7 +275,7 @@ describe("a finished game opened from its link", () => {
       { turn: 3, kind: "guess", text: "Eiffel Tower", answer: "correct" },
     ]);
     expect(recapView(s)).toBe("Europe first paid off.");
-    expect(headStatus(liveTurns(s, true), s.result)).toEqual({ kind: "won", turns: 3, wrong: 0 });
+    expect(headStatus(liveTurns(s, true), s.result)).toEqual({ kind: "won", turns: 3 });
   });
 
   it("masks finished human and AI Auto games as 'auto' while keeping concrete models for non-Auto games", () => {

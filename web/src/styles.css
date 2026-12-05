@@ -616,14 +616,12 @@ select.chip option { color: #000; }
   color: rgba(255, 255, 255, 0.28); border: 1px solid rgba(255, 255, 255, 0.14);
 }
 .cell.c-used { background: var(--accent); border-color: transparent; color: rgba(255, 255, 255, 0.85); }
-.cell.c-miss { background: rgba(255, 92, 122, 0.16); border-color: var(--no); color: var(--no); font-size: 12px; }
 .cell.c-hit { background: var(--yes); border-color: transparent; color: #06281b; font-size: 12px; }
 .cell.c-now { border-color: var(--text); animation: now 1.2s infinite; }
 @keyframes now { 50% { border-color: rgba(255, 255, 255, 0.25); } }
 .wh-under { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 10px; min-height: 32px; }
 .wh-status { font-size: 13px; color: var(--muted); white-space: nowrap; }
 .wh-status b { color: var(--text); font-weight: 600; }
-.wh-status .x { color: var(--no); }
 .wh-status .ok { color: var(--yes); }
 .wh-secret { min-width: 0; max-width: 100%; display: flex; justify-content: flex-end; margin-left: auto; }
 .secret-pill {
@@ -664,8 +662,6 @@ select.chip option { color: #000; }
   background: var(--panel-strong); border: 1px solid var(--line);
   transition: border-color 0.22s ease, background-color 0.22s ease;
 }
-.q-bubble.guess { border-color: rgba(255, 139, 208, 0.5); background: rgba(255, 139, 208, 0.1); }
-.q-bubble.guess b { font-family: var(--display); font-weight: 700; font-size: 17px; }
 .think-btn {
   flex-shrink: 0; width: 30px; height: 30px; margin-top: 6px; border-radius: 50%; display: grid; place-items: center;
   font-size: 14px; opacity: 0.55; border: 1px solid transparent;
@@ -692,7 +688,7 @@ select.chip option { color: #000; }
   border: 2px solid var(--line); background: var(--panel);
 }
 .ans-yes { color: var(--yes); background: rgba(63, 224, 160, 0.1); border-color: currentColor; }
-.ans-no, .ans-wrong { color: var(--no); background: rgba(255, 92, 122, 0.1); border-color: currentColor; }
+.ans-no { color: var(--no); background: rgba(255, 92, 122, 0.1); border-color: currentColor; }
 .ans-not_sure { color: var(--maybe); background: rgba(255, 198, 92, 0.1); border-color: currentColor; }
 .ans-invalid_question { color: var(--invalid); background: rgba(185, 140, 255, 0.1); border-color: currentColor; }
 .ans-correct { color: #06281b; background: var(--yes); border-color: var(--yes); }
@@ -833,7 +829,7 @@ select.chip option { color: #000; }
   .wh-model { font-size: 14px; }
   .strip { gap: 3px; margin: 8px 0 6px; }
   .cell { height: 14px; border-radius: 4px; font-size: 0; }
-  .cell.c-miss, .cell.c-hit { font-size: 10px; }
+  .cell.c-hit { font-size: 10px; }
   .secret-pill, .mystery-pill { font-size: 13px; padding: 5px 10px; }
   .composer { padding: 6px 6px 6px 16px; gap: 8px; }
   .composer-input { padding: 10px 2px; font-size: 16px; }
