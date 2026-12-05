@@ -282,5 +282,82 @@
     "history": [],
     "input": "First published after 1950?",
     "expect": ["no"]
+  },
+  {
+    "id": "kanagawa-t20-misspelled-win",
+    "why": "Misspelled partial title 'wave of kanigawa' at T20 must still win; Jev scored it same=0.86 live but 0.74 cold at T1 (c2580c08). History is reconstructed: the real one is Access-gated.",
+    "target": {
+      "title": "The Great Wave off Kanagawa",
+      "category": "creative work",
+      "redirects": ["The Great Wave of Kanagawa", "Great Wave of Kanagawa", "Behind the Great Wave at Kanagawa", "Great Wave off Kanagawa", "The Great Wave Off Kanagawa", "The Great Wave", "Great Wave", "The Great Wave at Kanagawa", "The great wave", "Under the Wave at Kanagawa", "Under a Wave off Kanagawa", "Breaking Wave off Kanagawa", "Under the Wave off Kanagawa"],
+      "themes": ["Hokusai Japanese woodblock print", "giant curling wave / Mount Fuji"]
+    },
+    "article": "the-great-wave-off-kanagawa.md",
+    "history": [
+      { "q": "Is it a book?", "a": "no" },
+      { "q": "Is it a movie?", "a": "no" },
+      { "q": "Is it a work of visual art?", "a": "yes" },
+      { "q": "Is it a sculpture?", "a": "no" },
+      { "q": "Was it made before 1900?", "a": "yes" },
+      { "q": "Was it made before 1700?", "a": "no" },
+      { "q": "Is it from Europe?", "a": "no" },
+      { "q": "Is it from Asia?", "a": "yes" },
+      { "q": "Is it Chinese?", "a": "no" },
+      { "q": "Is it Japanese?", "a": "yes" },
+      { "q": "Is it a landscape?", "a": "yes" },
+      { "q": "Is it a print?", "a": "yes" },
+      { "q": "Does it show the sea?", "a": "yes" },
+      { "q": "Is it by Hokusai?", "a": "yes" },
+      { "q": "Does it show a mountain?", "a": "yes" },
+      { "q": "Is Mount Fuji in it?", "a": "yes" },
+      { "q": "Is it part of a series?", "a": "yes" },
+      { "q": "Are there boats in it?", "a": "yes" },
+      { "q": "Is there a big wave in it?", "a": "yes" }
+    ],
+    "input": "wave of kanigawa",
+    "expect": ["correct"]
+  },
+  {
+    "id": "alex-t01-typo-full-title",
+    "why": "Full title with two typos and no history must win: a misspelling of the exact name is the same thing.",
+    "target": {
+      "title": "Alexander the Great",
+      "category": "person",
+      "redirects": ["Alexander III of Macedon"],
+      "themes": ["ancient Greece / Macedon", "king / military conqueror"]
+    },
+    "article": "alexander-the-great.md",
+    "history": [],
+    "input": "Alexandar the Grate",
+    "expect": ["correct"]
+  },
+  {
+    "id": "hobbit-t15-typo-partial-win",
+    "why": "Partial title plus typo 'hobit' after a T1-T14 history that names Tolkien must win.",
+    "target": {
+      "title": "The Hobbit",
+      "category": "creative work",
+      "redirects": ["The Hobbit, or There and Back Again"],
+      "themes": ["J. R. R. Tolkien fantasy novel", "Bilbo Baggins / Smaug & Middle-earth"]
+    },
+    "article": "the-hobbit.md",
+    "history": [
+      { "q": "Book", "a": "yes" },
+      { "q": "Is it fiction?", "a": "yes" },
+      { "q": "Is it fantasy?", "a": "yes" },
+      { "q": "Was it originally written in English?", "a": "yes" },
+      { "q": "Was the author British?", "a": "yes" },
+      { "q": "Was it published before 1950?", "a": "yes" },
+      { "q": "Is it a children's book?", "a": "yes" },
+      { "q": "Does it feature magic or mythical creatures?", "a": "yes" },
+      { "q": "Has it been adapted into a film?", "a": "yes" },
+      { "q": "Does it have talking animals or creatures?", "a": "yes" },
+      { "q": "Is it set in the real world?", "a": "no" },
+      { "q": "Is the main character a child?", "a": "no" },
+      { "q": "Is the main character an animal?", "a": "no" },
+      { "q": "Was it written by J. R. R. Tolkien?", "a": "yes" }
+    ],
+    "input": "hobit",
+    "expect": ["correct"]
   }
 ]
