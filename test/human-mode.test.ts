@@ -1,10 +1,9 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { Sealer } from "../src/auth/seal";
-import { type ChatClient, KeyError, type Message } from "../src/engine/chat";
+import { type ChatClient, type Message } from "../src/engine/chat";
 import type { JevClient } from "../src/engine/jev";
-import { ANSWERER_TIERS, AUTO_ANSWERER, FREE_PAIR, MODELS } from "../src/engine/models";
+import { ANSWERER_TIERS, AUTO_ANSWERER } from "../src/engine/models";
 import { CATEGORIES, type GameResult } from "../src/engine/types";
 import { Caps } from "../src/relay/caps";
 import { handleApi, type RelayDeps } from "../src/relay/handler";
@@ -28,8 +27,6 @@ class MemoryStore implements RunnerStore {
     return new Map(entries) as Map<string, T>;
   }
 }
-
-const PAID_MODEL = MODELS.find((m) => m.id !== FREE_PAIR.answerer)!.id;
 
 const EIFFEL_TARGET: HumanTarget = {
   title: "Eiffel Tower",
@@ -98,8 +95,6 @@ function harness(opts: {
   jev?: JevClient;
   pickTargets?: RelayDeps["pickTargets"];
   caps?: Caps;
-  sealer?: Sealer;
-  connectEnabled?: boolean;
   rehydrateEachTurn?: boolean;
 } = {}) {
   const caps = opts.caps ?? new Caps();
@@ -107,7 +102,6 @@ function harness(opts: {
   const archive = new D1Archive(db, "test");
   const stores = new Map<string, MemoryStore>();
   const runs = new Map<string, GameRun>();
-  const seenKeys: Array<string | undefined> = [];
 
   const chat: ChatClient = opts.chat ?? {
     async chat() {
@@ -147,31 +141,25 @@ function harness(opts: {
     return run;
   };
 
-  const depsFor = (config: GameConfig, key?: string): RunDeps | null => {
-    seenKeys.push(key);
-    if (config.payer.kind === "user" && !key) return null;
-    return {
-      chat,
-      jev,
-      budget: config.payer.kind === "free" ? caps : undefined,
-      callsPerSide: 45,
-      recap: false,
-    };
-  };
+  const depsFor = (): RunDeps => ({
+    chat,
+    jev,
+    budget: caps,
+    callsPerSide: 45,
+    recap: false,
+  });
 
   const deps: RelayDeps = {
     caps,
     jev,
     fetch: wikipedia,
-    auth: opts.sealer ? { sealer: opts.sealer } : undefined,
-    connectEnabled: opts.connectEnabled,
     pickTargets: opts.pickTargets ?? (() => [EIFFEL_TARGET]),
     feedback: {
       source: async (id) => (await runFor(id).reportSource()) ?? (await archive.reportSource(id)),
       add: (r) => archive.addFeedback(r),
     },
     games: {
-      start: async (config) => {
+      start: async (config: GameConfig) => {
         await runFor(config.id).init(config);
       },
       resume: async () => "not_paused",
@@ -179,9 +167,9 @@ function harness(opts: {
         const after = Number(req.headers.get("Last-Event-ID") ?? -1);
         return (await runFor(id).stream(after)) ?? new Response("not found", { status: 404 });
       },
-      access: async (id, owner, playToken) => runFor(id).access(owner, playToken),
+      access: async (id, playToken) => runFor(id).access(playToken),
       finished: async (id) => archive.result(id),
-      turn: async (id, input, key) => runFor(id).playTurn(input, (cfg) => depsFor(cfg, key)),
+      turn: async (id, input) => runFor(id).playTurn(input, depsFor),
       giveUp: async (id, playToken) => runFor(id).giveUp(playToken),
     },
   };
@@ -200,7 +188,7 @@ function harness(opts: {
       deps,
     );
 
-  return { req, caps, archive, runs, stores, seenKeys };
+  return { req, caps, archive, runs, stores };
 }
 
 describe("HUMAN_POOL", () => {
@@ -284,12 +272,12 @@ describe("You vs AI backend", () => {
 
     // Owner sees canPlay: true without title or themes; other viewer sees canPlay: false without title or themes
     const ownerView = await (await h.req("GET", `/api/games/${id}`, undefined, cookie)).json();
-    expect(ownerView).toEqual({ status: "live", resume: "yes", mode: "human", canPlay: true });
+    expect(ownerView).toEqual({ status: "live", mode: "human", canPlay: true });
     expect(JSON.stringify(ownerView)).not.toContain("Eiffel");
     expect(JSON.stringify(ownerView)).not.toContain("wrought-iron");
 
     const otherView = await (await h.req("GET", `/api/games/${id}`)).json();
-    expect(otherView).toEqual({ status: "live", resume: "yes", mode: "human", canPlay: false });
+    expect(otherView).toEqual({ status: "live", mode: "human", canPlay: false });
     expect(JSON.stringify(otherView)).not.toContain("Eiffel");
     expect(JSON.stringify(otherView)).not.toContain("wrought-iron");
 
@@ -558,55 +546,6 @@ describe("You vs AI backend", () => {
     expect(await h.archive.result(id)).toMatchObject({ outcome: "forfeit", target: { title: "Eiffel Tower" } });
   });
 
-  it("gates paid answerer behind OpenRouter session and recovers from missing/failing key mid-game without losing progress", async () => {
-    const sealer = await Sealer.from("test-secret-that-is-longer-than-32-characters!");
-    const sessionToken = await sealer.seal({ k: "sk-user-key", kexp: Date.now() + 60_000, o: "owner_hash", u: 1 }, "session", Date.now() + 60_000);
-    const sessionCookie = `__Host-tq_session=${sessionToken}`;
-
-    let failKey = false;
-    const h = harness({
-      sealer,
-      rehydrateEachTurn: true,
-      chat: {
-        async chat() {
-          if (failKey) throw new KeyError("key_out_of_credit");
-          return {
-            message: { role: "assistant", content: "Yes\nTrue [L1]." },
-            finishReason: "stop",
-            usage: { calls: 1, promptTokens: 50, completionTokens: 5, cachedTokens: 0, cost: 0.001 },
-          };
-        },
-      },
-    });
-
-    // Without session -> 402 needs_key for paid answerer
-    const blocked = await h.req("POST", "/api/games", { mode: "human", category: "place", answerer: PAID_MODEL });
-    expect(blocked.status).toBe(402);
-
-    // With session -> starts paid human game
-    const started = await h.req("POST", "/api/games", { mode: "human", category: "place", answerer: PAID_MODEL }, sessionCookie);
-    expect(started.status).toBe(200);
-    const playCookie = cookiePair(started.headers.get("Set-Cookie"));
-    const { id } = (await started.json()) as { id: string };
-
-    // Missing session cookie on turn -> 401 needs_key, game stays alive
-    const noSession = await h.req("POST", `/api/games/${id}/turn`, { text: "Is it old?" }, playCookie);
-    expect(noSession.status).toBe(401);
-    expect(await noSession.json()).toMatchObject({ error: "needs_key" });
-
-    // Out-of-credit key -> 402 key_out_of_credit, game stays alive
-    failKey = true;
-    const broke = await h.req("POST", `/api/games/${id}/turn`, { text: "Is it old?" }, `${playCookie}; ${sessionCookie}`);
-    expect(broke.status).toBe(402);
-    expect(await broke.json()).toMatchObject({ error: "key_out_of_credit" });
-
-    // Reconnected / working key -> turn 1 succeeds cleanly without losing the game
-    failKey = false;
-    const ok = await h.req("POST", `/api/games/${id}/turn`, { text: "Is it old?" }, `${playCookie}; ${sessionCookie}`);
-    expect(ok.status).toBe(200);
-    expect((await ok.json()).event).toMatchObject({ turn: 1, answer: "yes" });
-  });
-
   it("records error reports on live and finished human games without leaking the secret", async () => {
     const h = harness();
     const startRes = await h.req("POST", "/api/games", { mode: "human", category: "place" });
@@ -666,18 +605,12 @@ describe("You vs AI backend", () => {
     expect(await h.archive.feedback(id)).toHaveLength(4);
   });
 
-  it("rolls human Auto from Haiku ($3) to Hydrogen ($2) to 429, masks live StartEvent, keeps real model in D1/debug, and gates concrete models when Connect is enabled", async () => {
-    const sealer = await Sealer.from("test-secret-that-is-longer-than-32-characters!");
-    const sessionToken = await sealer.seal({ k: "sk-user-key", kexp: Date.now() + 60_000, o: "owner_hash", u: 1 }, "session", Date.now() + 60_000);
-    const sessionCookie = `__Host-tq_session=${sessionToken}`;
-
+  it("rolls human Auto from Haiku ($3) to Hydrogen ($2) to 429, masks live StartEvent, ignores client model overrides, and keeps real model in D1/debug", async () => {
     const seenModels: string[] = [];
     let callCost = 0.01;
     const caps = new Caps();
     const h = harness({
       caps,
-      sealer,
-      connectEnabled: true,
       rehydrateEachTurn: true,
       chat: {
         async chat(req) {
@@ -691,17 +624,8 @@ describe("You vs AI backend", () => {
       },
     });
 
-    // Without session (Connect enabled): any concrete model (including Haiku and Hydrogen) -> 402 needs_key
-    for (const model of ["anthropic/claude-haiku-5.5", "google/gemini-4-hydrogen", PAID_MODEL]) {
-      const blocked = await h.req("POST", "/api/games", { mode: "human", category: "place", answerer: model });
-      expect(blocked.status, model).toBe(402);
-      expect(await blocked.json()).toMatchObject({ error: "needs_key" });
-    }
-    // Unknown answerer -> 400 bad_model
-    expect((await h.req("POST", "/api/games", { mode: "human", category: "place", answerer: "unknown/model" })).status).toBe(400);
-
-    // Tier 1: free Auto starts on Haiku ($3/day)
-    const g1Res = await h.req("POST", "/api/games", { mode: "human", category: "place", answerer: AUTO_ANSWERER });
+    // Tier 1: starts on Haiku ($3/day) and ignores any stale client-supplied model override
+    const g1Res = await h.req("POST", "/api/games", { mode: "human", category: "place", answerer: "openai/gpt-5.6-sol" });
     expect(g1Res.status).toBe(200);
     const g1Cookie = cookiePair(g1Res.headers.get("Set-Cookie"));
     const { id: g1Id } = (await g1Res.json()) as { id: string };
@@ -769,73 +693,6 @@ describe("You vs AI backend", () => {
     expect(g2Debug?.game.answerer).toBe("google/gemini-4-hydrogen");
     expect(g2Debug?.result.answerer).toBe("google/gemini-4-hydrogen");
     expect(g2Debug?.result.answererAuto).toBe(true);
-
-    // Connected user leaving "auto" runs on primary answerer tier (Haiku) on their own key even when site caps are exhausted
-    callCost = 0.01;
-    const uAutoRes = await h.req("POST", "/api/games", { mode: "human", category: "place" }, sessionCookie);
-    expect(uAutoRes.status).toBe(200);
-    const uAutoCookie = cookiePair(uAutoRes.headers.get("Set-Cookie"));
-    const { id: uAutoId } = (await uAutoRes.json()) as { id: string };
-    expect((await h.req("POST", `/api/games/${uAutoId}/turn`, { text: "Is it famous?" }, `${uAutoCookie}; ${sessionCookie}`)).status).toBe(200);
-    expect(seenModels.at(-1)).toBe(ANSWERER_TIERS[0]);
-    const uAutoSseRes = await h.req("GET", `/api/games/${uAutoId}/events`);
-    const uAutoReader = uAutoSseRes.body!.getReader();
-    const uAutoChunk = await uAutoReader.read();
-    await uAutoReader.cancel();
-    expect(parseSse(new TextDecoder().decode(uAutoChunk.value))[0]).toMatchObject({ type: "start", answerer: AUTO_ANSWERER });
-    const uAutoEnd = await h.req("POST", `/api/games/${uAutoId}/give-up`, undefined, uAutoCookie);
-    const uAutoResult = ((await uAutoEnd.json()) as { result: GameResult }).result;
-    expect(uAutoResult.answerer).toBe(ANSWERER_TIERS[0]);
-    expect(uAutoResult.answererAuto).toBe(true);
-
-    // Connected user picking a concrete model gets that concrete model with answererAuto unset/false
-    const uConcreteRes = await h.req("POST", "/api/games", { mode: "human", category: "place", answerer: PAID_MODEL }, sessionCookie);
-    expect(uConcreteRes.status).toBe(200);
-    const uConcreteCookie = cookiePair(uConcreteRes.headers.get("Set-Cookie"));
-    const { id: uConcreteId } = (await uConcreteRes.json()) as { id: string };
-    const uConcreteSseRes = await h.req("GET", `/api/games/${uConcreteId}/events`);
-    const uConcreteReader = uConcreteSseRes.body!.getReader();
-    const uConcreteChunk = await uConcreteReader.read();
-    await uConcreteReader.cancel();
-    expect(parseSse(new TextDecoder().decode(uConcreteChunk.value))[0]).toMatchObject({ type: "start", answerer: PAID_MODEL });
-    const uConcreteEnd = await h.req("POST", `/api/games/${uConcreteId}/give-up`, undefined, uConcreteCookie);
-    const uConcreteResult = ((await uConcreteEnd.json()) as { result: GameResult }).result;
-    expect(uConcreteResult.answerer).toBe(PAID_MODEL);
-    expect(uConcreteResult.answererAuto).toBeUndefined();
-  });
-
-  it("ignores client model overrides and user sessions in human mode when Connect is disabled", async () => {
-    const sealer = await Sealer.from("test-secret-that-is-longer-than-32-characters!");
-    const sessionToken = await sealer.seal({ k: "sk-user-key", kexp: Date.now() + 60_000, o: "owner_hash", u: 1 }, "session", Date.now() + 60_000);
-    const sessionCookie = `__Host-tq_session=${sessionToken}`;
-
-    const seenModels: string[] = [];
-    const h = harness({
-      sealer,
-      connectEnabled: false,
-      chat: {
-        async chat(req) {
-          seenModels.push(req.model);
-          return {
-            message: { role: "assistant", content: "Yes\nThe Eiffel Tower is in Paris [L1]." },
-            finishReason: "stop",
-            usage: { calls: 1, promptTokens: 100, completionTokens: 10, cachedTokens: 0, cost: 0.01 },
-          };
-        },
-      },
-    });
-
-    // Stale client passing a concrete paid model + session cookie still plays on free Auto (Haiku)
-    const res = await h.req("POST", "/api/games", { mode: "human", category: "place", answerer: PAID_MODEL }, sessionCookie);
-    expect(res.status).toBe(200);
-    const cookie = cookiePair(res.headers.get("Set-Cookie"));
-    const { id } = (await res.json()) as { id: string };
-    expect((await h.req("POST", `/api/games/${id}/turn`, { text: "Is it in Europe?" }, `${cookie}; ${sessionCookie}`)).status).toBe(200);
-    expect(seenModels).toEqual([ANSWERER_TIERS[0]]);
-    // User's key was never passed to depsFor; game billed against site's free caps
-    expect(h.seenKeys).toEqual([undefined]);
-    expect(h.caps.status("1.2.3.4").humanGamesLeft).toBe(19);
-    expect(h.caps.snapshot().spentByModel?.[ANSWERER_TIERS[0]]).toBeCloseTo(0.01, 6);
   });
 });
 

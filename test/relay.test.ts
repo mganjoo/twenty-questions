@@ -158,7 +158,7 @@ describe("SplitCaps", () => {
   it("stores each visitor bucket in its own row and wipes cleanly on day rollover", async () => {
     let now = Date.UTC(2026, 10, 27, 23);
     const kv = new MemoryKV();
-    const caps = new SplitCaps(kv, { ...limits, gamesPerOwner: 2, statsCallsPerVisitor: 2 }, () => now);
+    const caps = new SplitCaps(kv, { ...limits, statsCallsPerVisitor: 2 }, () => now);
 
     // Distinct IPv6 /64 prefixes write separate tiny hashed rows rather than one growing blob
     for (let i = 0; i < 5; i++) {
@@ -175,10 +175,7 @@ describe("SplitCaps", () => {
     expect(await caps.useJudge("2001:db8:0:0::aaa")).toBe(false);
     expect([...kv.data.keys()].filter((k) => k.startsWith("v:"))).toHaveLength(5);
 
-    // Owner and stats caps
-    expect(await caps.claimUserGame("owner1")).toBe(true);
-    expect(await caps.claimUserGame("owner1")).toBe(true);
-    expect(await caps.claimUserGame("owner1")).toBe(false);
+    // Stats caps
     expect(await caps.useStats("1.2.3.4")).toBe(true);
     expect(await caps.useStats("1.2.3.4")).toBe(true);
     expect(await caps.useStats("1.2.3.4")).toBe(false);
@@ -197,13 +194,12 @@ describe("SplitCaps", () => {
   it("never writes raw IPv4 or IPv6 addresses to CapsKV, preserves /64 and IPv4-mapped equivalence, and rotates hashes at UTC midnight", async () => {
     let now = Date.UTC(2026, 10, 27, 23);
     const kv = new MemoryKV();
-    const caps = new SplitCaps(kv, { ...limits, gamesPerVisitor: 2, gamesPerOwner: 2, statsCallsPerVisitor: 2 }, () => now);
+    const caps = new SplitCaps(kv, { ...limits, gamesPerVisitor: 2, statsCallsPerVisitor: 2 }, () => now);
 
     const ipv4 = "192.0.2.1";
     const ipv4Mapped = "::ffff:192.0.2.1";
     const ipv6a = "2001:0db8:85a3:0001:0000:8a2e:0370:7334";
     const ipv6b = "2001:db8:85a3:1::ffff";
-    const anonOwner = `anon:${visitorBucket("203.0.113.7")}`;
 
     // IPv4 and IPv4-mapped IPv6 share the exact same hashed key and counter within the day
     expect(await caps.claimGame(ipv4, "g1")).toEqual({ ok: true });
@@ -212,7 +208,7 @@ describe("SplitCaps", () => {
     expect(keysAfterIpv4[0]).toMatch(/^v:[0-9a-f]{32}$/);
 
     // Survives a cold DO restart with the same daily salt
-    const restarted = new SplitCaps(kv, { ...limits, gamesPerVisitor: 2, gamesPerOwner: 2, statsCallsPerVisitor: 2 }, () => now);
+    const restarted = new SplitCaps(kv, { ...limits, gamesPerVisitor: 2, statsCallsPerVisitor: 2 }, () => now);
     expect(await restarted.claimGame(ipv4Mapped, "g2")).toEqual({ ok: true });
     expect(await restarted.claimGame(ipv4, "g3")).toEqual({ error: "visitor_limit" });
     expect([...kv.data.keys()].filter((k) => k.startsWith("v:"))).toEqual(keysAfterIpv4);
@@ -227,15 +223,14 @@ describe("SplitCaps", () => {
     expect(await restarted.useJudge(ipv6a)).toBe(false);
     expect([...kv.data.keys()].filter((k) => k.startsWith("v:"))).toHaveLength(2);
 
-    // Report, stats, status, and anonymous owner caps all avoid writing raw IPs
+    // Report, stats, and status all avoid writing raw IPs
     expect(await restarted.useReport(ipv4)).toBe(true);
     expect(await restarted.useStats(ipv6b)).toBe(true);
     expect(await restarted.status(ipv4Mapped)).toMatchObject({ gamesLeft: 0 });
-    expect(await restarted.claimUserGame(anonOwner)).toBe(true);
 
     // No raw IPv4, IPv6, or /64 prefix appears anywhere in any key or value in CapsKV
     const dump = JSON.stringify([...kv.data.entries()]);
-    for (const forbidden of [ipv4, "192.0.2", "203.0.113.7", ipv6a, ipv6b, "2001:db8:85a3", "2001:0db8"]) {
+    for (const forbidden of [ipv4, "192.0.2", ipv6a, ipv6b, "2001:db8:85a3", "2001:0db8"]) {
       expect(dump).not.toContain(forbidden);
     }
 

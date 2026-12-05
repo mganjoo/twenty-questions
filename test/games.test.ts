@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { Sealer } from "../src/auth/seal";
 import type { JevClient } from "../src/engine/jev";
 import { emptyUsage } from "../src/engine/types";
-import { ANSWERER_TIERS, FREE_PAIR, GUESSER_TIERS } from "../src/engine/models";
+import { ANSWERER_TIERS, GUESSER_TIERS } from "../src/engine/models";
 import { Caps, DEFAULT_LIMITS } from "../src/relay/caps";
 import { handleApi, type RelayDeps } from "../src/relay/handler";
 import type { GameConfig } from "../src/server/runner";
@@ -48,7 +47,7 @@ function setup(caps = new Caps(), extra: Partial<RelayDeps> = {}) {
 }
 
 describe("POST /api/games", () => {
-  it("starts a free auto game from the server's own copy of the article and ignores client model overrides when Connect is off", async () => {
+  it("starts an auto game from the server's own copy of the article and ignores client model overrides", async () => {
     const { post, started, caps } = setup();
     const res = await post({
       title: "Eiffel Tower",
@@ -73,14 +72,13 @@ describe("POST /api/games", () => {
         answerer: ANSWERER_TIERS[0],
         guesserAuto: true,
         answererAuto: true,
-        payer: { kind: "free" },
       }),
     ]);
     expect(started[0]!.article).toContain("wrought-iron lattice tower");
     expect(caps.status("1.2.3.4").gamesLeft).toBe(19);
   });
 
-  it("rolls AI guesser and answerer independently as per-model budgets fill when Connect is off", async () => {
+  it("rolls AI guesser and answerer independently as per-model budgets fill", async () => {
     const caps = new Caps({ ...DEFAULT_LIMITS, gamesPerVisitor: 10 });
     const { post, started } = setup(caps);
 
@@ -135,21 +133,6 @@ describe("POST /api/games", () => {
     expect(caps.status("1.2.3.4").gamesLeft).toBe(0);
   });
 
-  it("when Connect is enabled, refuses any pair but the free one without a key, without using up a game", async () => {
-    const sealer = await Sealer.from("a".repeat(40));
-    const { post, started, caps } = setup(new Caps(), { auth: { sealer }, connectEnabled: true });
-    for (const pair of [
-      { guesser: "anthropic/claude-opus-5.5", answerer: FREE_PAIR.answerer },
-      { guesser: FREE_PAIR.guesser, answerer: "google/gemini-3.8-flash" },
-    ]) {
-      const res = await post({ title: "Eiffel Tower", ...pair });
-      expect(res.status).toBe(402);
-      expect(await res.json()).toMatchObject({ error: "needs_key" });
-    }
-    expect(started).toHaveLength(0);
-    expect(caps.status("1.2.3.4").gamesLeft).toBe(20);
-  });
-
   it("rejects non-mainspace Wikipedia pages and oversized articles without consuming a game", async () => {
     const { post, started, caps } = setup();
     expect((await post({ title: "User:Attacker/Sandbox" })).status).toBe(404);
@@ -192,20 +175,6 @@ describe("POST /api/games", () => {
     expect((await handleApi(new Request("https://x/api/stats?title=Eiffel%20Tower"), "1.2.3.4", deps)).status).toBe(200);
     expect((await handleApi(new Request("https://x/api/stats/site"), "1.2.3.4", deps)).status).toBe(200);
     expect((await handleApi(new Request("https://x/api/stats/site"), "1.2.3.4", deps)).status).toBe(429);
-  });
-
-  it("when Connect is enabled, refuses model ids that aren't in the list", async () => {
-    const sealer = await Sealer.from("a".repeat(40));
-    const { post, started } = setup(new Caps(), { auth: { sealer }, connectEnabled: true });
-    for (const pair of [
-      { guesser: "openai/gpt-4o", answerer: FREE_PAIR.answerer },
-      { guesser: FREE_PAIR.guesser, answerer: 7 },
-    ]) {
-      const res = await post({ title: "Eiffel Tower", ...pair });
-      expect(res.status).toBe(400);
-      expect(await res.json()).toMatchObject({ error: "bad_model" });
-    }
-    expect(started).toHaveLength(0);
   });
 });
 

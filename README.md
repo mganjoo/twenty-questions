@@ -55,7 +55,6 @@ Required: `OPENROUTER_API_KEY` and `JEV_API_KEY`, passed at deploy time (`pnpm r
 
 Optional, and left out of `cloudflare.config.ts` so deploys work without them:
 
-- `SESSION_SECRET` (at least 32 characters; `openssl rand -base64 48`) turns on OpenRouter sign-in. `SESSION_SECRET_PREVIOUS` is for rotation (see [OpenRouter sign-in](#openrouter-sign-in)).
 - `CF_ACCESS_TEAM`, `CF_ACCESS_AUD`, and optionally `CF_ACCESS_EMAILS`: Cloudflare Access JWT verification for `/api/debug/*` (see [Debug viewer (Cloudflare Access)](#debug-viewer-cloudflare-access)).
 - `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`: only if `FREE_ROUTES` sends free-tier models to a provider directly.
 
@@ -108,7 +107,15 @@ pnpm run deploy   # cf deploy --secrets-file <file with OPENROUTER_API_KEY and J
 
 Keys: see [Secrets](#secrets).
 
-Games run on the server. Players who connect OpenRouter play any pair of models directly through OpenRouter on their own key; everyone else gets a few games a day of the free pair on the site's keys, routed via `FREE_ROUTES` (`src/engine/models.ts`, defaulting to OpenRouter for everything).
+Games run on the server on the site's keys, auto-routed across per-model daily budgets via `FREE_ROUTES` (`src/engine/models.ts`, defaulting to OpenRouter for everything).
+
+Locally, you can run against a fake upstream (it fakes the models and Jev, so it costs nothing):
+
+```sh
+pnpm exec tsx test/fake-upstream-server.ts 5399
+TQ_DEV_UPSTREAM=http://localhost:5399 pnpm dev
+curl -X POST 'localhost:5399/control?down=4'   # simulate a model outage; see the file for more
+```
 
 ### Staging previews
 
@@ -119,33 +126,7 @@ git push -f origin HEAD:refs/heads/preview/<name>   # stage current HEAD
 git push origin --delete preview/<name>             # tear down preview
 ```
 
-Previews get isolated Durable Objects (via `ctx.exports`) and a separate D1 database (`twenty-questions-games-preview`) so staged games never touch production data. One-time Cloudflare setup: create `twenty-questions-games-preview` (`cf d1 create twenty-questions-games-preview`; `.github/workflows/preview.yml` looks up its ID by name at deploy time) and set the preview secrets (`OPENROUTER_API_KEY`, `JEV_API_KEY`, and optionally `SESSION_SECRET`) in **Previews Base** on the `twenty-questions` Worker.
-
-### OpenRouter sign-in
-
-"Connect OpenRouter" goes through the Worker (`src/auth/`): it asks OpenRouter for a key with a $2 limit and a 1-day expiry, rejects keys whose limit or expiry the player removed, and keeps the key only in an encrypted, HttpOnly cookie. Nothing is stored on our side and the browser never sees the key. If a key stops working mid-game, the game pauses for up to an hour; `POST /api/games/<id>/resume` carries on with the key in the current cookie.
-
-The cookie is sealed with `SESSION_SECRET`, a Worker secret of at least 32 characters ([Secrets](#cloudflare-worker-production)). Without it, sign-in is off (`/api/auth/*` answers 503) and the free tier works as before.
-
-To rotate: set `SESSION_SECRET_PREVIOUS` to the current value, then set a new `SESSION_SECRET`. Cookies sealed with either are accepted and new ones use the new secret. Delete `SESSION_SECRET_PREVIOUS` a day later, once every old cookie has expired.
-
-Locally, run the sign-in against a fake OpenRouter (it also fakes the models and Jev, so it costs nothing):
-
-```sh
-pnpm exec tsx test/fake-upstream-server.ts 5399
-TQ_DEV_UPSTREAM=http://localhost:5399 pnpm dev
-curl -X POST 'localhost:5399/control?status=out_of_credit'   # make keys fail mid-game; see the file for more
-```
-
-### Manual check
-
-Once per deploy that touches sign-in, on the live site:
-
-1. Pick a paid model, click Connect OpenRouter and approve. The button turns into "✓ OpenRouter". Reload: it stays connected.
-2. Play one game to the end.
-3. On openrouter.ai/settings/keys, the new "20 Questions" key shows a $2 limit and expires in a day.
-4. Click "✓ OpenRouter" to sign out. Home shows Connect again. (Signing out only drops the cookie; OpenRouter has no way to revoke the key, so it lives until its limit or expiry. Delete it on openrouter.ai if you want it gone now.)
-5. Connect again, but remove the limit on the consent screen. Home shows "Needs a spending limit and expiry" and stays disconnected.
+Previews get isolated Durable Objects (via `ctx.exports`) and a separate D1 database (`twenty-questions-games-preview`) so staged games never touch production data. One-time Cloudflare setup: create `twenty-questions-games-preview` (`cf d1 create twenty-questions-games-preview`; `.github/workflows/preview.yml` looks up its ID by name at deploy time) and set the preview secrets (`OPENROUTER_API_KEY`, `JEV_API_KEY`) in **Previews Base** on the `twenty-questions` Worker.
 
 ### Game data
 

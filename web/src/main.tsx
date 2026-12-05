@@ -1,9 +1,8 @@
-import { StrictMode, useEffect, useRef, useState } from "react";
+import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AnimatePresence, motion } from "motion/react";
 import "./styles.css";
-import { initAuth } from "./lib/auth";
-import { here, navigate } from "./lib/nav";
+import { here } from "./lib/nav";
 import { Link, SiteFooter, Sky } from "./ui";
 import { Leaderboard } from "./screens/Leaderboard";
 import { Replay } from "./screens/Replay";
@@ -24,24 +23,11 @@ function useRoute() {
 
 function App() {
   const route = useRoute();
-  useEffect(() => {
-    initAuth();
-  }, []);
-
-  // Back from reconnecting to carry on a paused game ("/game/<id>?resume=1"): remember it, then tidy the URL.
-  const back = useRef<string | null>(null);
-  if (back.current === null) back.current = new URLSearchParams(location.search).has("resume") ? location.pathname : "";
-  useEffect(() => {
-    const q = new URLSearchParams(location.search);
-    if (!q.has("resume")) return;
-    q.delete("resume");
-    navigate(location.pathname + (q.size ? `?${q}` : ""), { replace: true });
-  }, []);
 
   // Home keeps its picks in the query string ("/?c=place&q=…").
   const path = route.split("?")[0]!;
   let screen = <Play route={route} />;
-  if (path.startsWith("/game/")) screen = <Game id={path.slice("/game/".length)} back={back.current === path} />;
+  if (path.startsWith("/game/")) screen = <Game id={path.slice("/game/".length)} />;
   else if (path === "/leaderboard") screen = <Leaderboard />;
   else if (path === "/stats") screen = <Stats />;
   else if (path === "/debug" || path.startsWith("/debug/")) screen = <Debug path={route.slice("/debug/".length)} />;

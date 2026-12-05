@@ -32,40 +32,20 @@ export const isLocal = (url: string) => {
 export const devUpstream = (env: { DEV_UPSTREAM?: string }) =>
   env.DEV_UPSTREAM && isLocal(env.DEV_UPSTREAM) ? env.DEV_UPSTREAM.replace(/\/+$/, "") : undefined;
 
-export const openrouterBase = (env: { DEV_UPSTREAM?: string }) => {
-  const dev = devUpstream(env);
-  return dev ? `${dev}/openrouter` : undefined;
-};
-
 export const jevFor = (env: { JEV_API_KEY: string; DEV_UPSTREAM?: string }, fetchFn?: typeof fetch) => {
   const dev = devUpstream(env);
   return new TypeSafeJev(env.JEV_API_KEY, fetchFn, dev ? `${dev}/jev` : undefined);
 };
 
-// Which key pays for a game's model calls: the site's keys for free games
-// (routed via FREE_ROUTES and charged to the daily budget), or the player's own
-// OpenRouter key (always directly to OpenRouter). Null when the player's key
-// should be there but isn't (the object was restarted and lost it).
+// Builds the model clients and budget tracker for a game using the site's keys
+// (routed via FREE_ROUTES and charged to the daily per-model budgets).
 export function depsFor(
   env: WorkerDepsEnv,
   config: GameConfig,
-  userKey: string | undefined,
   opts: { routes?: RouteTable; fetch?: typeof fetch } = {},
-): RunDeps | null {
+): RunDeps {
   const dev = devUpstream(env);
   const isHuman = config.mode === "human";
-  if (config.payer.kind === "user") {
-    if (!userKey) return null;
-    const chat = new OpenRouterClient({
-      apiKey: userKey,
-      baseUrl: openrouterBase(env),
-      headers: { "X-Title": "Twenty Questions" },
-      // Ride out a provider blip; past this the game pauses with a Retry.
-      patienceMs: 120_000,
-      fetch: opts.fetch,
-    });
-    return { chat, jev: jevFor(env, opts.fetch), budget: undefined, callsPerSide: DEFAULT_LIMITS.callsPerGame, recap: !isHuman };
-  }
 
   const clients: Partial<Record<Provider, ChatClient>> = {};
   if (env.OPENROUTER_API_KEY) {

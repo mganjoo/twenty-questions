@@ -1,15 +1,16 @@
-import { AUTO_ANSWERER, AUTO_MODEL, BENCH_MODEL_NAMES, MODELS } from "../../../src/engine/models";
+import { useSyncExternalStore } from "react";
+import { AUTO_MODEL, BENCH_MODEL_NAMES, MODELS } from "../../../src/engine/models";
 import type { Category } from "../../../src/engine/types";
 import type { SiteStats, StumpedGame } from "../../../src/server/archive";
 import type { FreeStatus } from "./picker";
 
 export type { ModelStats, SiteStats, StumpedGame } from "../../../src/server/archive";
-export { AUTO_ANSWERER, AUTO_MODEL, FREE_PAIR, MODELS, isFreePair, isModel, type Pair } from "../../../src/engine/models";
+export { AUTO_MODEL, MODELS } from "../../../src/engine/models";
 
 export const modelName = (id: string) =>
   id === "human"
     ? "You"
-    : id === AUTO_ANSWERER
+    : id === AUTO_MODEL
       ? "Auto"
       : (MODELS.find((m) => m.id === id)?.name ??
         (Object.hasOwn(BENCH_MODEL_NAMES, id) ? BENCH_MODEL_NAMES[id]! : id.split("/").pop()!));
@@ -17,12 +18,32 @@ export const modelName = (id: string) =>
 export async function freeStatus(): Promise<FreeStatus> {
   try {
     const r = await fetch("/api/free/status");
-    if (r.ok) {
-      const data = (await r.json()) as FreeStatus;
-      return { ...data, connectEnabled: Boolean(data.connectEnabled) };
-    }
+    if (r.ok) return (await r.json()) as FreeStatus;
   } catch {}
-  return { connectEnabled: false, available: false, gamesLeft: 0, humanAvailable: false, humanGamesLeft: 0 };
+  return { available: false, gamesLeft: 0, humanAvailable: false, humanGamesLeft: 0 };
+}
+
+let freeState: FreeStatus | null = null;
+let freeInFlight: Promise<FreeStatus> | null = null;
+const freeListeners = new Set<() => void>();
+const notifyFree = () => freeListeners.forEach((l) => l());
+const subscribeFree = (l: () => void) => (freeListeners.add(l), () => freeListeners.delete(l));
+
+export const useFreeStatus = () => useSyncExternalStore(subscribeFree, () => freeState);
+
+export function refreshFreeStatus(): Promise<FreeStatus> {
+  if (!freeInFlight) {
+    freeInFlight = freeStatus()
+      .then((next) => {
+        freeState = next;
+        notifyFree();
+        return next;
+      })
+      .finally(() => {
+        freeInFlight = null;
+      });
+  }
+  return freeInFlight;
 }
 
 async function post<T>(path: string, body: unknown): Promise<T> {

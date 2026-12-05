@@ -1,17 +1,14 @@
 // Serves FakeUpstream for local dev:
 //   pnpm exec tsx test/fake-upstream-server.ts 5399
 //   TQ_DEV_UPSTREAM=http://localhost:5399 pnpm dev
-// Then "Connect OpenRouter" signs in at once with a fake key. To change what
-// happens next:
-//   POST /control?status=invalid|out_of_credit|ok   every issued key starts failing (or works again)
-//   POST /control?next=no_limit|no_expiry|ok        terms of the next sign-in's key
+// Controls:
 //   POST /control?questions=<n>                     questions before the guesser guesses
 //   POST /control?delay=<ms>                        slow each chat reply down, to watch a game play
 //   POST /control?down=<n>                          chat calls answer 503 from the nth one after this on; 0 brings them back
 //   POST /control?jev=down|up                       Jev answers 500, so a guess ends the game in an error
 //   POST /control?broke=<model>[,<model>]           OpenRouter calls for these models answer 402 (empty = none)
 import { createServer } from "node:http";
-import { FakeUpstream, type KeyStatus } from "./fake-upstream";
+import { FakeUpstream } from "./fake-upstream";
 
 const port = Number(process.argv[2] ?? 5399);
 const fake = new FakeUpstream();
@@ -26,10 +23,6 @@ createServer(async (req, res) => {
   const chunks: Buffer[] = [];
   for await (const c of req) chunks.push(c as Buffer);
   if (url.pathname === "/control") {
-    const status = url.searchParams.get("status");
-    if (status) fake.setStatus(status as KeyStatus);
-    const next = url.searchParams.get("next");
-    if (next) fake.next = next === "no_limit" ? { limit: null } : next === "no_expiry" ? { expiresAt: null } : {};
     const q = url.searchParams.get("questions");
     if (q) fake.questions = Number(q);
     const d = url.searchParams.get("delay");

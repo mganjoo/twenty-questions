@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { Sealer } from "../src/auth/seal";
 import { handleApi, type CapsApi, type GamesApi, type RelayDeps } from "../src/relay/handler";
 import { Caps, type CapsKV, SplitCaps } from "../src/relay/caps";
 import { type GameConfig, GameRun } from "../src/server/runner";
@@ -27,11 +26,10 @@ function setup(caps: CapsApi = new Caps(), extra: Partial<RelayDeps> = {}) {
 }
 
 describe("handleApi", () => {
-  it("reports connectEnabled and free games left for AI and human modes across tier rollover", async () => {
+  it("reports free games left for AI and human modes across tier rollover", async () => {
     const caps = new Caps();
     const call = setup(caps);
     expect(await (await call("/api/free/status")).json()).toEqual({
-      connectEnabled: false,
       available: true,
       gamesLeft: 20,
       humanAvailable: true,
@@ -41,7 +39,6 @@ describe("handleApi", () => {
     // Exhausting Hydrogen ($2) rolls AI guesser to Opus ($2) while answerer stays on Haiku ($3).
     caps.addCost(2, "google/gemini-4-hydrogen");
     expect(await (await call("/api/free/status")).json()).toEqual({
-      connectEnabled: false,
       available: true,
       gamesLeft: 20,
       humanAvailable: true,
@@ -51,34 +48,11 @@ describe("handleApi", () => {
     // Exhausting Haiku ($3) as well leaves no answerer tier -> closes both AI and Me modes even though Opus has $2.
     caps.addCost(3, "anthropic/claude-haiku-5.5");
     expect(await (await call("/api/free/status")).json()).toEqual({
-      connectEnabled: false,
       available: false,
       gamesLeft: 0,
       humanAvailable: false,
       humanGamesLeft: 0,
     });
-
-    // With Connect enabled (auth present), connectEnabled is true.
-    const sealer = await Sealer.from("a".repeat(40));
-    const callConnected = setup(new Caps(), { auth: { sealer }, connectEnabled: true });
-    expect(await (await callConnected("/api/free/status")).json()).toEqual({
-      connectEnabled: true,
-      available: true,
-      gamesLeft: 20,
-      humanAvailable: true,
-      humanGamesLeft: 20,
-    });
-  });
-
-  it("rejects auto as a model in AI mode when Connect is enabled", async () => {
-    const sealer = await Sealer.from("a".repeat(40));
-    const call = setup(new Caps(), { auth: { sealer }, connectEnabled: true });
-    const r1 = await call("/api/games", { title: "Paris", reveal: true, answerer: "auto" });
-    expect(r1.status).toBe(400);
-    expect(await r1.json()).toMatchObject({ error: "bad_model" });
-    const r2 = await call("/api/games", { title: "Paris", reveal: true, guesser: "auto" });
-    expect(r2.status).toBe(400);
-    expect(await r2.json()).toMatchObject({ error: "bad_model" });
   });
 
   it("classifies through Jev", async () => {
@@ -86,18 +60,47 @@ describe("handleApi", () => {
     expect(await (await call("/api/classify", { title: "Paris", summary: "City" })).json()).toMatchObject({ category: "place" });
   });
 
-  it("no longer serves the browser-side game routes", async () => {
+  it("no longer serves removed browser-side or OpenRouter OAuth routes", async () => {
     const call = setup();
-    for (const path of ["/api/free/start", "/api/free/chat/completions", "/api/validate", "/api/judge"]) {
-      expect((await call(path, {})).status).toBe(404);
+    for (const path of ["/api/free/start", "/api/free/chat/completions", "/api/validate", "/api/judge", "/api/auth/signout"]) {
+      expect((await call(path, {})).status, path).toBe(404);
     }
+    expect((await call("/api/auth/start")).status).toBe(405);
+    expect((await call("/api/auth/me")).status).toBe(405);
   });
 
-  it("rejects malformed bodies and unknown routes", async () => {
+  it("rejects malformed or non-object bodies, cross-origin POSTs, and unknown routes", async () => {
     const call = setup();
     const bad = await handleApi(new Request("https://x/api/classify", { method: "POST", headers: { Origin: "https://x" }, body: "{nope" }), "v", { caps: new Caps(), games, jev });
     expect(bad.status).toBe(400);
+    for (const body of [null, [1], "x"]) {
+      expect((await call("/api/games", body)).status).toBe(400);
+    }
     expect((await call("/api/whatever", {})).status).toBe(404);
+
+    // CSRF: state-changing requests must come from the same origin.
+    const id = "0b8a3c52-1f2e-4c8b-9a0d-2e5f6a7b8c9d";
+    for (const origin of ["https://evil.example", null]) {
+      for (const path of ["/api/games", `/api/games/${id}/resume`, "/api/classify", "/api/feedback"]) {
+        const headers = new Headers();
+        if (origin) headers.set("Origin", origin);
+        const res = await handleApi(new Request(`https://x${path}`, { method: "POST", headers, body: "{}" }), "1.2.3.4", { caps: new Caps(), games, jev });
+        expect(res.status, `${path} from ${origin}`).toBe(403);
+      }
+    }
+  });
+
+  it("resumes a paused game without a session", async () => {
+    const id = "7c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f";
+    const resumed: string[] = [];
+    const call = setup(new Caps(), {
+      games: {
+        ...games,
+        resume: async (gid) => (resumed.push(gid), "ok"),
+      },
+    });
+    expect((await call(`/api/games/${id}/resume`, {})).status).toBe(200);
+    expect(resumed).toEqual([id]);
   });
 
   it("never persists raw IPv4 or IPv6 strings in CapsKV or GameRunner RunnerStore for free AI and human games", async () => {
@@ -144,11 +147,8 @@ describe("handleApi", () => {
 
     for (const id of [aiId, humanId]) {
       const store = stores.get(id)!;
-      const cfg = await store.get<GameConfig>("config");
-      expect(cfg?.payer).toEqual({ kind: "free" });
-      expect("visitor" in (cfg?.payer ?? {})).toBe(false);
       const runnerDump = JSON.stringify([...store.data.entries()]);
-      for (const forbidden of [ipv4, ipv6, "2001:db8:abcd", '"visitor"']) {
+      for (const forbidden of [ipv4, ipv6, "2001:db8:abcd", '"visitor"', '"payer"']) {
         expect(runnerDump).not.toContain(forbidden);
       }
     }

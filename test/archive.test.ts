@@ -27,7 +27,6 @@ const config: GameConfig = {
   revealCategory: false,
   guesser: "google/gemini-4-hydrogen",
   answerer: "google/gemini-3.8-flash",
-  payer: { kind: "free" },
 };
 
 const ask = (q: string) => reply(null, [toolCall("ask_question", { question: q })]);
@@ -93,14 +92,8 @@ describe("saving finished games", () => {
     const store = new MemoryStore();
     await new GameRun(store).init(config);
     await store.put("status", "running");
-    await new GameRun(store, new D1Archive(db, "v")).run(() => null);
+    await new GameRun(store, new D1Archive(db, "v")).run(() => ({ chat: new ScriptedClient([]), jev, callsPerSide: 45 }));
     expect(db.rows().map((r) => [r.outcome, JSON.parse(r.result_json).reason])).toEqual([["error", "interrupted"]]);
-  });
-
-  it("marks games on the player's own key as not free", async () => {
-    const { db } = await play([guess("Eiffel Tower")], { c: { ...config, payer: { kind: "user", owner: "owner-hash" } } });
-    expect(db.rows().map((r) => r.free)).toEqual([0]);
-    expect(JSON.stringify(db.rows())).not.toContain("owner-hash");
   });
 
   it("stores nothing that identifies the player", async () => {
@@ -435,14 +428,14 @@ describe("a game's page", () => {
         start: async () => {},
         resume: async () => "not_paused",
         events: async () => new Response(""),
-        access: async (id, owner) => (runs[id] ? runs[id].access(owner) : null),
+        access: async (id, playToken) => (runs[id] ? runs[id].access(playToken) : null),
         finished: (id) => archive.result(id),
       },
     });
 
   it("serves a finished game whole from the archive, without its transcript or who played it", async () => {
     const db = new LocalD1();
-    const c: GameConfig = { ...config, id: "0f1e2d3c-aaaa-bbbb-cccc-000000000002", payer: { kind: "user", owner: "owner-hash-123" } };
+    const c: GameConfig = { ...config, id: "0f1e2d3c-aaaa-bbbb-cccc-000000000002" };
     const { run } = await play([ask("Is it in Europe?"), yes(), guess("the Eiffel Tower")], { c, db });
     expect(db.transcripts()).toHaveLength(1);
     const res = await view(new D1Archive(db, "v"), c.id);
@@ -450,7 +443,7 @@ describe("a game's page", () => {
     const text = await res.text();
     expect(JSON.parse(text)).toEqual({ status: "finished", result: await run.result() });
     expect(Object.keys(JSON.parse(text))).toEqual(["status", "result"]);
-    for (const leak of ["owner-hash-123", VISITOR, "transcript", "payer", "grep", "wrought-iron"]) expect(text).not.toContain(leak);
+    for (const leak of [VISITOR, "transcript", "payer", "grep", "wrought-iron"]) expect(text).not.toContain(leak);
   });
 
   it("points a game still in its runner at the live stream", async () => {
@@ -458,7 +451,7 @@ describe("a game's page", () => {
     const id = "0f1e2d3c-aaaa-bbbb-cccc-000000000003";
     await run.init({ ...config, id });
     const res = await view(new D1Archive(new LocalD1(), "v"), id, { [id]: run });
-    expect(await res.json()).toEqual({ status: "live", resume: "yes" });
+    expect(await res.json()).toEqual({ status: "live" });
   });
 
   it("says not found for a malformed id or one that never existed", async () => {
@@ -471,17 +464,11 @@ describe("a game's page", () => {
   });
 });
 
-describe("who may carry a game on", () => {
-  it("is anyone for a free game, and only its owner for a player's", async () => {
+describe("live game access", () => {
+  it("returns metadata for live games and null for unknown ones", async () => {
     const free = new GameRun(new MemoryStore());
     await free.init(config);
-    expect(await free.access()).toEqual({ mine: true });
-    expect(await free.access("someone")).toEqual({ mine: true });
-    const paid = new GameRun(new MemoryStore());
-    await paid.init({ ...config, payer: { kind: "user", owner: "o1" } });
-    expect(await paid.access("o1")).toEqual({ mine: true });
-    expect(await paid.access("o2")).toEqual({ mine: false });
-    expect(await paid.access()).toEqual({ mine: false });
-    expect(await new GameRun(new MemoryStore()).access("o1")).toBeNull();
+    expect(await free.access()).toEqual({});
+    expect(await new GameRun(new MemoryStore()).access()).toBeNull();
   });
 });

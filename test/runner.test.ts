@@ -31,7 +31,6 @@ const config: GameConfig = {
   revealCategory: true,
   guesser: "google/gemini-4-hydrogen",
   answerer: "google/gemini-3.8-flash",
-  payer: { kind: "free" },
 };
 
 const ask = (q: string) => reply(null, [toolCall("ask_question", { question: q })]);
@@ -194,10 +193,9 @@ describe("GameRun", () => {
     await run.init(config);
     await run.run(() => ({ chat: new ScriptedClient([guess("Eiffel Tower")]), jev, callsPerSide: 45 }));
 
-    const storedConfig = await store.get<GameConfig>("config");
-    expect(storedConfig?.payer).toEqual({ kind: "free" });
-    expect("visitor" in (storedConfig?.payer ?? {})).toBe(false);
-    expect(JSON.stringify([...store.data.entries()])).not.toContain('"visitor"');
+    const dump = JSON.stringify([...store.data.entries()]);
+    expect(dump).not.toContain('"visitor"');
+    expect(dump).not.toContain('"payer"');
   });
 
   it("masks StartEvent and lets already-started AI and human Auto games finish after tier budgets fill while billing per-model spend", async () => {
@@ -274,7 +272,6 @@ describe("GameRun", () => {
       answererAuto: true,
       mode: "human",
       playTokenHash: await hashPlayToken(token),
-      payer: { kind: "free" },
     });
 
     const humanJev: JevClient = {

@@ -26,7 +26,6 @@ const config: GameConfig = {
   revealCategory: true,
   guesser: "google/gemini-4-hydrogen",
   answerer: "google/gemini-3.8-flash",
-  payer: { kind: "free" },
 };
 
 const ask = (q: string) => reply(null, [toolCall("ask_question", { question: q })]);

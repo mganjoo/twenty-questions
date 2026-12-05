@@ -57,11 +57,9 @@ export interface RetryingEvent {
   seconds: number;
 }
 
-// The game stopped and can carry on: the player's key is invalid or expired,
-// or out of credit, or a model stayed unavailable through all its retries
-// (free games too). `POST /api/games/<id>/resume` carries on from `turn`
-// within an hour, with the key in the current cookie on a player's game.
-export type PauseReason = "key_invalid" | "key_out_of_credit" | "model_unavailable";
+// The game stopped and can carry on: a model stayed unavailable through all its
+// retries. `POST /api/games/<id>/resume` carries on from `turn` within an hour.
+export type PauseReason = "model_unavailable";
 export interface PausedEvent {
   type: "paused";
   reason: PauseReason;
@@ -80,13 +78,10 @@ export type StartGameRequest =
       mode?: "ai";
       title: string;
       reveal: boolean;
-      guesser?: string;
-      answerer?: string;
     }
   | {
       mode: "human";
       category: Category;
-      answerer?: string;
     };
 
 export type StartGameResponse = { id: string } | { error: string; message: string };
@@ -104,12 +99,9 @@ export type HumanTurnResponse =
 export type GiveUpResponse = { result: GameResult } | { error: string; message: string };
 
 // GET /api/games/<id>: what a game's page shows. A finished game comes whole
-// from the archive. Otherwise the page follows `/events`; `resume` says what
-// this viewer may do if it pauses: carry it on ("yes": a free game, or the
-// owner's), nothing ("no": someone else's session), or only connect, since a
-// viewer with no session may be the owner whose key ran out ("connect").
+// from the archive. Otherwise the page follows `/events`.
 // For live human games, `mode: "human"` and `canPlay` say whether this browser
 // holds the game's play cookie.
 export type GameView =
   | { status: "finished"; result: GameResult }
-  | { status: "live"; resume: "yes" | "no" | "connect"; mode?: GameMode; canPlay?: boolean };
+  | { status: "live"; mode?: GameMode; canPlay?: boolean };

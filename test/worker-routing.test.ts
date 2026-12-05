@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { OpenRouterClient } from "../src/engine/openrouter";
 import { RoutingChatClient } from "../src/engine/router";
 import { gameCost } from "../src/engine/scoring";
 import { Caps } from "../src/relay/caps";
@@ -18,7 +17,6 @@ const baseConfig: GameConfig = {
   revealCategory: true,
   guesser: "google/gemini-4-hydrogen",
   answerer: "google/gemini-3.8-flash",
-  payer: { kind: "free" },
 };
 
 function makeEnv(caps: Caps, overrides: Partial<WorkerDepsEnv> = {}): WorkerDepsEnv {
@@ -35,43 +33,6 @@ function makeEnv(caps: Caps, overrides: Partial<WorkerDepsEnv> = {}): WorkerDeps
 }
 
 describe("Worker depsFor routing", () => {
-  it("routes user-key games strictly to OpenRouter with userKey, never touching RoutingChatClient or site keys", async () => {
-    const fake = new FakeUpstream();
-    const userKey = "sk-or-v1-fake-user-1";
-    fake.keys.set(userKey, { status: "ok", limit: 2, expiresAt: null, userId: "u1" });
-    const caps = new Caps();
-    const env = makeEnv(caps);
-    const config: GameConfig = {
-      ...baseConfig,
-      guesser: "openai/gpt-5.6-sol",
-      answerer: "anthropic/claude-opus-5.5",
-      payer: { kind: "user", owner: "owner-1" },
-    };
-
-    expect(depsFor(env, config, undefined, { fetch: fake.fetch })).toBeNull();
-
-    const deps = depsFor(env, config, userKey, {
-      // Even if free routes point directly to OpenAI, Anthropic, and Google, user games ignore them.
-      routes: { openai: "openai", anthropic: "anthropic", google: "google", "*": "openrouter" },
-      fetch: fake.fetch,
-    })!;
-    expect(deps.chat).toBeInstanceOf(OpenRouterClient);
-    expect(deps.budget).toBeUndefined();
-
-    const run = new GameRun(new MemoryStore());
-    await run.init(config);
-    await run.run(() => deps);
-
-    const result = (await run.result())!;
-    expect(result).toMatchObject({ outcome: "won", turnsUsed: 4 });
-    expect(fake.chatKeys.length).toBeGreaterThan(0);
-    expect(fake.chatKeys.every((k) => k === userKey)).toBe(true);
-    expect(fake.openaiKeys).toEqual([]);
-    expect(fake.anthropicKeys).toEqual([]);
-    expect(fake.googleKeys).toEqual([]);
-    expect(caps.snapshot().spent).toBe(0);
-  });
-
   it("routes free-tier games through RoutingChatClient and supports direct OpenAI with Caps billing", async () => {
     const fake = new FakeUpstream();
     const caps = new Caps();
@@ -80,13 +41,12 @@ describe("Worker depsFor routing", () => {
       ...baseConfig,
       guesser: "openai/gpt-5.6-sol",
       answerer: "google/gemini-3.8-flash",
-      payer: { kind: "free" },
     };
 
-    const deps = depsFor(env, config, undefined, {
+    const deps = depsFor(env, config, {
       routes: { openai: "openai", "*": "openrouter" },
       fetch: fake.fetch,
-    })!;
+    });
     expect(deps.chat).toBeInstanceOf(RoutingChatClient);
     expect(deps.budget).toBe(caps);
 
@@ -119,13 +79,12 @@ describe("Worker depsFor routing", () => {
       ...baseConfig,
       guesser: "anthropic/claude-opus-5.5",
       answerer: "google/gemini-3.8-flash",
-      payer: { kind: "free" },
     };
 
-    const deps = depsFor(env, config, undefined, {
+    const deps = depsFor(env, config, {
       routes: { anthropic: "anthropic", "*": "openrouter" },
       fetch: fake.fetch,
-    })!;
+    });
     const run = new GameRun(new MemoryStore());
     await run.init(config);
     await run.run(() => deps);
@@ -148,10 +107,10 @@ describe("Worker depsFor routing", () => {
     const caps = new Caps();
     const env = makeEnv(caps);
 
-    const deps = depsFor(env, baseConfig, undefined, {
+    const deps = depsFor(env, baseConfig, {
       routes: { google: "google", "*": "openrouter" },
       fetch: fake.fetch,
-    })!;
+    });
     const run = new GameRun(new MemoryStore());
     await run.init(baseConfig);
     await run.run(() => deps);
@@ -181,20 +140,19 @@ describe("Worker depsFor routing", () => {
       ...baseConfig,
       guesser: "openai/gpt-5.6-sol",
       answerer: "google/gemini-3.8-flash",
-      payer: { kind: "free" },
     };
     const envNoOpenAI = makeEnv(caps, { OPENAI_API_KEY: undefined });
     expect(() =>
-      depsFor(envNoOpenAI, config, undefined, { routes: { openai: "openai", "*": "openrouter" } }),
+      depsFor(envNoOpenAI, config, { routes: { openai: "openai", "*": "openrouter" } }),
     ).toThrow(/routed to "openai", but no "openai" client is configured/);
 
     const envNoGoogle = makeEnv(caps, { GEMINI_API_KEY: undefined });
     expect(() =>
-      depsFor(envNoGoogle, baseConfig, undefined, { routes: { google: "google", "*": "openrouter" } }),
+      depsFor(envNoGoogle, baseConfig, { routes: { google: "google", "*": "openrouter" } }),
     ).toThrow(/routed to "google", but no "google" client is configured/);
 
     const envNoOpenRouter = makeEnv(caps, { OPENROUTER_API_KEY: undefined });
-    expect(() => depsFor(envNoOpenRouter, baseConfig, undefined)).toThrow(
+    expect(() => depsFor(envNoOpenRouter, baseConfig)).toThrow(
       /routed to "openrouter", but no "openrouter" client is configured/,
     );
   });
@@ -203,7 +161,7 @@ describe("Worker depsFor routing", () => {
     const fake = new FakeUpstream();
     const caps = new Caps();
     const env = makeEnv(caps);
-    const deps = depsFor(env, baseConfig, undefined, { fetch: fake.fetch })!;
+    const deps = depsFor(env, baseConfig, { fetch: fake.fetch });
     expect(deps.chat).toBeInstanceOf(RoutingChatClient);
 
     const run = new GameRun(new MemoryStore());
@@ -227,21 +185,19 @@ describe("Worker depsFor routing", () => {
       });
     }) as typeof fetch;
     const remoteEnv = makeEnv(caps, { DEV_UPSTREAM: "https://evil.example" });
-    const remoteDeps = depsFor(remoteEnv, baseConfig, undefined, { fetch: probeFetch })!;
+    const remoteDeps = depsFor(remoteEnv, baseConfig, { fetch: probeFetch });
     await remoteDeps.chat.chat({ model: baseConfig.guesser, messages: [{ role: "user", content: "hi" }] });
     expect(seenUrls).toEqual(["https://openrouter.ai/api/v1/chat/completions"]);
   });
 
-  it("offers free games only fallback models this deploy can route to, and none to user-key games", () => {
+  it("offers only fallback models this deploy can route to", () => {
     const caps = new Caps();
     const env = makeEnv(caps, { OPENROUTER_API_KEY: undefined, GEMINI_API_KEY: undefined });
     const config: GameConfig = { ...baseConfig, guesser: "anthropic/claude-opus-5.5", answerer: "anthropic/claude-haiku-5.5" };
-    const deps = depsFor(env, config, undefined, { routes: { anthropic: "anthropic", google: "google" } })!;
+    const deps = depsFor(env, config, { routes: { anthropic: "anthropic", google: "google" } });
     expect(deps.fallback).toEqual({
       guesser: ["anthropic/claude-opus-5.5", "anthropic/claude-haiku-5.5"],
       answerer: ["anthropic/claude-haiku-5.5"],
     });
-    const user = depsFor(env, { ...config, payer: { kind: "user", owner: "o" } }, "sk-or-v1-x")!;
-    expect(user.fallback).toBeUndefined();
   });
 });

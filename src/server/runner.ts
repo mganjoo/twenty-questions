@@ -3,7 +3,7 @@ import { type PlayState, play } from "../engine/game";
 import { type GuesserSnapshot, LlmGuesser, handoffBrief } from "../engine/guesser";
 import type { JevClient } from "../engine/jev";
 import { JevJudge, evaluateHumanTurn } from "../engine/judge";
-import { type ChatClient, type ChatRequest, InfraError, KeyError, type Message, type RetryInfo, UnavailableError } from "../engine/chat";
+import { type ChatClient, type ChatRequest, InfraError, type Message, type RetryInfo, UnavailableError } from "../engine/chat";
 import { AUTO_MODEL } from "../engine/models";
 import { wantsRecap, writeRecap } from "../engine/recap";
 import { MAX_TURNS } from "../engine/rules";
@@ -51,11 +51,6 @@ export interface GameConfig {
   themes?: string[];
   // SHA-256 hash of the per-game `tq_human` cookie token, for human games.
   playTokenHash?: string;
-  // Who pays for the model calls: the site's key (capped) or the player's own
-  // OpenRouter key. The player's key is never part of the config; the Durable
-  // Object holds it in memory while the game plays.
-  // `owner` is a hash of the player's OpenRouter user id, so only they can resume it.
-  payer: { kind: "free" } | { kind: "user"; owner: string };
 }
 
 export interface Budget {
@@ -94,13 +89,12 @@ export interface RunnerStore {
   list<T>(prefix: string): Promise<Map<string, T>>;
 }
 
-// pending → running → done, or running → paused (the player's key stopped
-// working, or a model stayed unavailable) → resuming (the player asked to carry
-// on, with a new or topped-up key on their own games) → running.
+// pending → running → done, or running → paused (a model stayed unavailable)
+// → resuming (a viewer asked to carry on) → running.
 // Human-guesser games stay in `human` until won, out of turns, or given up.
 type Status = "pending" | "running" | "paused" | "resuming" | "human" | "done";
 
-// Everything needed to carry on a paused game, minus the key.
+// Everything needed to carry on a paused game.
 interface Paused {
   at: number;
   problem: PauseReason;
@@ -137,9 +131,6 @@ export type TurnErrorCode =
   | "forbidden"
   | "finished"
   | "busy"
-  | "needs_key"
-  | "key_invalid"
-  | "key_out_of_credit"
   | "budget"
   | "unavailable"
   | "error";
@@ -223,13 +214,10 @@ const meteredJev = (jev: JevClient, budget?: Budget): JevClient => ({
   },
 });
 
-// Why a game stops to wait instead of ending, if it does. Free games run on the
-// site's key, so only a model outage pauses them. A run that hit the game
-// timeout (usually retries eating the clock) pauses as an outage too.
-function pauseReason(config: GameConfig, e: unknown, timedOut = false): PauseReason | null {
-  if (e instanceof UnavailableError) return "model_unavailable";
-  if (e instanceof KeyError && config.payer.kind === "user") return e.problem;
-  if (timedOut) return "model_unavailable";
+// Why a game stops to wait instead of ending, if it does: a model stayed
+// unavailable through its retries, or the run hit the game timeout.
+function pauseReason(e: unknown, timedOut = false): PauseReason | null {
+  if (e instanceof UnavailableError || timedOut) return "model_unavailable";
   return null;
 }
 
@@ -336,9 +324,8 @@ export class GameRun {
   // Plays the game until it ends or pauses. Called from the Durable Object's
   // alarm, so it runs whether or not anyone is watching. If a previous attempt
   // died midway (the isolate was restarted), the game can't be picked up, so it
-  // ends as an error. `depsFor` returns null when the player's key is gone from
-  // memory. Returns when to be called again, if ever.
-  async run(depsFor: (config: GameConfig) => RunDeps | null, now = Date.now): Promise<number | undefined> {
+  // ends as an error. Returns when to be called again, if ever.
+  async run(depsFor: (config: GameConfig) => RunDeps, now = Date.now): Promise<number | undefined> {
     if (this.running) return;
     this.running = true;
     let release: (() => Awaitable<void>) | undefined;
@@ -353,17 +340,12 @@ export class GameRun {
         if (now() - paused!.at < PAUSE_MS) return paused!.at + PAUSE_MS;
         return void (await this.finish(config, this.abandoned(config, "paused too long", paused), undefined, savedTranscript(config, paused!)));
       }
-      let deps: RunDeps | null;
+      let deps: RunDeps;
       try {
         deps = depsFor(config);
       } catch (e) {
         await this.finish(config, this.abandoned(config, (e as Error).message, paused), undefined, paused ? savedTranscript(config, paused) : undefined);
         return;
-      }
-      if (!deps) {
-        if (status === "pending") return void (await this.finish(config, this.abandoned(config, "interrupted")));
-        await this.store.put("status", "paused" satisfies Status);
-        return paused!.at + PAUSE_MS;
       }
       release = deps.budget?.releaseGame ? () => deps.budget!.releaseGame!(config.id) : undefined;
       await this.store.put("status", "running" satisfies Status);
@@ -378,7 +360,7 @@ export class GameRun {
         };
         await this.finish(config, result, session.recap, session.transcript());
       } catch (e) {
-        const reason = pauseReason(config, e, session.timedOut());
+        const reason = pauseReason(e, session.timedOut());
         if (!reason) {
           await this.finish(config, this.abandoned(config, `unexpected: ${(e as Error).stack ?? e}`, session.saved()), undefined, session.transcript());
           return;
@@ -406,18 +388,16 @@ export class GameRun {
   }
 
   // Upstream error text (account details, provider bodies, stack traces) stays out
-  // of the public result and D1 for every payer: only the first clause is kept.
+  // of the public result and D1: only the first clause is kept.
   private redact(_config: GameConfig, r: GameResult): GameResult {
     if (!r.reason) return r;
     return { ...r, reason: r.reason.split(/[:(\n]/)[0]!.trim().slice(0, 80) };
   }
 
-  // Asks a paused game to carry on. The caller then runs it, with a key for a
-  // player's game. A free game has no key to guard, so anyone with its page can.
-  async resume(owner: string | undefined, now = Date.now): Promise<"ok" | "not_paused" | "expired" | "forbidden"> {
+  // Asks a paused game to carry on. Anyone with its page can retry it.
+  async resume(now = Date.now): Promise<"ok" | "not_paused" | "expired"> {
     if ((await this.store.get<Status>("status")) !== "paused") return "not_paused";
     const config = (await this.store.get<GameConfig>("config"))!;
-    if (config.payer.kind === "user" && config.payer.owner !== owner) return "forbidden";
     const paused = (await this.store.get<Paused>("paused"))!;
     if (now() - paused.at >= PAUSE_MS) {
       await this.load();
@@ -543,7 +523,7 @@ export class GameRun {
           revealCategory: config.revealCategory,
           onEvent: (e) => this.emit(e),
           usage: () => ({ guesser: gf.current.usage, answerer: af.current.usage, judge: judge.usage }),
-          pauseOn: (e) => pauseReason(config, e, signal.aborted) !== null,
+          pauseOn: (e) => pauseReason(e, signal.aborted) !== null,
           from: from?.play,
           onCheckpoint: (p) => {
             checkpoint = { play: p, guesser: gf.current.snapshot(), answerer: af.current.snapshot(), judge: structuredClone(judge.usage), ...models() };
@@ -578,7 +558,7 @@ export class GameRun {
 
   // Plays a single turn of an interactive human-guesser game. Serialized per
   // game; never leaks secret-bearing fields on live events or responses.
-  async playTurn(input: HumanTurnInput, depsFor: (config: GameConfig) => RunDeps | null, now = Date.now): Promise<TurnResult> {
+  async playTurn(input: HumanTurnInput, depsFor: (config: GameConfig) => RunDeps, now = Date.now): Promise<TurnResult> {
     const config = await this.store.get<GameConfig>("config");
     if (!config) return { ok: false, code: "not_found", message: "Game not found." };
     if (config.mode !== "human") return { ok: false, code: "not_human", message: "That game isn't interactive." };
@@ -587,13 +567,12 @@ export class GameRun {
     if (status === "done") return { ok: false, code: "finished", message: "That game is already over." };
     if (this.turnInFlight) return { ok: false, code: "busy", message: "Wait for the answer first." };
 
-    let deps: RunDeps | null;
+    let deps: RunDeps;
     try {
       deps = depsFor(config);
     } catch (e) {
       return { ok: false, code: "error", message: (e as Error).message || "Couldn't answer right now." };
     }
-    if (!deps) return { ok: false, code: "needs_key", message: "Connect OpenRouter to keep playing." };
 
     this.turnInFlight = true;
     try {
@@ -711,13 +690,6 @@ export class GameRun {
       this.writes = [];
       return { ok: true, event: liveEvent };
     } catch (e) {
-      if (e instanceof KeyError && config.payer.kind === "user") {
-        return {
-          ok: false,
-          code: e.problem,
-          message: e.problem === "key_out_of_credit" ? "Your key is out of credit. Connect again for a new one." : "Your key has expired. Connect OpenRouter to keep playing.",
-        };
-      }
       if (e instanceof FailoverExhaustedError) {
         console.error("human turn: no answerer left", { game: config.id, error: (e.last as Error)?.message });
         return { ok: false, code: "unavailable", message: "Couldn't get an answer right now." };
@@ -780,18 +752,16 @@ export class GameRun {
     }
   }
 
-  // Whether `owner` (unset: no session) could carry the game on: anyone can a
-  // free game. Null if there's no such game. Never says who the owner is.
-  async access(owner?: string, playToken?: string): Promise<{ mine: boolean; mode?: GameMode; canPlay?: boolean } | null> {
+  // Live game metadata for GET /api/games/<id>. Null if there's no such game.
+  async access(playToken?: string): Promise<{ mode?: GameMode; canPlay?: boolean } | null> {
     const config = await this.store.get<GameConfig>("config");
     if (!config) return null;
-    const mine = config.payer.kind === "free" || (!!owner && config.payer.owner === owner);
     if (config.mode === "human") {
       const status = await this.store.get<Status>("status");
       const canPlay = status !== "done" && (await this.verifyPlayToken(config, playToken));
-      return { mine, mode: "human", canPlay };
+      return { mode: "human", canPlay };
     }
-    return { mine };
+    return {};
   }
 
   // The game so far, live, paused or done, for a viewer's report. Null if there's no such game.

@@ -16,10 +16,10 @@ function deferred<T>() {
 describe("Composer", () => {
   it("keeps the input enabled with the exact same placeholder while sending, and disables only the send button", () => {
     const idleHtml = renderToStaticMarkup(
-      createElement(Composer, { id: "g1", sending: false, error: null, onSend: async () => true }),
+      createElement(Composer, { sending: false, error: null, onSend: async () => true }),
     );
     const sendingHtml = renderToStaticMarkup(
-      createElement(Composer, { id: "g1", sending: true, error: null, onSend: async () => true }),
+      createElement(Composer, { sending: true, error: null, onSend: async () => true }),
     );
 
     const idleInput = idleHtml.match(/<input\b[^>]*>/)?.[0] ?? "";

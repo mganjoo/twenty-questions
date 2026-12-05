@@ -77,7 +77,7 @@ describe("WatchHeader & EndCard model masking", () => {
     expect(endHtml).not.toContain("Auto");
   });
 
-  it("preserves role + concrete model names when unmasked (connectEnabled / benchmark replay)", () => {
+  it("preserves role + concrete model names when unmasked (benchmark replay)", () => {
     const labels = watchLabels({
       guesser: "google/gemini-4-hydrogen",
       answerer: "anthropic/claude-haiku-5.5",

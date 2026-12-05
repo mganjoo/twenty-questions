@@ -1,4 +1,4 @@
-import { AUTO_MODEL, type Pair } from "../../../src/engine/models";
+import { AUTO_MODEL } from "../../../src/engine/models";
 import { stripCites } from "../../../src/engine/notes";
 import type { GameView, GiveUpResponse, HumanTurnResponse, PausedEvent, RetryingEvent, StartEvent, StartGameResponse, StreamEvent, ThinkingEvent } from "../../../src/server/events";
 import type { Category, GameEvent, GameResult, GuessEvent, QuestionEvent } from "../../../src/engine/types";
@@ -193,9 +193,8 @@ export interface WatchLabels {
 
 /**
  * Header labels and EndCard recap heading for Watch and Replay.
- * For auto/masked games or when OpenRouter Connect is off (`hideModels`), never show
- * concrete model names or "Auto": Me mode shows You / AI; AI mode shows Guesser / Answerer
- * and "Guesser looks back".
+ * For auto/masked games (`hideModels`), never show concrete model names or "Auto":
+ * Me mode shows You / AI; AI mode shows Guesser / Answerer and "Guesser looks back".
  */
 export function watchLabels(opts: {
   guesser?: string;
@@ -266,9 +265,9 @@ export async function fetchGame(id: string): Promise<GameView | null | { message
   return { message: "Couldn't load the game. Try again." };
 }
 
-export async function startGame(title: string, reveal: boolean, pair: Pair): Promise<{ id: string } | { message: string }> {
+export async function startGame(title: string, reveal: boolean): Promise<{ id: string } | { message: string }> {
   try {
-    const r = await fetch("/api/games", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title, reveal, ...pair }) });
+    const r = await fetch("/api/games", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title, reveal }) });
     const body = (await r.json().catch(() => null)) as StartGameResponse | null;
     if (body && "id" in body) return body;
     return { message: body && "message" in body && body.message ? body.message : "Couldn't start. Try again." };
@@ -277,9 +276,9 @@ export async function startGame(title: string, reveal: boolean, pair: Pair): Pro
   }
 }
 
-export async function startHumanGame(category: Category, answerer: string): Promise<{ id: string } | { message: string }> {
+export async function startHumanGame(category: Category): Promise<{ id: string } | { message: string }> {
   try {
-    const r = await fetch("/api/games", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: "human", category, answerer }) });
+    const r = await fetch("/api/games", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: "human", category }) });
     const body = (await r.json().catch(() => null)) as StartGameResponse | null;
     if (body && "id" in body) return body;
     return { message: body && "message" in body && body.message ? body.message : "Couldn't start. Try again." };
@@ -334,8 +333,8 @@ export function watchGame(id: string, on: (e: StreamEvent) => void, onLost: () =
   return () => src.close();
 }
 
-// Carries on a paused game with the key in the current cookie. The stream
-// then says `resumed`, or `paused` again if the key still fails.
+// Carries on a paused game after a model outage. The stream then says
+// `resumed`, or `paused` again if the model is still down.
 export async function resumeGame(id: string): Promise<{ ok: true } | { message: string }> {
   try {
     const r = await fetch(`/api/games/${id}/resume`, { method: "POST" });

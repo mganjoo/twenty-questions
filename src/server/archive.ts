@@ -112,8 +112,8 @@ export function debugTranscript(t: Transcript, result: GameResult): NonNullable<
   };
 }
 
-// Built only from the config's game fields and the result: the payer's
-// visitor id or owner hash never reaches the row.
+// Built only from the config's game fields and the result: nothing that
+// identifies the player ever reaches the row.
 export function gameRow(config: GameConfig, result: GameResult, appVersion: string, finishedAt = new Date()): GameRow {
   const u = result.usage;
   return {
@@ -128,7 +128,7 @@ export function gameRow(config: GameConfig, result: GameResult, appVersion: stri
     outcome: result.outcome,
     turns_used: result.turnsUsed,
     cost_usd: u.guesser.cost + u.answerer.cost + u.judge.cost + (u.notes?.cost ?? 0) + (u.recap?.cost ?? 0),
-    free: config.payer.kind === "free" ? 1 : 0,
+    free: 1,
     app_version: appVersion,
     result_json: JSON.stringify(result),
   };

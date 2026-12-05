@@ -7,7 +7,6 @@ export interface Limits {
   judgeCallsPerVisitor: number;
   reportsPerVisitor: number;
   maxConcurrentFreeGames?: number;
-  gamesPerOwner?: number;
   statsCallsPerVisitor?: number;
   maxDailyJudgeCalls?: number;
   modelDailyBudgets?: Readonly<Record<string, number>>;
@@ -22,7 +21,6 @@ export const DEFAULT_LIMITS: Required<Limits> = {
   judgeCallsPerVisitor: 200,
   reportsPerVisitor: 10,
   maxConcurrentFreeGames: 4,
-  gamesPerOwner: 50,
   statsCallsPerVisitor: 120,
   maxDailyJudgeCalls: 5000,
   modelDailyBudgets: MODEL_DAILY_BUDGETS,
@@ -138,7 +136,6 @@ export class Caps {
   private judgeCalls = new Map<string, number>();
   private reports = new Map<string, number>();
   private statsCalls = new Map<string, number>();
-  private ownerGames = new Map<string, number>();
   private active = new Map<string, number>();
   private seq = 0;
 
@@ -184,7 +181,6 @@ export class Caps {
       this.judgeCalls.clear();
       this.reports.clear();
       this.statsCalls.clear();
-      this.ownerGames.clear();
       this.active.clear();
       return;
     }
@@ -271,17 +267,9 @@ export class Caps {
     this.active.delete(gameId);
   }
 
-  claimUserGame(owner: string): boolean {
+  useJudge(visitor: string): boolean {
     this.roll();
-    const played = this.ownerGames.get(owner) ?? 0;
-    if (played >= this.limits.gamesPerOwner) return false;
-    this.ownerGames.set(owner, played + 1);
-    return true;
-  }
-
-  useJudge(visitor: string, opts?: { ignoreGlobal?: boolean }): boolean {
-    this.roll();
-    if (!opts?.ignoreGlobal && this.judgeTotal >= this.limits.maxDailyJudgeCalls) return false;
+    if (this.judgeTotal >= this.limits.maxDailyJudgeCalls) return false;
     const key = visitorBucket(visitor);
     const n = this.judgeCalls.get(key) ?? 0;
     if (n >= this.limits.judgeCallsPerVisitor) return false;
@@ -410,7 +398,6 @@ export class SplitCaps {
   private judgeTotal = 0;
   private active = new Map<string, number>();
   private visitors = new Map<string, VisitorRow>();
-  private owners = new Map<string, number>();
   private loaded = false;
   private loading: Promise<void> | null = null;
   private rolling: Promise<void> | null = null;
@@ -501,7 +488,6 @@ export class SplitCaps {
       this.judgeTotal = 0;
       this.active.clear();
       this.visitors.clear();
-      this.owners.clear();
       this.rolling = this.resetStorage().finally(() => {
         this.rolling = null;
       });
@@ -513,7 +499,6 @@ export class SplitCaps {
       // and circuit-breaker state while purging any legacy plaintext IP keys.
       this.salt = randomSalt();
       this.visitors.clear();
-      this.owners.clear();
       this.rolling = this.resetStorage().finally(() => {
         this.rolling = null;
       });
@@ -531,10 +516,6 @@ export class SplitCaps {
 
   private visitorKey(visitor: string): Promise<string> {
     return hashBucket(this.salt, visitorBucket(visitor));
-  }
-
-  private ownerKey(owner: string): Promise<string> {
-    return hashBucket(this.salt, `o:${owner}`);
   }
 
   private cacheVisitor(key: string, row: VisitorRow) {
@@ -647,25 +628,9 @@ export class SplitCaps {
     if (this.active.delete(gameId)) await this.saveMeta();
   }
 
-  async claimUserGame(owner: string): Promise<boolean> {
+  async useJudge(visitor: string): Promise<boolean> {
     await this.roll();
-    const key = await this.ownerKey(owner);
-    let count = this.owners.get(key);
-    if (count === undefined) count = (await this.kv.get<number>(`o:${key}`)) ?? 0;
-    if (count >= this.limits.gamesPerOwner) return false;
-    count += 1;
-    if (this.owners.size >= MAX_CACHE_ENTRIES && !this.owners.has(key)) {
-      const oldest = this.owners.keys().next().value;
-      if (oldest !== undefined) this.owners.delete(oldest);
-    }
-    this.owners.set(key, count);
-    await this.safePut(`o:${key}`, count);
-    return true;
-  }
-
-  async useJudge(visitor: string, opts?: { ignoreGlobal?: boolean }): Promise<boolean> {
-    await this.roll();
-    if (!opts?.ignoreGlobal && this.judgeTotal >= this.limits.maxDailyJudgeCalls) return false;
+    if (this.judgeTotal >= this.limits.maxDailyJudgeCalls) return false;
     const key = await this.visitorKey(visitor);
     const row = await this.getVisitor(key);
     if (row.judge >= this.limits.judgeCallsPerVisitor) return false;

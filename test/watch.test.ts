@@ -77,7 +77,7 @@ describe("liveTurns", () => {
 
   it("keeps the question but drops the dots while paused", () => {
     let s = watchReducer(emptyWatch(), { type: "thinking", side: "answerer", turn: 1, text: "Q1?" });
-    s = watchReducer(s, { type: "paused", reason: "key_invalid", turn: 1 });
+    s = watchReducer(s, { type: "paused", reason: "model_unavailable", turn: 1 });
     expect(liveTurns(s, false)).toEqual([{ turn: 1, kind: "question", text: "Q1?", answer: null, pending: undefined }]);
   });
 
@@ -353,7 +353,7 @@ describe("watchLabels", () => {
     });
   });
 
-  it("preserves concrete model labels when connectEnabled (hideModels: false) and not auto, including benchmark replays", () => {
+  it("preserves concrete model labels when not masked (benchmark replays)", () => {
     expect(
       watchLabels({
         guesser: "google/gemini-4-hydrogen",

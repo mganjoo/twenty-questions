@@ -1,11 +1,9 @@
 import { DurableObject } from "cloudflare:workers";
 import { type AccessCache, hasSuspiciousPath, resolveDebugAccess } from "../auth/access";
-import { Sealer } from "../auth/seal";
-import type { AuthDeps } from "../auth/session";
 import { type ClaimGameOptions, SplitCaps, type UnavailableReason } from "../relay/caps";
-import { handleApi, isConnectEnabled } from "../relay/handler";
+import { handleApi } from "../relay/handler";
 import { D1Archive } from "../server/archive";
-import { depsFor, devUpstream, isLocal, jevFor, openrouterBase } from "../server/deps";
+import { depsFor, jevFor } from "../server/deps";
 import { GameRun, type GameConfig, type HumanTurnInput, type RunnerStore } from "../server/runner";
 
 interface Env {
@@ -15,19 +13,12 @@ interface Env {
   VERSION: WorkerVersionMetadata;
   OPENROUTER_API_KEY: string;
   // Optional direct-provider keys for free-tier routing (FREE_ROUTES). Kept out of
-  // cloudflare.config.ts like SESSION_SECRET so deploys succeed before they're provisioned.
+  // cloudflare.config.ts so deploys succeed before they're provisioned.
   OPENAI_API_KEY?: string;
   ANTHROPIC_API_KEY?: string;
   GEMINI_API_KEY?: string;
   JEV_API_KEY: string;
-  // Seals the session cookie that holds a player's OpenRouter key. To rotate,
-  // move the old value to SESSION_SECRET_PREVIOUS and set a new one.
-  SESSION_SECRET?: string;
-  SESSION_SECRET_PREVIOUS?: string;
-  // Optional feature flag ("1" or "true") enabling OpenRouter Connect sign-in
-  // and manual model selection. Default off: all games run on free auto budgets.
-  OPENROUTER_CONNECT?: string;
-  // Local dev only: base URL of a fake upstream (<base>/openrouter, <base>/openai, <base>/anthropic, <base>/google, <base>/auth, <base>/jev).
+  // Local dev only: base URL of a fake upstream (<base>/openrouter, <base>/openai, <base>/anthropic, <base>/google, <base>/jev).
   DEV_UPSTREAM?: string;
   // Optional Worker secrets/vars for Cloudflare Access JWT verification on /api/debug/*.
   // Kept out of cloudflare.config.ts so deploys succeed before Access is provisioned.
@@ -36,27 +27,7 @@ interface Env {
   CF_ACCESS_EMAILS?: string;
 }
 
-const DEV_SESSION_SECRET = "local dev only, not a secret, 32+ chars";
-
-let sealer: { id: string; sealer: Promise<Sealer> } | undefined;
 const accessCache: { current: AccessCache | undefined } = { current: undefined };
-// Sign-in is off (auth routes answer 503) unless OPENROUTER_CONNECT is enabled
-// and a usable session secret is configured; the rest of the API carries on.
-async function authFor(env: Env, req: Request): Promise<AuthDeps | undefined> {
-  if (!isConnectEnabled(env.OPENROUTER_CONNECT)) return undefined;
-  const dev = devUpstream(env);
-  // The fixed dev secret only for a local fake upstream and a request to this machine.
-  const current = env.SESSION_SECRET || (dev && isLocal(req.url) ? DEV_SESSION_SECRET : undefined);
-  if (!current) return undefined;
-  const id = `${current}\n${env.SESSION_SECRET_PREVIOUS ?? ""}`;
-  if (sealer?.id !== id) sealer = { id, sealer: Sealer.from(current, env.SESSION_SECRET_PREVIOUS || undefined) };
-  try {
-    return { sealer: await sealer.sealer, apiBase: openrouterBase(env), authUrl: dev ? `${dev}/auth` : undefined };
-  } catch {
-    console.error("SESSION_SECRET is unusable; sign-in is off");
-    return undefined;
-  }
-}
 
 export class CapsStore extends DurableObject<Env> {
   private readonly caps: SplitCaps;
@@ -80,11 +51,8 @@ export class CapsStore extends DurableObject<Env> {
   releaseGame(gameId: string) {
     return this.caps.releaseGame(gameId);
   }
-  claimUserGame(owner: string) {
-    return this.caps.claimUserGame(owner);
-  }
-  useJudge(visitor: string, opts?: { ignoreGlobal?: boolean }) {
-    return this.caps.useJudge(visitor, opts);
+  useJudge(visitor: string) {
+    return this.caps.useJudge(visitor);
   }
   useReport(visitor: string) {
     return this.caps.useReport(visitor);
@@ -120,11 +88,6 @@ export class CapsStore extends DurableObject<Env> {
 
 export class GameRunner extends DurableObject<Env> {
   private readonly game: GameRun;
-  // The player's OpenRouter key, in memory only, for the run in progress or
-  // about to start. Never written to storage.
-  private key: string | undefined;
-  // Bumped whenever a key is handed over, so a run that's ending doesn't drop a newer one.
-  private handoff = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -137,20 +100,15 @@ export class GameRunner extends DurableObject<Env> {
     this.game = new GameRun(store, new D1Archive(env.DB, env.VERSION.tag || env.VERSION.id || "dev"));
   }
 
-  async start(config: GameConfig, key?: string) {
+  async start(config: GameConfig) {
     await this.game.init(config);
     if (config.mode === "human") return;
-    this.key = key;
-    this.handoff++;
     await this.ctx.storage.setAlarm(Date.now());
   }
 
-  // No key or owner for a free game.
-  async resume(key?: string, owner?: string) {
-    const r = await this.game.resume(owner);
+  async resume() {
+    const r = await this.game.resume();
     if (r === "ok") {
-      this.key = key;
-      this.handoff++;
       await this.ctx.storage.setAlarm(Date.now());
     }
     return r;
@@ -169,21 +127,16 @@ export class GameRunner extends DurableObject<Env> {
   }
 
   async alarm() {
-    const handoff = this.handoff;
-    try {
-      const again = await this.game.run((config) => depsFor(this.depsEnv(), config, this.key));
-      if (again !== undefined && handoff === this.handoff) await this.ctx.storage.setAlarm(again);
-    } finally {
-      if (handoff === this.handoff) this.key = undefined;
-    }
+    const again = await this.game.run((config) => depsFor(this.depsEnv(), config));
+    if (again !== undefined) await this.ctx.storage.setAlarm(again);
   }
 
-  access(owner?: string, playToken?: string) {
-    return this.game.access(owner, playToken);
+  access(playToken?: string) {
+    return this.game.access(playToken);
   }
 
-  turn(input: HumanTurnInput, key?: string) {
-    return this.game.playTurn(input, (config) => depsFor(this.depsEnv(), config, key));
+  turn(input: HumanTurnInput) {
+    return this.game.playTurn(input, (config) => depsFor(this.depsEnv(), config));
   }
 
   giveUp(playToken?: string) {
@@ -209,14 +162,10 @@ async function api(req: Request, env: Env, ctx: ExecutionContext): Promise<Respo
   const caps = ctx.exports.CapsStore.getByName("global");
   const games = ctx.exports.GameRunner;
   const visitor = req.headers.get("CF-Connecting-IP") ?? "local";
-  const auth = await authFor(env, req);
-  const connectEnabled = Boolean(auth);
   try {
     return await handleApi(req, visitor, {
       caps,
       jev: jevFor(env),
-      auth,
-      connectEnabled,
       stats: (title) => archiveFor(env).stats(title),
       site: { stats: () => archiveFor(env).siteStats(), stumped: (before) => archiveFor(env).stumped(before) },
       debug: archiveFor(env),
@@ -226,12 +175,12 @@ async function api(req: Request, env: Env, ctx: ExecutionContext): Promise<Respo
       },
       debugAccess: resolveDebugAccess(env, req, accessCache),
       games: {
-        start: (config, key) => games.getByName(config.id).start(config, key),
-        resume: (id, key, owner) => games.getByName(id).resume(key, owner),
+        start: (config) => games.getByName(config.id).start(config),
+        resume: (id) => games.getByName(id).resume(),
         events: (id, r) => games.getByName(id).fetch(r),
-        access: (id, owner, playToken) => games.getByName(id).access(owner, playToken),
+        access: (id, playToken) => games.getByName(id).access(playToken),
         finished: (id) => archiveFor(env).result(id),
-        turn: (id, input, key) => games.getByName(id).turn(input, key),
+        turn: (id, input) => games.getByName(id).turn(input),
         giveUp: (id, playToken) => games.getByName(id).giveUp(playToken),
       },
     });
