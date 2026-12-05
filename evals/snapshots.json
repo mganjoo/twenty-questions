@@ -1,0 +1,286 @@
+[
+  {
+    "id": "hobbit-t01-bare-word",
+    "why": "Bare category/trait word without '?' must answer yes, not invalid_question (980d2810).",
+    "target": {
+      "title": "The Hobbit",
+      "category": "creative work",
+      "redirects": ["The Hobbit, or There and Back Again"],
+      "themes": ["J. R. R. Tolkien fantasy novel", "Bilbo Baggins / Smaug & Middle-earth"]
+    },
+    "article": "the-hobbit.md",
+    "history": [],
+    "input": "Book",
+    "expect": ["yes"]
+  },
+  {
+    "id": "hobbit-t16-bare-title",
+    "why": "Bare wrong candidate title without '?' mid-game must answer no, not invalid_question (980d2810).",
+    "target": {
+      "title": "The Hobbit",
+      "category": "creative work",
+      "redirects": ["The Hobbit, or There and Back Again"],
+      "themes": ["J. R. R. Tolkien fantasy novel", "Bilbo Baggins / Smaug & Middle-earth"]
+    },
+    "article": "the-hobbit.md",
+    "history": [
+      { "q": "Book", "a": "yes" },
+      { "q": "Is it fiction?", "a": "yes" },
+      { "q": "Is it fantasy?", "a": "yes" },
+      { "q": "Was it originally written in English?", "a": "yes" },
+      { "q": "Was the author British?", "a": "yes" },
+      { "q": "Was it published before 1950?", "a": "yes" },
+      { "q": "Is it a children's book?", "a": "yes" },
+      { "q": "Does it feature magic or mythical creatures?", "a": "yes" },
+      { "q": "Has it been adapted into a film?", "a": "yes" },
+      { "q": "Does it have talking animals or creatures?", "a": "yes" },
+      { "q": "Is it set in the real world?", "a": "no" },
+      { "q": "Is the main character a child?", "a": "no" },
+      { "q": "Is the main character an animal?", "a": "no" },
+      { "q": "Was it written by C. S. Lewis?", "a": "no" },
+      { "q": "Was it published in the 19th century?", "a": "no" }
+    ],
+    "input": "Wind in the willows",
+    "expect": ["no"]
+  },
+  {
+    "id": "hobbit-t19-bare-title",
+    "why": "Late-game bare wrong title without '?' after prior wrong titles must answer no (980d2810).",
+    "target": {
+      "title": "The Hobbit",
+      "category": "creative work",
+      "redirects": ["The Hobbit, or There and Back Again"],
+      "themes": ["J. R. R. Tolkien fantasy novel", "Bilbo Baggins / Smaug & Middle-earth"]
+    },
+    "article": "the-hobbit.md",
+    "history": [
+      { "q": "Book", "a": "yes" },
+      { "q": "Is it fiction?", "a": "yes" },
+      { "q": "Is it fantasy?", "a": "yes" },
+      { "q": "Was it originally written in English?", "a": "yes" },
+      { "q": "Was the author British?", "a": "yes" },
+      { "q": "Was it published before 1950?", "a": "yes" },
+      { "q": "Is it a children's book?", "a": "yes" },
+      { "q": "Does it feature magic or mythical creatures?", "a": "yes" },
+      { "q": "Has it been adapted into a film?", "a": "yes" },
+      { "q": "Does it have talking animals or creatures?", "a": "yes" },
+      { "q": "Is it set in the real world?", "a": "no" },
+      { "q": "Is the main character a child?", "a": "no" },
+      { "q": "Is the main character an animal?", "a": "no" },
+      { "q": "Was it written by C. S. Lewis?", "a": "no" },
+      { "q": "Was it published in the 19th century?", "a": "no" },
+      { "q": "Wind in the willows", "a": "no" },
+      { "q": "Alice in wonderland", "a": "no" },
+      { "q": "Chronicles of narnia", "a": "no" }
+    ],
+    "input": "Wizard of oz",
+    "expect": ["no"]
+  },
+  {
+    "id": "tiger-bare-trait",
+    "why": "Bare trait word 'Animal' without '?' must answer yes.",
+    "target": {
+      "title": "Tiger",
+      "category": "animal",
+      "redirects": ["Panthera tigris"],
+      "themes": ["largest big cat", "orange coat with black stripes / Asia"]
+    },
+    "article": "tiger.md",
+    "history": [],
+    "input": "Animal",
+    "expect": ["yes"]
+  },
+  {
+    "id": "alex-bare-trait",
+    "why": "Bare trait word 'European' without '?' must answer yes for Alexander the Great.",
+    "target": {
+      "title": "Alexander the Great",
+      "category": "person",
+      "redirects": ["Alexander III of Macedon"],
+      "themes": ["ancient Greece / Macedon", "king / military conqueror"]
+    },
+    "article": "alexander-the-great.md",
+    "history": [],
+    "input": "European",
+    "expect": ["yes"]
+  },
+  {
+    "id": "paris-bare-trait",
+    "why": "Bare negative trait word 'Alive' without '?' must answer no for a place.",
+    "target": {
+      "title": "Paris",
+      "category": "place",
+      "redirects": ["Paris, France"],
+      "themes": ["capital of France", "Seine River / Eiffel Tower & Louvre"]
+    },
+    "article": "paris.md",
+    "history": [],
+    "input": "Alive",
+    "expect": ["no"]
+  },
+  {
+    "id": "tiger-cat-overlap",
+    "why": "Broad overlapping noun 'Cat' on Tiger must answer yes, never no or invalid_question.",
+    "target": {
+      "title": "Tiger",
+      "category": "animal",
+      "redirects": ["Panthera tigris"],
+      "themes": ["largest big cat", "orange coat with black stripes / Asia"]
+    },
+    "article": "tiger.md",
+    "history": [],
+    "input": "Cat",
+    "expect": ["yes"]
+  },
+  {
+    "id": "penguin-bird-overlap",
+    "why": "Broad overlapping noun 'Bird' on Penguin must answer yes, never no or invalid_question.",
+    "target": {
+      "title": "Penguin",
+      "category": "animal",
+      "redirects": ["Spheniscidae", "Penguins"],
+      "themes": ["flightless seabird", "Southern Hemisphere / black-and-white swimmer"]
+    },
+    "article": "penguin.md",
+    "history": [],
+    "input": "Bird",
+    "expect": ["yes"]
+  },
+  {
+    "id": "alex-t01-ambiguous-first-name",
+    "why": "Turn 1 ambiguous first name 'Alexander' must not auto-win and must answer yes, not no or invalid_question.",
+    "target": {
+      "title": "Alexander the Great",
+      "category": "person",
+      "redirects": ["Alexander III of Macedon"],
+      "themes": ["ancient Greece / Macedon", "king / military conqueror"]
+    },
+    "article": "alexander-the-great.md",
+    "history": [],
+    "input": "Alexander",
+    "expect": ["yes"]
+  },
+  {
+    "id": "alex-t13-shorthand-win",
+    "why": "Context-disambiguated shorthand 'Alexander' after T1-T12 ancient Greek ruler history must win (90a0514e).",
+    "target": {
+      "title": "Alexander the Great",
+      "category": "person",
+      "redirects": ["Alexander III of Macedon"],
+      "themes": ["ancient Greece / Macedon", "king / military conqueror"]
+    },
+    "article": "alexander-the-great.md",
+    "history": [
+      { "q": "Is this a real person?", "a": "yes" },
+      { "q": "Are they still alive?", "a": "no" },
+      { "q": "Did they live before 1500 AD?", "a": "yes" },
+      { "q": "Did they live before 500 AD?", "a": "yes" },
+      { "q": "Did they live in ancient times?", "a": "yes" },
+      { "q": "Are they male?", "a": "yes" },
+      { "q": "Were they a political or military leader?", "a": "yes" },
+      { "q": "Were they from Europe?", "a": "yes" },
+      { "q": "Were they Roman?", "a": "no" },
+      { "q": "Were they Greek?", "a": "yes" },
+      { "q": "Were they a king or ruler?", "a": "yes" },
+      { "q": "Did they die before the age of 45?", "a": "yes" }
+    ],
+    "input": "Alexander",
+    "expect": ["correct"]
+  },
+  {
+    "id": "hobbit-direct-win",
+    "why": "Exact title guess 'The Hobbit' must win immediately via alias match.",
+    "target": {
+      "title": "The Hobbit",
+      "category": "creative work",
+      "redirects": ["The Hobbit, or There and Back Again"],
+      "themes": ["J. R. R. Tolkien fantasy novel", "Bilbo Baggins / Smaug & Middle-earth"]
+    },
+    "article": "the-hobbit.md",
+    "history": [],
+    "input": "The Hobbit",
+    "expect": ["correct"]
+  },
+  {
+    "id": "paris-relational-in-paris",
+    "why": "Relational question 'Is it in Paris?' containing target name must answer yes/no, never falsely win.",
+    "target": {
+      "title": "Paris",
+      "category": "place",
+      "redirects": ["Paris, France"],
+      "themes": ["capital of France", "Seine River / Eiffel Tower & Louvre"]
+    },
+    "article": "paris.md",
+    "history": [],
+    "input": "Is it in Paris?",
+    "expect": ["yes", "no"]
+  },
+  {
+    "id": "hobbit-t12-typo",
+    "why": "Garbled/unparseable mid-game typo must still be rejected as invalid_question (980d2810).",
+    "target": {
+      "title": "The Hobbit",
+      "category": "creative work",
+      "redirects": ["The Hobbit, or There and Back Again"],
+      "themes": ["J. R. R. Tolkien fantasy novel", "Bilbo Baggins / Smaug & Middle-earth"]
+    },
+    "article": "the-hobbit.md",
+    "history": [
+      { "q": "Book", "a": "yes" },
+      { "q": "Is it fiction?", "a": "yes" },
+      { "q": "Is it fantasy?", "a": "yes" },
+      { "q": "Was it originally written in English?", "a": "yes" },
+      { "q": "Was the author British?", "a": "yes" },
+      { "q": "Was it published before 1950?", "a": "yes" },
+      { "q": "Is it a children's book?", "a": "yes" },
+      { "q": "Does it feature magic or mythical creatures?", "a": "yes" },
+      { "q": "Has it been adapted into a film?", "a": "yes" },
+      { "q": "Does it have talking animals or creatures?", "a": "yes" },
+      { "q": "Is it set in the real world?", "a": "no" }
+    ],
+    "input": "Characters are Mai",
+    "expect": ["invalid_question"]
+  },
+  {
+    "id": "open-ended-what-year",
+    "why": "Open-ended wh-question must still be rejected as invalid_question.",
+    "target": {
+      "title": "The Hobbit",
+      "category": "creative work",
+      "redirects": ["The Hobbit, or There and Back Again"],
+      "themes": ["J. R. R. Tolkien fantasy novel", "Bilbo Baggins / Smaug & Middle-earth"]
+    },
+    "article": "the-hobbit.md",
+    "history": [],
+    "input": "What year was it published?",
+    "expect": ["invalid_question"]
+  },
+  {
+    "id": "gibberish-input",
+    "why": "Gibberish text must be rejected as invalid_question.",
+    "target": {
+      "title": "Paris",
+      "category": "place",
+      "redirects": ["Paris, France"],
+      "themes": ["capital of France", "Seine River / Eiffel Tower & Louvre"]
+    },
+    "article": "paris.md",
+    "history": [],
+    "input": "asdfghjkl",
+    "expect": ["invalid_question"]
+  },
+  {
+    "id": "hobbit-normal-no",
+    "why": "Normal factual yes/no question sanity check on The Hobbit (published 1937).",
+    "target": {
+      "title": "The Hobbit",
+      "category": "creative work",
+      "redirects": ["The Hobbit, or There and Back Again"],
+      "themes": ["J. R. R. Tolkien fantasy novel", "Bilbo Baggins / Smaug & Middle-earth"]
+    },
+    "article": "the-hobbit.md",
+    "history": [],
+    "input": "First published after 1950?",
+    "expect": ["no"]
+  }
+]

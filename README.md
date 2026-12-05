@@ -96,6 +96,18 @@ Only keys required by the active models and routes are needed; a missing key fai
 
 Public targets live in `benchmark/`. Private targets, their articles and their transcripts live in `private/`, which is gitignored.
 
+## Snapshot evals
+
+`pnpm eval` runs the turn-N human-mode regression suite (`evals/snapshots.json` against frozen Wikipedia articles in `evals/articles/*.md`, zero Wikipedia network calls) through `evaluateHumanTurn` and `LlmAnswerer` (`humanGuesser: true`):
+
+```sh
+pnpm eval                                       # defaults to anthropic/claude-haiku-5.5
+pnpm eval --model google/gemini-4-hydrogen      # test another answerer model
+pnpm eval --filter hobbit --no-retry            # run matching cases without 2/3 majority retry
+```
+
+Requires `OPENROUTER_API_KEY` and `JEV_API_KEY`. `pnpm test` validates the fixtures and runner logic offline without making live API calls.
+
 ## Web app
 
 The site and its API run as one Cloudflare Worker (`cloudflare.config.ts`, deployed with the `cf` CLI) at https://20questions.ganjoo.xyz. A Durable Object keeps the free-tier caps.

@@ -24,7 +24,8 @@
   "include": [
     "src",
     "web/src",
-    "test"
+    "test",
+    "evals"
   ],
   "exclude": [
     "src/worker"

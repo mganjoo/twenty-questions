@@ -7,6 +7,7 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "cf workers types && tsc --noEmit && tsc --noEmit -p tsconfig.worker.json",
+    "eval": "tsx evals/run.ts",
     "bench": "tsx src/bench/cli.ts",
     "dev": "cf dev",
     "build": "cf build",
