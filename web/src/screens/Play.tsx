@@ -346,6 +346,14 @@ export function restoreFailedDraft(current: string, failed: string): string {
   return current.trim() ? current : failed;
 }
 
+// Follow the game to the bottom of the page, but never so far that the newest
+// turn slides under the sticky header (a tall end card on a short screen).
+export function followTop(scrollY: number, viewport: number, end: number, lastTurnTop: number | undefined, headBottom: number): number {
+  const toEnd = scrollY + end - viewport;
+  if (lastTurnTop === undefined) return toEnd;
+  return Math.min(toEnd, scrollY + lastTurnTop - headBottom - 12);
+}
+
 export async function sendComposerDraft({
   text,
   sending,
@@ -413,6 +421,9 @@ export function Composer({
         <input
           ref={inputRef}
           type="text"
+          id="human-turn-input"
+          name="question"
+          aria-label="Ask a yes/no question or make a guess"
           className="composer-input"
           value={text}
           onChange={(e) => setText(e.target.value)}
@@ -455,11 +466,18 @@ function Watch({ id, view }: { id: string; view: GameView }) {
   const [givingUp, setGivingUp] = useState(false);
   const [turnError, setTurnError] = useState<{ code: string; message: string } | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
+  const convo = useRef<HTMLDivElement>(null);
   useEffect(() => (finished ? undefined : watchGame(id, dispatch, () => setLost(true))), [id, finished]);
   useEffect(() => {
     if (!finished) {
       const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-      bottom.current?.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "end" });
+      const end = bottom.current?.getBoundingClientRect().bottom;
+      const last = convo.current?.lastElementChild?.getBoundingClientRect().top;
+      const head = convo.current?.previousElementSibling;
+      if (end === undefined) return;
+      const headBottom = head instanceof HTMLElement ? (parseFloat(getComputedStyle(head).top) || 0) + head.offsetHeight : 0;
+      const top = followTop(scrollY, innerHeight, end, last, headBottom);
+      if (top > scrollY) scrollTo({ top, behavior: reduced ? "auto" : "smooth" });
     }
   }, [s.events.length, s.thinking, s.asked, pending, s.result, s.paused, finished]);
 
@@ -530,7 +548,7 @@ function Watch({ id, view }: { id: string; view: GameView }) {
           ) : null
         }
       />
-      <div className="convo">
+      <div className="convo" ref={convo}>
         {turns.map((t) => (
           <Turn key={t.turn} t={t} />
         ))}

@@ -68,6 +68,44 @@ function useCompact(head: React.RefObject<HTMLElement | null>) {
   return compact;
 }
 
+// The header floats a few px below the viewport top with rounded corners, so whatever
+// scrolls past it would show in that gap. Fade the content below the header out
+// above the header's rounded top instead of trying to paint over the animated sky.
+export function peekMask(headTop: number, radius: number, elTop: number): string | null {
+  const cut = headTop + radius - elTop;
+  return cut > 0 ? `linear-gradient(to bottom, transparent ${cut}px, #000 ${cut + 8}px)` : null;
+}
+
+function usePeekMask(head: React.RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const el = head.current;
+    if (!el) return;
+    let frame = 0;
+    const apply = () => {
+      frame = 0;
+      const h = el.getBoundingClientRect();
+      const radius = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;
+      for (let sib = el.nextElementSibling; sib; sib = sib.nextElementSibling) {
+        if (!(sib instanceof HTMLElement) || getComputedStyle(sib).position === "fixed") continue;
+        const m = peekMask(h.top, radius, sib.getBoundingClientRect().top) ?? "";
+        sib.style.setProperty("mask-image", m);
+        sib.style.setProperty("-webkit-mask-image", m);
+      }
+    };
+    const on = () => {
+      if (!frame) frame = requestAnimationFrame(apply);
+    };
+    apply();
+    addEventListener("scroll", on, { passive: true });
+    addEventListener("resize", on);
+    return () => {
+      cancelAnimationFrame(frame);
+      removeEventListener("scroll", on);
+      removeEventListener("resize", on);
+    };
+  });
+}
+
 export function WatchHeader({
   guesser,
   answerer,
@@ -84,6 +122,7 @@ export function WatchHeader({
   const head = useRef<HTMLElement>(null);
   const full = useRef(0);
   const compact = useCompact(head);
+  usePeekMask(head);
   // Keep the header's footprint when it shrinks, so the conversation doesn't jump up.
   useLayoutEffect(() => {
     const el = head.current;

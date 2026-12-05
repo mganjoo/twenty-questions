@@ -14,6 +14,14 @@ function deferred<T>() {
 }
 
 describe("Composer", () => {
+  it("gives the input an id, name and label", () => {
+    const html = renderToStaticMarkup(createElement(Composer, { sending: false, error: null, onSend: async () => true }));
+    const input = html.match(/<input\b[^>]*>/)?.[0] ?? "";
+    expect(input).toContain('id="human-turn-input"');
+    expect(input).toContain('name="question"');
+    expect(input).toContain('aria-label="Ask a yes/no question or make a guess"');
+  });
+
   it("keeps the input enabled with the exact same placeholder while sending, and disables only the send button", () => {
     const idleHtml = renderToStaticMarkup(
       createElement(Composer, { sending: false, error: null, onSend: async () => true }),
