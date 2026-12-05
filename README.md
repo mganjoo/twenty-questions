@@ -98,7 +98,7 @@ Public targets live in `benchmark/`. Private targets, their articles and their t
 
 ## Snapshot evals
 
-`pnpm eval` runs the turn-N human-mode regression suite (`evals/snapshots.json` against frozen Wikipedia articles in `evals/articles/*.md`, zero Wikipedia network calls) through `evaluateHumanTurn` and `LlmAnswerer` (`humanGuesser: true`):
+`pnpm eval` runs the turn-N regression suite (`evals/snapshots.json` against frozen Wikipedia articles in `evals/articles/*.md`, zero Wikipedia network calls) through `evaluateHumanTurn` and `LlmAnswerer`:
 
 ```sh
 pnpm eval                                       # defaults to anthropic/claude-haiku-5.5

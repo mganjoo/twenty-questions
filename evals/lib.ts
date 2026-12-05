@@ -245,7 +245,7 @@ export async function runSingleSnapshot(tc: SnapshotCase, deps: SnapshotRunDeps)
     };
   }
 
-  const answerer = new LlmAnswerer(deps.chat, deps.model, target, article, true, deps.signal, { humanGuesser: true });
+  const answerer = new LlmAnswerer(deps.chat, deps.model, target, article, true, deps.signal);
   if (tc.history.length > 0) {
     answerer.restore(buildAnswererSnapshot(tc.history));
   }

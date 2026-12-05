@@ -579,6 +579,10 @@ describe("adversarial screen, full pipeline, and CLI wiring", () => {
       async chat(req: ChatRequest): Promise<ChatResponse> {
         const sys = req.messages[0]!.content ?? "";
         const lastUser = req.messages[req.messages.length - 1]!.content ?? "";
+        // Answerer (verify + screen) — check system prompt first since DEFAULT_SORTER and DEFAULT_ANSWERER can share a model
+        if (req.model === DEFAULT_ANSWERER && sys.includes("The secret answer is:")) {
+          return reply("Yes\nMatches article [L5].", undefined, 0.001);
+        }
         // Sorter
         if (req.model === DEFAULT_SORTER) {
           const lines = lastUser.split("\n").filter((l) => /^\d+\.\s/.test(l));
@@ -588,10 +592,6 @@ describe("adversarial screen, full pipeline, and CLI wiring", () => {
           }
           const out = lines.map((_, i) => `${i + 1} Y`).join("\n");
           return reply(out, undefined, 0.001);
-        }
-        // Answerer (verify + screen)
-        if (req.model === DEFAULT_ANSWERER) {
-          return reply("Yes\nMatches article [L5].", undefined, 0.001);
         }
         // Search guesser asks questions; screen guessers guess wrong so they lose
         if (req.model === "openai/gpt-5.6-sol") {
@@ -667,18 +667,18 @@ describe("adversarial screen, full pipeline, and CLI wiring", () => {
 
     const fakeChat: ChatClient = {
       async chat(req: ChatRequest): Promise<ChatResponse> {
+        const sys = req.messages[0]!.content ?? "";
         const lastUser = req.messages[req.messages.length - 1]!.content ?? "";
+        if (req.model === DEFAULT_ANSWERER && sys.includes("The secret answer is:")) {
+          verifyCalls++;
+          const m = sys.match(/The secret answer is:\s+(.+?)\s+\(category:/);
+          if (m?.[1]) verifiedTitle = m[1].trim();
+          return reply("Yes\nMatches [L5].", undefined, 0.005);
+        }
         if (req.model === DEFAULT_SORTER) {
           sorterCalls++;
           const lines = lastUser.split("\n").filter((l) => /^\d+\.\s/.test(l));
           return reply(lines.map((_, i) => `${i + 1} Y`).join("\n"), undefined, 0.005);
-        }
-        if (req.model === DEFAULT_ANSWERER) {
-          verifyCalls++;
-          const sys = req.messages[0]!.content ?? "";
-          const m = sys.match(/The secret answer is:\s+(.+?)\s+\(category:/);
-          if (m?.[1]) verifiedTitle = m[1].trim();
-          return reply("Yes\nMatches [L5].", undefined, 0.005);
         }
         if (req.model === "openai/gpt-5.6-sol") {
           searchGuesserCalls++;

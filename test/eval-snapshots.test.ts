@@ -125,8 +125,6 @@ describe("history injection helpers", () => {
       { title: "The Hobbit", category: "creative work" },
       "# The Hobbit\n\nSource: https://en.wikipedia.org/wiki/The_Hobbit\n\nFantasy novel.",
       true,
-      undefined,
-      { humanGuesser: true },
     ).restore(snapshot);
 
     const res = await answerer.answer("Wind in the willows");
@@ -200,7 +198,7 @@ describe("runSingleSnapshot", () => {
     expect(res.usage.calls).toBe(1);
   });
 
-  it("falls through to LlmAnswerer with humanGuesser: true for yes, no, and invalid_question", async () => {
+  it("falls through to LlmAnswerer for yes, no, and invalid_question", async () => {
     // 1. Non-winning guess (e.g. T1 "Alexander") -> falls through to LlmAnswerer -> "yes"
     {
       const { jev } = fakeJev(() => ({
@@ -218,7 +216,7 @@ describe("runSingleSnapshot", () => {
       expect(res.verdict).toBe("yes");
       expect(res.ok).toBe(true);
       expect(chat.requests).toHaveLength(1);
-      expect(chat.requests[0]!.messages[0]!.content).toContain("Human players often type shorthand");
+      expect(chat.requests[0]!.messages[0]!.content).toContain("A question may also be shorthand");
       expect(res.usage.calls).toBe(2); // 1 Jev + 1 LLM
       expect(res.usage.cost).toBeCloseTo(0.00052, 6);
     }
@@ -240,7 +238,7 @@ describe("runSingleSnapshot", () => {
       expect(res.ok).toBe(true);
       expect(chat.requests).toHaveLength(1);
       expect(chat.requests[0]!.messages.map((m) => [m.role, m.content])).toEqual([
-        ["system", expect.stringContaining("Human players often type shorthand")],
+        ["system", expect.stringContaining("A question may also be shorthand")],
         ["user", "Book"],
         ["assistant", "Yes"],
         ["user", "Wind in the willows"],

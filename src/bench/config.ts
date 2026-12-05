@@ -4,7 +4,7 @@ import type { RouteTable } from "../engine/router";
 export const ROOT = join(import.meta.dirname, "../..");
 export const SEASON = "season-3";
 
-export const ANSWERER = "google/gemini-4-hydrogen";
+export const ANSWERER = "anthropic/claude-haiku-5.5";
 
 export const GUESSERS = [
   "anthropic/claude-fable-5.2@medium",

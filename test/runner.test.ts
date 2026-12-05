@@ -530,15 +530,14 @@ describe("mid-game model failover", () => {
     expect(gaveUp).toMatchObject({ ok: true, result: { turnsUsed: 3, answerer: HYDROGEN, usage: { answerer: { calls: 3 } } } });
   });
 
-  it("gates human shorthand prompt to human playTurn (initial, fallback, debug, forfeit) and leaves AI run unchanged", async () => {
+  it("uses the unified answererSystem prompt across human and AI modes (initial, fallback, debug, forfeit)", async () => {
     const lines = config.article.split("\n").length;
-    const aiPrompt = answererSystem(config, lines);
-    const humanPrompt = answererSystem(config, lines, { humanGuesser: true });
-    expect(humanPrompt).not.toBe(aiPrompt);
+    const prompt = answererSystem(config, lines);
+    expect(prompt).toContain("A question may also be shorthand");
 
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      // 1. Human mode: initial answerer, mid-game fallback spawn, live debugSnapshot, and giveUp transcript all use humanGuesser: true.
+      // 1. Human mode: initial answerer, mid-game fallback spawn, live debugSnapshot, and giveUp transcript all use the unified prompt.
       const token = "tok-shorthand";
       let humanTranscript: Transcript | undefined;
       const humanRun = new GameRun(new MemoryStore(), {
@@ -572,16 +571,16 @@ describe("mid-game model failover", () => {
       const humanAnsReqs = humanChat.requests.filter((r) => r.role === "answerer");
       expect(humanAnsReqs.map((r) => r.model)).toEqual([HAIKU, HAIKU, HYDROGEN]);
       for (const req of humanAnsReqs) {
-        expect(req.messages[0]).toEqual({ role: "system", content: humanPrompt });
+        expect(req.messages[0]).toEqual({ role: "system", content: prompt });
       }
 
       const liveDebug = await humanRun.debugSnapshot();
-      expect(liveDebug?.transcript?.answerer.system).toBe(humanPrompt);
+      expect(liveDebug?.transcript?.answerer.system).toBe(prompt);
 
       expect(await humanRun.giveUp(token)).toMatchObject({ ok: true });
-      expect(humanTranscript?.answerer.system).toBe(humanPrompt);
+      expect(humanTranscript?.answerer.system).toBe(prompt);
 
-      // 2. AI vs AI mode (including mid-game answerer fallback): keeps humanGuesser: false everywhere.
+      // 2. AI vs AI mode (including mid-game answerer fallback): uses the same unified prompt.
       const { run: aiRun, transcript: aiTranscript } = await autoGame({ id: "ai-shorthand" });
       const aiChat = new RoleClient({
         [`guesser:${HYDROGEN}`]: [ask("Is it in Europe?"), ask("Is it tall?"), guess("Eiffel Tower")],
@@ -594,9 +593,9 @@ describe("mid-game model failover", () => {
       const aiAnsReqs = aiChat.requests.filter((r) => r.role === "answerer");
       expect(aiAnsReqs.map((r) => r.model)).toEqual([HAIKU, HAIKU, HYDROGEN]);
       for (const req of aiAnsReqs) {
-        expect(req.messages[0]).toEqual({ role: "system", content: aiPrompt });
+        expect(req.messages[0]).toEqual({ role: "system", content: prompt });
       }
-      expect(aiTranscript()?.answerer.system).toBe(aiPrompt);
+      expect(aiTranscript()?.answerer.system).toBe(prompt);
     } finally {
       errors.mockRestore();
     }
@@ -1413,10 +1412,10 @@ describe("bench runner & gameId", () => {
       // Guesser calls carry reasoningEffort; answerer calls never carry guesser's effort; bare job omits it.
       expect(seenRequests).toEqual([
         { model: "openai/gpt-5.6-sol", reasoningEffort: "low" },
-        { model: "google/gemini-4-hydrogen", reasoningEffort: undefined },
+        { model: "anthropic/claude-haiku-5.5", reasoningEffort: undefined },
         { model: "openai/gpt-5.6-sol", reasoningEffort: "low" },
         { model: "openai/gpt-5.6-sol", reasoningEffort: "high" },
-        { model: "google/gemini-4-hydrogen", reasoningEffort: undefined },
+        { model: "anthropic/claude-haiku-5.5", reasoningEffort: undefined },
         { model: "openai/gpt-5.6-sol", reasoningEffort: "high" },
         { model: "openai/gpt-5.6-sol", reasoningEffort: undefined },
       ]);
