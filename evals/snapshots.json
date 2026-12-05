@@ -238,7 +238,7 @@
       { "q": "Does it have talking animals or creatures?", "a": "yes" },
       { "q": "Is it set in the real world?", "a": "no" }
     ],
-    "input": "Characters are Mai",
+    "input": "Characters are mainl",
     "expect": ["invalid_question"]
   },
   {

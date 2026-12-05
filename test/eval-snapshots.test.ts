@@ -90,18 +90,18 @@ describe("history injection helpers", () => {
     const events = buildHistoryEvents([
       { q: "Book", a: "yes", reason: "It is a novel [L5]." },
       { q: "Is it set in the real world?", a: "no" },
-      { q: "Characters are Mai", a: "invalid_question" },
+      { q: "Characters are mainl", a: "invalid_question" },
     ]);
     expect(events).toHaveLength(3);
     expect(events.map((e) => ({ type: e.type, turn: e.turn, question: e.question, answer: e.answer, reason: e.reason }))).toEqual([
       { type: "question", turn: 1, question: "Book", answer: "yes", reason: "It is a novel [L5]." },
       { type: "question", turn: 2, question: "Is it set in the real world?", answer: "no", reason: "" },
-      { type: "question", turn: 3, question: "Characters are Mai", answer: "invalid_question", reason: "" },
+      { type: "question", turn: 3, question: "Characters are mainl", answer: "invalid_question", reason: "" },
     ]);
     expect(formatHumanHistory(events)).toEqual([
       { turn: 1, question: "Book", answer: "Yes" },
       { turn: 2, question: "Is it set in the real world?", answer: "No" },
-      { turn: 3, question: "Characters are Mai", answer: "Invalid question" },
+      { turn: 3, question: "Characters are mainl", answer: "Invalid question" },
     ]);
   });
 
