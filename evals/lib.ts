@@ -231,11 +231,13 @@ export async function runSingleSnapshot(tc: SnapshotCase, deps: SnapshotRunDeps)
   const evaluated = await evaluateHumanTurn(deps.jev, target, firstParagraph(article), historyEvents, tc.input);
   if (evaluated.usage) addUsage(usage, evaluated.usage);
 
+  const jevNote =
+    evaluated.kind === "question"
+      ? `jev is_guess=${evaluated.isGuessProbability.toFixed(2)}`
+      : `jev is_guess=${evaluated.isGuessProbability?.toFixed(2) ?? "?"}, same=${evaluated.probability?.toFixed(2) ?? "?"}`;
+
   if (evaluated.kind === "guess" && evaluated.correct) {
-    const reason =
-      evaluated.method === "alias"
-        ? "alias match"
-        : `jev same=${evaluated.probability?.toFixed(2) ?? "?"}`;
+    const reason = evaluated.method === "alias" ? "alias match" : jevNote;
     return {
       verdict: "correct",
       ok: tc.expect.includes("correct"),
@@ -252,10 +254,13 @@ export async function runSingleSnapshot(tc: SnapshotCase, deps: SnapshotRunDeps)
   const ans = await answerer.answer(tc.input);
   addUsage(usage, answerer.usage);
 
+  const ok = tc.expect.includes(ans.answer);
+  const reason = !ok && tc.expect.includes("correct") ? `[${jevNote}] ${ans.reason}` : ans.reason;
+
   return {
     verdict: ans.answer,
-    ok: tc.expect.includes(ans.answer),
-    reason: ans.reason,
+    ok,
+    reason,
     usage,
     durationMs: Date.now() - started,
   };

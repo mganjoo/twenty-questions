@@ -273,4 +273,17 @@ describe("evaluateHumanTurn", () => {
     });
     expect(JSON.stringify((calls[1] as { history: unknown }).history)).not.toContain("Pella");
   });
+
+  it("instructs Jev to forgive obvious typos, misspellings, and transcription mistakes", async () => {
+    let seenQuestions: Record<string, JevQuestion> | undefined;
+    const { jev } = fakeJev((q) => {
+      seenQuestions = q;
+      return { is_guess: { type: "noul", noul: 0.9 }, same: { type: "noul", noul: 0.9 } };
+    });
+    await evaluateHumanTurn(jev, alex, "King of Macedon.", [], "alexandr");
+    const isGuessCriteria = (seenQuestions!.is_guess as { criteria: Record<string, string> }).criteria.true;
+    const sameCriteria = (seenQuestions!.same as { criteria: Record<string, string> }).criteria.true;
+    expect(isGuessCriteria).toMatch(/typos.*misspellings.*transcription mistakes/i);
+    expect(sameCriteria).toMatch(/typos.*misspellings.*transcription mistakes/i);
+  });
 });

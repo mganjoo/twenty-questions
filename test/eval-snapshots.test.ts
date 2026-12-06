@@ -261,6 +261,19 @@ describe("runSingleSnapshot", () => {
       expect(res.ok).toBe(true);
     }
   });
+
+  it("includes Jev probabilities in reason when an expected 'correct' case falls through", async () => {
+    const { jev } = fakeJev(() => ({
+      is_guess: { type: "noul", noul: 0.88 },
+      same: { type: "noul", noul: 0.62 },
+    }));
+    const chat = new ScriptedClient([reply("Yes\nMisspelling of The Hobbit [L5].")]);
+    const tc = sampleCase({ input: "hobit", expect: ["correct"] });
+    const res = await runSingleSnapshot(tc, { chat, jev, model: "anthropic/claude-haiku-5.5", readArticle: () => article });
+    expect(res.ok).toBe(false);
+    expect(res.verdict).toBe("yes");
+    expect(res.reason).toBe("[jev is_guess=0.88, same=0.62] Misspelling of The Hobbit [L5].");
+  });
 });
 
 describe("runWithMajorityRetry", () => {

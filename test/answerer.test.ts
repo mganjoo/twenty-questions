@@ -109,7 +109,7 @@ describe("LlmAnswerer", () => {
 
 The Wikipedia article about it is at /article.md (4 lines). You have a bash tool with the usual text tools (grep, sed, awk, head, cat -n, ...) if you want to look things up.
 
-The player will ask you yes/no questions, one per message. Answer the most natural reading of each question. Compound questions ("Is it associated with art, music, or literature?") are fine: an "or" question is true if any part is. A question may also be shorthand—a single word or phrase without a question mark: if an input X makes sense as "Is it X?" or "X?", take that reading and answer. Don't say Not sure to dodge a question that has a clear answer.
+The player will ask you yes/no questions, one per message. Answer the most natural reading of each question. Compound questions ("Is it associated with art, music, or literature?", "Is it Scottish or Welsh?") are fine: treat every "or" question as yes/no—true if any option applies, false if none does. A question may also be shorthand—a single word or phrase without a question mark: if an input X makes sense as "Is it X?" or "X?", take that reading and answer. Open-ended questions ("What year...", "Who...") or gibberish are Invalid question. Don't say Not sure to dodge a question that has a clear answer.
 
 Format every reply like this:
 - First line: exactly one of Yes, No, Not sure, Invalid question.

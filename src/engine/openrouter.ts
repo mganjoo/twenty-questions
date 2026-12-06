@@ -102,10 +102,19 @@ export const DISABLED_OPENROUTER_PLUGINS = [
   { id: "context-compression", enabled: false },
 ] as const;
 
+// Strict OpenAI-compatible upstreams (e.g. Alibaba/Qwen) reject an assistant
+// message with `content: null` and no `tool_calls` (which can happen when
+// nudging after an empty reply). Normalize those to an empty string.
+function sanitizeMessages(messages: Message[]): Message[] {
+  return messages.map((m) =>
+    m.role === "assistant" && m.content == null && !m.tool_calls?.length ? { ...m, content: "" } : m,
+  );
+}
+
 export function buildBody(req: ChatRequest, provider: ProviderPin | undefined = providerFor(req.model, req.tier)): Record<string, unknown> {
   const body: Record<string, unknown> = {
     model: req.model,
-    messages: withCacheMarker(req.model, req.messages),
+    messages: withCacheMarker(req.model, sanitizeMessages(req.messages)),
     max_tokens: DEFAULT_OPENROUTER_MAX_TOKENS,
     plugins: DISABLED_OPENROUTER_PLUGINS.map((p) => ({ ...p })),
   };

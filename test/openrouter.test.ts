@@ -368,6 +368,27 @@ describe("buildBody", () => {
       });
     }
   });
+
+  it("normalizes tool-less assistant messages with null content to empty string", () => {
+    const toolCall = { id: "c1", type: "function" as const, function: { name: "ask_question", arguments: "{}" } };
+    const body = buildBody({
+      model: "qwen/qwen4-max",
+      messages: [
+        { role: "user", content: "Start" },
+        { role: "assistant", content: null, tool_calls: [toolCall] },
+        { role: "tool", tool_call_id: "c1", content: "No." },
+        { role: "assistant", content: null },
+        { role: "user", content: "Please call a tool." },
+      ],
+    });
+    expect(body.messages).toEqual([
+      { role: "user", content: "Start" },
+      { role: "assistant", content: null, tool_calls: [toolCall] },
+      { role: "tool", tool_call_id: "c1", content: "No." },
+      { role: "assistant", content: "" },
+      { role: "user", content: "Please call a tool." },
+    ]);
+  });
 });
 
 describe("providerFor", () => {

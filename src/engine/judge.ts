@@ -129,17 +129,17 @@ export async function evaluateHumanTurn(
         instructions:
           "In this 20 Questions game (category given in state), is `player_input` guessing a specific named candidate as the secret answer, rather than asking a yes/no question about an attribute, category, broader class, or relationship?",
         criteria: {
-          true: "The player is naming a specific candidate entity as their guess for the secret (e.g. 'Alexander', 'Is it Napoleon?', 'Eiffel Tower?', 'Is it a tiger?', 'Mona Lisa', 'Are you thinking of Nikola Tesla?').",
+          true: "The player is naming a specific candidate entity as their guess for the secret, even with obvious typos, misspellings, transcription mistakes, or shorthand (e.g. 'Alexander', 'Is it Napoleon?', 'Eiffel Tower?', 'Is it a tiger?', 'Mona Lisa', 'Are you thinking of Nikola Tesla?').",
           false: "The player is asking about an attribute, property, broader class/category, or relationship (e.g. 'Is it a mammal?', 'Is it a city?', 'Is it in Paris?', 'Was it painted by Da Vinci?', 'Is it from Star Wars?', 'Is it made of chocolate?', 'Is it alive?', 'Is it a military leader?').",
         },
       },
       same: {
         type: "noul",
         instructions:
-          "Assuming `player_input` is a guess (see `candidate_guess`), does it identify the exact same thing as `target` (the subject of the target's Wikipedia article, with `category`, `target_summary`, and distinguishing `themes`), given the prior Q&A `history`?",
+          "Assuming `player_input` is a guess (see `candidate_guess`), does it refer to the same thing as `target` (forgiving obvious typos, misspellings, transcription mistakes, or dropped leading articles), given the `category`, `target_summary`, distinguishing `themes`, and prior Q&A `history`?",
         criteria: {
-          true: "The guess names the exact same thing as `target` (including alternate spellings, common names, or redirects), OR it is a partial/shorthand name (like 'Alexander' for 'Alexander the Great' or 'Tesla' for 'Nikola Tesla') AND the prior Q&A `history` has already established enough of the target's distinguishing `themes` to unambiguously point to `target`.",
-          false: "The guess names a different entity, a broader class, a narrower sub-type, a description, a list of candidates, OR it is an ambiguous partial/shorthand name (like Turn 1 'Alexander' with empty or insufficient `history`) where the prior Q&A `history` has not yet established enough distinguishing `themes` to uniquely identify `target`.",
+          true: "The guess refers to `target`—including obvious typos, misspellings, phonetic or transcription mistakes, dropped leading articles ('the'/'a'), alternate spellings, common names, or redirects—or is a partial/shorthand name (even misspelled, like 'Alexander' for 'Alexander the Great' or 'Tesla' for 'Nikola Tesla') that unambiguously points to `target` given the `category` and prior Q&A `history`.",
+          false: "The guess names a different entity, a broader class, a narrower sub-type, a description, a list of candidates, OR it is an ambiguous partial/shorthand name (like Turn 1 'Alexander' with empty or insufficient `history`) where the prior Q&A `history` has not yet established enough context to uniquely identify `target`.",
         },
       },
     },
