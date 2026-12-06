@@ -32,6 +32,7 @@ export interface LeaderboardRow {
   games: number;
   wins: number;
   winRate: number;
+  winRateCi95: number | null;
   avgTurns: number;
   avgTurnsCi95: number | null;
   avgTurnsOnWins: number | null;
@@ -69,13 +70,13 @@ export function tCritical95(df: number): number {
 
 const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
 
-function acrossTargetCi95(scored: GameResult[]): number | null {
+function acrossTargetCi95(scored: GameResult[], metric: (g: GameResult) => number): number | null {
   const byTarget = new Map<string, number[]>();
   for (const g of scored) {
-    const turns = penalizedTurns(g.outcome, g.turnsUsed);
+    const val = metric(g);
     const list = byTarget.get(g.target.id);
-    if (list) list.push(turns);
-    else byTarget.set(g.target.id, [turns]);
+    if (list) list.push(val);
+    else byTarget.set(g.target.id, [val]);
   }
   const targetMeans = [...byTarget.values()].map(mean);
   const T = targetMeans.length;
@@ -120,8 +121,9 @@ export function leaderboard(results: GameResult[]): LeaderboardRow[] {
       games: scored.length,
       wins: wins.length,
       winRate: scored.length ? wins.length / scored.length : 0,
+      winRateCi95: acrossTargetCi95(scored, (g) => (g.outcome === "won" ? 1 : 0)),
       avgTurns: scored.length ? mean(scored.map((g) => penalizedTurns(g.outcome, g.turnsUsed))) : MAX_TURNS + 1,
-      avgTurnsCi95: acrossTargetCi95(scored),
+      avgTurnsCi95: acrossTargetCi95(scored, (g) => penalizedTurns(g.outcome, g.turnsUsed)),
       avgTurnsOnWins: wins.length ? mean(wins.map((g) => g.turnsUsed)) : null,
       score: mean(scored.map((g) => combinedScore(g.outcome === "won", g.turnsUsed))),
       forfeits: scored.filter((g) => g.outcome === "forfeit").length,
@@ -136,6 +138,6 @@ export function leaderboard(results: GameResult[]): LeaderboardRow[] {
     });
   }
   return rows.sort(
-    (a, b) => a.avgTurns - b.avgTurns || b.winRate - a.winRate || a.guesserStandardCostPerGame - b.guesserStandardCostPerGame,
+    (a, b) => b.winRate - a.winRate || a.avgTurns - b.avgTurns || a.guesserStandardCostPerGame - b.guesserStandardCostPerGame,
   );
 }

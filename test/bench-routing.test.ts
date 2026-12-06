@@ -423,7 +423,7 @@ describe("BENCH_ROUTES and CLI routing", () => {
     expect("answerer" in opts!).toBe(false);
   });
 
-  it("includes guesserEffort on replay summaries when present and formats aggregate CLI lines with avgTurns ±CI", () => {
+  it("includes guesserEffort on replay summaries when present and formats aggregate CLI lines with winRate ±CI", () => {
     const mk = (id: string, targetId: string, turnsUsed: number, guesserEffort?: "low" | "high"): GameResult => ({
       id,
       target: { id: targetId, title: targetId, category: "place" },
@@ -448,11 +448,12 @@ describe("BENCH_ROUTES and CLI routing", () => {
     const highLine = formatLeaderboardLine(rows[0]!);
     const bareLine = formatLeaderboardLine(rows[1]!);
     expect(highLine).toContain("openai/gpt-5.6-sol@high");
-    expect(highLine).toContain("turns 12.0 ±");
-    expect(highLine).toContain("win 100%");
+    expect(highLine).toContain("win 100% ±0%");
+    expect(highLine).toContain("turns 12.0");
     expect(highLine).toContain("$0.042/game");
     expect(bareLine).toContain("openai/gpt-5.6-sol");
     expect(bareLine).not.toContain("@");
+    expect(bareLine).toContain("win 100%");
     expect(bareLine).toContain("turns 16.0");
     expect(bareLine).not.toContain("±");
   });

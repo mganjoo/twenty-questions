@@ -16,7 +16,7 @@ import {
   rowCost,
   rowKey,
   shortModelName,
-  turnsAxis,
+  winRateAxis,
 } from "../lib/frontier";
 import { Back, Link } from "../ui";
 
@@ -84,8 +84,7 @@ function CostFrontierChart({ rows, active, onActive }: ChartProps) {
     () =>
       rows.filter((r) => {
         const c = rowCost(r);
-        const t = rowAvgTurns(r);
-        return Number.isFinite(c) && c > 0 && Number.isFinite(t);
+        return Number.isFinite(c) && c > 0 && Number.isFinite(r.winRate);
       }),
     [rows],
   );
@@ -94,7 +93,7 @@ function CostFrontierChart({ rows, active, onActive }: ChartProps) {
     if (plottable.length === 0) return null;
     const compact = width < 520;
     const height = compact ? 196 : 228;
-    const pad = compact ? { top: 26, right: 14, bottom: 26, left: 26 } : { top: 28, right: 24, bottom: 28, left: 30 };
+    const pad = compact ? { top: 26, right: 14, bottom: 26, left: 36 } : { top: 28, right: 24, bottom: 28, left: 40 };
     const plotW = Math.max(120, width - pad.left - pad.right);
     const plotH = Math.max(80, height - pad.top - pad.bottom);
 
@@ -113,13 +112,12 @@ function CostFrontierChart({ rows, active, onActive }: ChartProps) {
       xMaxLog = rawMax + Math.max(0.26, rawSpan * 0.15);
     }
 
-    const minTurns = Math.min(...plottable.map((r) => rowAvgTurns(r)));
-    const { yTop, yBottom, yTicks } = turnsAxis(minTurns);
+    const { yTop, yBottom, yTicks } = winRateAxis();
     const xTicks = logTicks(xMinLog, xMaxLog);
 
     const xOf = (cost: number) => pad.left + ((Math.log10(cost) - xMinLog) / (xMaxLog - xMinLog)) * plotW;
-    // Inverted Y-axis: fewer turns sit higher (smaller SVG y) so "up and left" is still better & cheaper.
-    const yOf = (turns: number) => pad.top + ((turns - yTop) / (yBottom - yTop)) * plotH;
+    // Standard Y-axis: higher win rate sits higher (smaller SVG y) so "up and left" is better & cheaper.
+    const yOf = (rate: number) => pad.top + ((yTop - rate) / (yTop - yBottom)) * plotH;
 
     const guesserCounts = new Map<string, number>();
     for (const r of plottable) guesserCounts.set(r.guesser, (guesserCounts.get(r.guesser) ?? 0) + 1);
@@ -128,13 +126,14 @@ function CostFrontierChart({ rows, active, onActive }: ChartProps) {
     const points = plottable.map((row) => {
       const key = rowKey(row);
       const cost = rowCost(row);
+      const winRate = row.winRate;
       const avgTurns = rowAvgTurns(row);
       const ci95 =
-        typeof row.avgTurnsCi95 === "number" && Number.isFinite(row.avgTurnsCi95) && row.avgTurnsCi95 > 0
-          ? row.avgTurnsCi95
+        typeof row.winRateCi95 === "number" && Number.isFinite(row.winRateCi95) && row.winRateCi95 > 0
+          ? row.winRateCi95
           : null;
       const x = xOf(cost);
-      const y = yOf(avgTurns);
+      const y = yOf(winRate);
       const t = (x - pad.left) / plotW;
       const frontierMember = frontierIds.has(key);
       const fullName = modelName(row.guesser);
@@ -145,6 +144,7 @@ function CostFrontierChart({ rows, active, onActive }: ChartProps) {
         key,
         row,
         cost,
+        winRate,
         avgTurns,
         ci95,
         x,
@@ -171,7 +171,7 @@ function CostFrontierChart({ rows, active, onActive }: ChartProps) {
       }
     }
 
-    const frontierPts = frontier.map((r) => ({ x: xOf(rowCost(r)), y: yOf(rowAvgTurns(r)) }));
+    const frontierPts = frontier.map((r) => ({ x: xOf(rowCost(r)), y: yOf(r.winRate) }));
     const curvePath = frontierPts.length >= 2 ? monotoneCurvePath(frontierPts) : "";
     const areaPath = frontierPts.length >= 2 ? monotoneAreaPath(frontierPts, pad.top + plotH) : "";
 
@@ -224,19 +224,20 @@ function CostFrontierChart({ rows, active, onActive }: ChartProps) {
 
   let activeWhisker: { yLo: number; yHi: number } | null = null;
   if (activePoint && activePoint.ci95 != null) {
-    const loTurns = Math.max(yTop, activePoint.avgTurns - activePoint.ci95);
-    const hiTurns = Math.min(yBottom, activePoint.avgTurns + activePoint.ci95);
-    activeWhisker = { yLo: yOf(loTurns), yHi: yOf(hiTurns) };
+    const hiRate = Math.min(yTop, activePoint.winRate + activePoint.ci95);
+    const loRate = Math.max(yBottom, activePoint.winRate - activePoint.ci95);
+    // yLo is the smaller SVG y (upper cap), yHi is the larger SVG y (lower cap).
+    activeWhisker = { yLo: yOf(hiRate), yHi: yOf(loRate) };
   }
 
   let callout: { text: string; pillW: number; pillH: number; cx: number; cy: number } | null = null;
   if (activePoint) {
     const namePart = compact ? activePoint.shortName : activePoint.fullName;
     const effortPart = activePoint.row.effort ? ` (${activePoint.row.effort})` : "";
-    const ciPart = activePoint.ci95 != null ? ` ±${formatTurns(activePoint.ci95)}` : "";
-    const winPct = `${Math.round(activePoint.row.winRate * 100)}%`;
+    const ciPart = activePoint.ci95 != null ? ` ±${Math.round(activePoint.ci95 * 100)}%` : "";
+    const winPct = `${Math.round(activePoint.winRate * 100)}%`;
     const costStr = formatCost(activePoint.cost);
-    const text = `${namePart}${effortPart} · ${formatTurns(activePoint.avgTurns)} turns${ciPart} · ${winPct} · ${costStr}`;
+    const text = `${namePart}${effortPart} · ${winPct}${ciPart} · ${formatTurns(activePoint.avgTurns)} turns · ${costStr}`;
     const charW = compact ? 6.0 : 6.7;
     const pillH = compact ? 24 : 26;
     const pillW = Math.min(width - 8, Math.max(124, Math.round(text.length * charW + 24)));
@@ -275,7 +276,7 @@ function CostFrontierChart({ rows, active, onActive }: ChartProps) {
           width="100%"
           height={height}
           role="img"
-          aria-label="Average turns versus guesser cost per game with Pareto cost frontier"
+          aria-label="Win rate versus guesser cost per game with Pareto cost frontier"
           onClick={() => {
             pointerDownRef.current = false;
             onActive(null);
@@ -308,10 +309,10 @@ function CostFrontierChart({ rows, active, onActive }: ChartProps) {
             </filter>
           </defs>
 
-          {/* Horizontal gridlines & inverted Y-axis turn ticks */}
+          {/* Horizontal gridlines & Y-axis win rate ticks */}
           <g pointerEvents="none">
             <text x={2} y={10} textAnchor="start" className="frontier-axis-label">
-              Avg turns
+              Win rate
             </text>
             {yTicks.map((tick) => {
               const y = yOf(tick);
@@ -326,7 +327,7 @@ function CostFrontierChart({ rows, active, onActive }: ChartProps) {
                     className={isBase ? "frontier-grid base" : "frontier-grid"}
                   />
                   <text x={pad.left - 7} y={y + 3.5} textAnchor="end" className="frontier-tick">
-                    {tick}
+                    {Math.round(tick * 100)}%
                   </text>
                 </g>
               );
@@ -438,10 +439,10 @@ function CostFrontierChart({ rows, active, onActive }: ChartProps) {
           {orderedPoints.map((pt) => {
             const isActive = pt.key === active;
             const dimmed = active !== null && !isActive;
-            const winPct = Math.round(pt.row.winRate * 100);
+            const winPct = Math.round(pt.winRate * 100);
             const effortLabel = pt.row.effort ? ` (${pt.row.effort})` : "";
-            const ciLabel = pt.ci95 != null ? ` ±${formatTurns(pt.ci95)}` : "";
-            const aria = `${pt.fullName}${effortLabel}: ${formatTurns(pt.avgTurns)} average turns${ciLabel}, ${winPct}% win rate, ${formatCost(pt.cost)} per game${pt.frontier ? ", on cost frontier" : ""}`;
+            const ciLabel = pt.ci95 != null ? ` ±${Math.round(pt.ci95 * 100)}%` : "";
+            const aria = `${pt.fullName}${effortLabel}: ${winPct}% win rate${ciLabel}, ${formatTurns(pt.avgTurns)} average turns, ${formatCost(pt.cost)} per game${pt.frontier ? ", on cost frontier" : ""}`;
             const coreR = isActive ? (pt.frontier ? 6.2 : 5.4) : pt.frontier ? 4.6 : 3.8;
             const haloR = isActive ? 15 : pt.frontier ? 9.5 : 0;
 
@@ -576,7 +577,7 @@ export function Leaderboard({ initial, initialActive }: { initial?: Board | null
     () =>
       board
         ? [...board.rows].sort(
-            (a, b) => rowAvgTurns(a) - rowAvgTurns(b) || b.winRate - a.winRate || rowCost(a) - rowCost(b),
+            (a, b) => b.winRate - a.winRate || rowAvgTurns(a) - rowAvgTurns(b) || rowCost(a) - rowCost(b),
           )
         : [],
     [board],
@@ -601,14 +602,14 @@ export function Leaderboard({ initial, initialActive }: { initial?: Board | null
               <div />
               <div>Model</div>
               <div className="hide-sm" />
-              <div className="num">Turns</div>
               <div className="num">Win</div>
+              <div className="num">Turns</div>
               <div className="num">Cost</div>
             </div>
             {sortedRows.map((r, i) => {
               const key = rowKey(r);
               const avgTurns = rowAvgTurns(r);
-              const barPct = Math.max(0, Math.min(100, ((21 - avgTurns) / (21 - 10)) * 100));
+              const barPct = Math.max(0, Math.min(100, r.winRate * 100));
               const replays = board.replays.filter(
                 (g) => g.guesser === r.guesser && (g.guesserEffort ?? undefined) === (r.effort ?? undefined),
               );
@@ -625,8 +626,8 @@ export function Leaderboard({ initial, initialActive }: { initial?: Board | null
                   <div className="bar hide-sm">
                     <motion.div initial={{ width: 0 }} animate={{ width: `${barPct}%` }} transition={{ delay: 0.3 + i * 0.06, duration: 0.8 }} />
                   </div>
-                  <div className="num primary">{formatTurns(avgTurns)}</div>
-                  <div className="num secondary">{Math.round(r.winRate * 100)}%</div>
+                  <div className="num primary">{Math.round(r.winRate * 100)}%</div>
+                  <div className="num secondary">{formatTurns(avgTurns)}</div>
                   <div className="num">{formatCost(rowCost(r))}</div>
                 </>
               );

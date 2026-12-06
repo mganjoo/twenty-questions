@@ -14,6 +14,7 @@ function makeRow(overrides: Partial<LeaderboardRow> & { guesser: string }): Lead
     games: 36,
     wins: 24,
     winRate: 24 / 36,
+    winRateCi95: 0.15,
     avgTurns: 17.0,
     avgTurnsCi95: 1.5,
     avgTurnsOnWins: 15.0,
@@ -32,11 +33,11 @@ function makeRow(overrides: Partial<LeaderboardRow> & { guesser: string }): Lead
 }
 
 describe("Leaderboard helpers", () => {
-  it("paretoFrontier minimizes (cost, avgTurns) and keeps distinct effort rows for the same model", () => {
+  it("paretoFrontier maximizes winRate as cost increases and keeps distinct effort rows for the same model", () => {
     const rows = [
-      makeRow({ guesser: "anthropic/claude-opus-5.5", effort: "low", avgTurns: 17.8, guesserCostPerGame: 0.015 }),
-      makeRow({ guesser: "anthropic/claude-opus-5.5", effort: "high", avgTurns: 15.4, guesserCostPerGame: 0.07 }),
-      makeRow({ guesser: "google/gemini-4-hydrogen", effort: "medium", avgTurns: 18.0, guesserCostPerGame: 0.04 }),
+      makeRow({ guesser: "anthropic/claude-opus-5.5", effort: "low", winRate: 0.6, avgTurns: 17.8, guesserCostPerGame: 0.015 }),
+      makeRow({ guesser: "anthropic/claude-opus-5.5", effort: "high", winRate: 0.8, avgTurns: 15.4, guesserCostPerGame: 0.07 }),
+      makeRow({ guesser: "google/gemini-4-hydrogen", effort: "medium", winRate: 0.55, avgTurns: 18.0, guesserCostPerGame: 0.04 }),
     ];
     const { frontier, ids } = paretoFrontier(rows);
     expect(frontier.map(rowKey)).toEqual([
@@ -65,12 +66,12 @@ describe("Leaderboard helpers", () => {
 });
 
 describe("Leaderboard", () => {
-  it("renders season 2 sorted by avgTurns with Turns, Win %, Cost, and inverted-Y frontier SVG", () => {
+  it("renders season 2 sorted by winRate with Win %, Turns, Cost, and win-rate frontier SVG", () => {
     const html = renderToStaticMarkup(createElement(Leaderboard, { initial: season2 }));
 
-    // Column headers: Turns primary alongside Win and Cost
-    expect(html).toContain(">Turns<");
+    // Column headers: Win primary alongside Turns and Cost
     expect(html).toContain(">Win<");
+    expect(html).toContain(">Turns<");
     expect(html).toContain(">Cost<");
 
     // All 7 models, avg turns, win %, and formatted guesser-only costs
@@ -98,31 +99,31 @@ describe("Leaderboard", () => {
     expect(html).toContain("39%");
     expect(html).toContain("0.13¢");
 
-    // Defensive sort puts Opus 5.5 (17.2) ahead of Hydrogen (17.4) and Sol (18.1) in the table
+    // Win rate primary, tie-broken by avgTurns ascending (Hydrogen 17.4 beats Sol 18.1 at 67%; Opus 17.2 beats Flash 17.6 at 56%)
     const rowOrder = [...html.matchAll(/<div class="row panel" data-row-key="([^"]+)">/g)].map((m) => m[1]);
     expect(rowOrder).toEqual([
       "google/gemini-4-neon",
-      "anthropic/claude-opus-5.5",
       "google/gemini-4-hydrogen",
-      "google/gemini-3.8-flash",
       "openai/gpt-5.6-sol",
+      "anthropic/claude-opus-5.5",
+      "google/gemini-3.8-flash",
       "openai/gpt-5.6-luna",
       "anthropic/claude-haiku-5.5",
     ]);
     expect(html).not.toContain("<button");
     expect(html).not.toContain("effort-tag");
 
-    // Inverted-Y frontier SVG: 7 nodes (5 frontier, 2 dominated), Avg turns axis, higher = fewer turns
+    // Win-rate frontier SVG: 7 nodes (5 frontier, 2 dominated), Win rate axis, higher = better win rate
     expect(html).toContain("<svg");
-    expect(html).toContain("Avg turns");
+    expect(html).toContain("Win rate");
     const svgNodes = html.match(/class="frontier-node /g) ?? [];
     expect(svgNodes).toHaveLength(7);
     expect(html.match(/data-frontier="true"/g) ?? []).toHaveLength(5);
     expect(html.match(/data-frontier="false"/g) ?? []).toHaveLength(2);
     expect(html).toContain('data-frontier-curve="true"');
-    expect(html).toContain("Gemini 4 Neon: 15.9 average turns, 83% win rate, 13.7¢ per game, on cost frontier");
+    expect(html).toContain("Gemini 4 Neon: 83% win rate, 15.9 average turns, 13.7¢ per game, on cost frontier");
 
-    // Verify inverted Y: Neon (15.9 turns) renders higher (smaller cy) than Haiku (19.3 turns)
+    // Higher win rate (Neon 83%) renders higher (smaller cy) than Haiku (39%)
     const cyOf = (key: string) => {
       const m = html.match(new RegExp(`data-row-key="${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"[\\s\\S]*?<circle cx="[\\d.]+" cy="([\\d.]+)"`));
       return m ? Number(m[1]) : Number.NaN;
@@ -148,6 +149,7 @@ describe("Leaderboard", () => {
           avgTurns: 15.9,
           avgTurnsCi95: 1.8,
           winRate: 30 / 36,
+          winRateCi95: 0.13,
           guesserCostPerGame: 0.137,
         }),
         makeRow({
@@ -192,12 +194,12 @@ describe("Leaderboard", () => {
     expect(restingHtml.match(/<div class="row panel"/g) ?? []).toHaveLength(2);
     expect(restingHtml).not.toContain('data-ci-whisker="true"');
 
-    // When active: renders 95% CI whisker and turns+CI+effort callout pill
+    // When active: renders 95% CI whisker and win-rate+CI+effort callout pill
     const activeHtml = renderToStaticMarkup(
       createElement(Leaderboard, { initial: multiEffort, initialActive: "google/gemini-4-neon@high" }),
     );
     expect(activeHtml).toContain('data-ci-whisker="true"');
-    expect(activeHtml).toContain("Gemini 4 Neon (high) · 15.9 turns ±1.8 · 83% · 13.7¢");
+    expect(activeHtml).toContain("Gemini 4 Neon (high) · 83% ±13% · 15.9 turns · 13.7¢");
     expect(activeHtml).toContain('class="row panel active" data-row-key="google/gemini-4-neon@high"');
     expect(activeHtml).not.toContain('class="row panel active" data-row-key="google/gemini-4-neon@low"');
     expect(activeHtml).not.toContain("NaN");

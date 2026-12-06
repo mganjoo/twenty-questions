@@ -2,6 +2,7 @@ import type { LeaderboardRow } from "../../../src/engine/scoring";
 
 export type CostRow = Pick<LeaderboardRow, "guesser" | "winRate" | "costPerGame"> & {
   effort?: LeaderboardRow["effort"];
+  winRateCi95?: number | null;
   avgTurns?: number;
   avgTurnsOnWins?: number | null;
   guesserCostPerGame?: number;
@@ -82,31 +83,34 @@ export function formatAxisCost(usd: number): string {
 }
 
 /**
- * Left-to-right Pareto cost frontier: positive finite cost and finite avgTurns, sorted by
- * cost ascending (tie-breaking by avgTurns ascending), keeping a point only when avgTurns
- * is strictly lower (better) than the best seen so far.
+ * Left-to-right Pareto cost frontier: positive finite cost and finite winRate, sorted by
+ * cost ascending (tie-breaking by winRate descending, then avgTurns ascending), keeping a
+ * point only when winRate is strictly higher (better) than the best seen so far.
  */
 export function paretoFrontier<T extends CostRow>(rows: readonly T[]): { frontier: T[]; ids: Set<string> } {
   const valid = rows
     .filter((r) => {
       const c = rowCost(r);
-      const t = rowAvgTurns(r);
-      return Number.isFinite(c) && c > 0 && Number.isFinite(t);
+      return Number.isFinite(c) && c > 0 && Number.isFinite(r.winRate);
     })
-    .sort((a, b) => rowCost(a) - rowCost(b) || rowAvgTurns(a) - rowAvgTurns(b));
+    .sort((a, b) => rowCost(a) - rowCost(b) || b.winRate - a.winRate || rowAvgTurns(a) - rowAvgTurns(b));
 
   const frontier: T[] = [];
   const ids = new Set<string>();
-  let minTurns = Infinity;
+  let maxWinRate = -Infinity;
   for (const r of valid) {
-    const t = rowAvgTurns(r);
-    if (t < minTurns) {
+    if (r.winRate > maxWinRate) {
       frontier.push(r);
       ids.add(rowKey(r));
-      minTurns = t;
+      maxWinRate = r.winRate;
     }
   }
   return { frontier, ids };
+}
+
+/** Fixed 0%–100% Y-axis bounds and clean quarter ticks for win rate. */
+export function winRateAxis(): { yTop: number; yBottom: number; yTicks: number[] } {
+  return { yTop: 1, yBottom: 0, yTicks: [0, 0.25, 0.5, 0.75, 1] };
 }
 
 /**

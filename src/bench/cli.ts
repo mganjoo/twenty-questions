@@ -198,8 +198,8 @@ export function buildReplaySummaries(publicGames: GameResult[]) {
 
 export function formatLeaderboardLine(r: LeaderboardRow): string {
   const label = formatGuesserKey(r.guesser, r.effort);
-  const ci = r.avgTurnsCi95 !== null ? ` ±${r.avgTurnsCi95.toFixed(1).padEnd(4)}` : "      ";
-  return `${label.padEnd(34)} turns ${r.avgTurns.toFixed(1).padStart(4)}${ci}  win ${(r.winRate * 100).toFixed(0).padStart(3)}%  $${r.guesserCostPerGame.toFixed(3)}/game  forfeits ${r.forfeits} errors ${r.errors}`;
+  const ci = r.winRateCi95 !== null ? ` ±${Math.round(r.winRateCi95 * 100)}%`.padEnd(6) : "      ";
+  return `${label.padEnd(34)} win ${(r.winRate * 100).toFixed(0).padStart(3)}%${ci}  turns ${r.avgTurns.toFixed(1).padStart(4)}  $${r.guesserCostPerGame.toFixed(3)}/game  forfeits ${r.forfeits} errors ${r.errors}`;
 }
 
 function aggregate(runName: string) {

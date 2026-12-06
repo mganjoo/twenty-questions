@@ -35,6 +35,7 @@ function row(
     games: 36,
     wins: Math.round(winRate * 36),
     winRate,
+    winRateCi95: null,
     avgTurns,
     avgTurnsCi95: null,
     avgTurnsOnWins: 15,
@@ -134,16 +135,16 @@ describe("turnsAxis", () => {
 });
 
 describe("paretoFrontier", () => {
-  it("extracts the season 2 turns-primary frontier in ascending cost order, excluding Sol and Hydrogen", () => {
+  it("extracts the season 2 win-rate frontier in ascending cost order, excluding Opus and Hydrogen", () => {
     const { frontier, ids } = paretoFrontier(season2.rows);
     expect(frontier.map((r) => r.guesser)).toEqual([
       "anthropic/claude-haiku-5.5",
       "openai/gpt-5.6-luna",
       "google/gemini-3.8-flash",
-      "anthropic/claude-opus-5.5",
+      "openai/gpt-5.6-sol",
       "google/gemini-4-neon",
     ]);
-    expect(ids.has("openai/gpt-5.6-sol")).toBe(false);
+    expect(ids.has("anthropic/claude-opus-5.5")).toBe(false);
     expect(ids.has("google/gemini-4-hydrogen")).toBe(false);
     expect(ids.size).toBe(5);
   });
