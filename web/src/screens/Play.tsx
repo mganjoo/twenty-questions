@@ -585,7 +585,7 @@ function Watch({ id, view }: { id: string; view: GameView }) {
       {canPlay && (
         <div className="play-controls">
           <Composer sending={busy} error={turnError} onSend={onSend} />
-          <div className="give-up-bar">
+          <div className="play-secondary">
             {!confirming ? (
               <button type="button" className="give-up-btn" onClick={() => setConfirming(true)} disabled={busy}>
                 Give up
@@ -601,6 +601,7 @@ function Watch({ id, view }: { id: string; view: GameView }) {
                 </button>
               </div>
             )}
+            <ReportError gameId={id} turns={turns} />
           </div>
         </div>
       )}
@@ -638,8 +639,8 @@ function Watch({ id, view }: { id: string; view: GameView }) {
           {compareError && <div className="start-error">{compareError}</div>}
         </EndCard>
       )}
-      {s.start && (
-        <div className={`watch-footer ${canPlay ? "with-controls" : ""}`}>
+      {s.start && !canPlay && (
+        <div className="watch-footer">
           <ReportError gameId={id} turns={turns} />
         </div>
       )}

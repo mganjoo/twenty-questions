@@ -135,6 +135,9 @@ describe("Turn send animation", () => {
 
     const css = readFileSync(new URL("../web/src/styles.css", import.meta.url), "utf8");
     expect(css).not.toContain(".composer.busy");
+    expect(css).not.toContain(".watch-footer.with-controls");
+    expect(css).toContain(".play-secondary");
+    expect(css).toMatch(/\.composer-input\s*\{[^}]*font-size:\s*16px/);
     expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)[\s\S]*\.send-lift \.q-bubble/);
   });
 });
