@@ -140,6 +140,10 @@ Headless, for unattended runs: start `pnpm dev` (real games via `.dev.vars`, or 
 node factory/scripts/shot.mjs http://localhost:5173/ out/home.png [--mobile] [--click <sel>] [--type <sel>=<text>] [--wait <ms>]
 ```
 
+Viewports: `--viewport <preset|WxH>`, or `--matrix [preset,...]` to write one `<preset>.png` per viewport into the output directory (default set: desktop, iphone, duo-outer, duo-inner). `--mobile` is an alias for `--viewport iphone`. Shots are full page; add `--clip` for viewport-only shots that show what fits above the fold. Presets (real browser-chrome sizes): `narrow-android` 360×732, `duo-outer` 382×580 (iPhone Duo outer, short), `duo-outer-land` 594×368, `iphone` 402×681, `duo-inner` 669×867 (just above the 640px breakpoint), `tablet` 768×1024, `desktop` 1280×720.
+
+UI changes get checked at desktop, a short mobile viewport (`duo-outer` or `iphone`, with `--clip`) and `duo-inner` or `tablet` when a layout has a 640px breakpoint. Headless Chromium does not emulate iOS Safari's translucent floating URL bar (`svh` vs `lvh` bleed), so treat short-viewport results as close, not exact.
+
 It drives the system Chrome headlessly through `playwright-core`, so there's nothing to set up. Steps run in order before the shot and page errors are printed. For longer flows, such as a whole game, import `open` from the script in your own.
 
 Live, in your own Chrome (a DevTools-based browser agent):
