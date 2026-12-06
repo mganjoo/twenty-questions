@@ -3,7 +3,23 @@ import type { Message } from "../src/engine/openrouter";
 import { CORRECTION, MALFORMED_CALL, NUDGE } from "../src/engine/rules";
 import type { GameResult } from "../src/engine/types";
 import { debugTranscript } from "../src/server/archive";
-import { byCategory, bashCommand, exactMatch, fromEvents, inProgress, isGameUuid, lineCount, load, marks, shape, turnLabel } from "../web/src/lib/debug";
+import {
+  byCategory,
+  bashCommand,
+  benchCitations,
+  exactMatch,
+  fromEvents,
+  hasAnswererTrace,
+  inProgress,
+  isGameUuid,
+  lineCount,
+  load,
+  marks,
+  preview,
+  shape,
+  splitReasonCitations,
+  turnLabel,
+} from "../web/src/lib/debug";
 
 const result = (events: GameResult["events"]): GameResult => ({
   id: "g1",
@@ -158,6 +174,39 @@ describe("helpers", () => {
     expect(isGameUuid("  0B8A3C52-1F2E-4C8B-9A0D-2E5F6A7B8C9D  ")).toBe(true);
     expect(isGameUuid("Paris")).toBe(false);
     expect(isGameUuid("0b8a3c52")).toBe(false);
+  });
+  it("deduplicates and sorts bench citations while flagging unseen lines", () => {
+    expect(benchCitations([88, 3, 88], [88])).toEqual([
+      { line: 3, unseen: false },
+      { line: 88, unseen: true },
+    ]);
+    expect(benchCitations([2], [3])).toEqual([
+      { line: 2, unseen: false },
+      { line: 3, unseen: true },
+    ]);
+    expect(benchCitations([], [])).toEqual([]);
+  });
+
+  it("splits inline [L#] citations and flags unread ranges", () => {
+    expect(splitReasonCitations("On Honshu [L3-L5] and symbol [L88].", [88])).toEqual([
+      { text: "On Honshu " },
+      { text: "[L3-L5]", cite: "seen" },
+      { text: " and symbol " },
+      { text: "[L88]", cite: "unseen" },
+      { text: "." },
+    ]);
+    expect(splitReasonCitations("Plain explanation.", [])).toEqual([{ text: "Plain explanation." }]);
+    expect(splitReasonCitations("", [])).toEqual([]);
+  });
+
+  it("detects whether a question turn has any answerer trace", () => {
+    const empty = { commands: [], rejectedReplies: [], reason: "", cited: [], citedUnseen: [] };
+    expect(hasAnswererTrace(empty)).toBe(false);
+    expect(hasAnswererTrace({ ...empty, reason: "Line 2 says so." })).toBe(true);
+    expect(hasAnswererTrace({ ...empty, note: "Legacy note." })).toBe(true);
+    expect(hasAnswererTrace({ ...empty, commands: [{ command: "head /article.md", output: "hi" }] })).toBe(true);
+    expect(hasAnswererTrace({ ...empty, rejectedReplies: ["Maybe"] })).toBe(true);
+    expect(hasAnswererTrace({ ...empty, cited: [4] })).toBe(true);
   });
 });
 

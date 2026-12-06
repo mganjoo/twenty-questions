@@ -1,9 +1,10 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useEffect, useState, type ReactNode } from "react";
 import type { Message } from "../../../src/engine/openrouter";
 import { ANSWER_TEXT } from "../../../src/engine/rules";
 import type { GameEvent, GameResult } from "../../../src/engine/types";
 import {
   bashCommand,
+  benchCitations,
   benchFacets,
   benchGameHref,
   benchGamesUrl,
@@ -16,6 +17,7 @@ import {
   benchTargetMeta,
   byCategory,
   exactMatch,
+  hasAnswererTrace,
   hasBenchFilters,
   inProgress,
   isGameUuid,
@@ -27,6 +29,7 @@ import {
   preview,
   resolveBenchRun,
   shape,
+  splitReasonCitations,
   turnLabel,
   type BenchFacets,
   type BenchFilters,
@@ -267,16 +270,36 @@ function Reports({ rows, linked }: { rows: FeedbackRow[]; linked?: boolean }) {
 // Expand all / collapse all: every Fold follows the latest broadcast, then is free again.
 const FoldAll = createContext<{ open: boolean; v: number }>({ open: false, v: 0 });
 
-function Fold({ label, children, start = false, className = "" }: { label: ReactNode; children: ReactNode; start?: boolean; className?: string }) {
+function Fold({
+  label,
+  collapsedPreview,
+  children,
+  start = false,
+  className = "",
+}: {
+  label: ReactNode;
+  collapsedPreview?: ReactNode;
+  children: ReactNode;
+  start?: boolean;
+  className?: string;
+}) {
   const all = useContext(FoldAll);
   const [open, setOpen] = useState(all.v ? all.open : start);
   useEffect(() => {
     if (all.v) setOpen(all.open);
   }, [all]);
   return (
-    <div className={`dbg-fold ${className}`}>
+    <div className={`dbg-fold ${className}${open ? " is-open" : ""}`}>
       <button type="button" className="dbg-fold-head" onClick={() => setOpen(!open)} aria-expanded={open}>
-        <span className="dbg-caret">{open ? "▾" : "▸"}</span> {label}
+        <span className="dbg-caret" aria-hidden="true">
+          <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+            <path d="M3 1.75L7.25 5L3 8.25" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </span>
+        <span className="dbg-fold-head-main">
+          <span className="dbg-fold-label">{label}</span>
+          {!open && collapsedPreview && <span className="dbg-fold-preview">{collapsedPreview}</span>}
+        </span>
       </button>
       {open && <div className="dbg-fold-body">{children}</div>}
     </div>
@@ -945,91 +968,146 @@ function BenchEventView({ event: e }: { event: GameEvent }) {
   if (e.type === "nudge") {
     return (
       <div className="dbg-bench-turn nudge">
-        <div className="dbg-bench-turn-h">
-          <span className="dbg-mark nudge">nudge</span>
-          <span className="muted">{e.text}</span>
+        <div className="dbg-bench-nudge">
+          <span className="dbg-bench-t" aria-hidden="true" />
+          <div className="dbg-bench-nudge-body">
+            <div className="dbg-bench-nudge-head">
+              <span className="dbg-bench-chip warn-maybe">Nudged</span>
+              <span className="dbg-bench-nudge-meta">Guesser replied without a tool call</span>
+            </div>
+            <div className="dbg-bench-nudge-text">{e.text}</div>
+          </div>
         </div>
       </div>
     );
   }
 
-  const reasoning = e.guesserReasoning ? (
+  const guesserThoughts = e.guesserReasoning ? (
     <Fold
-      className="dbg-reasoning"
-      label={
-        <>
-          <span className="dbg-role">reasoning</span> <span className="muted">{preview(e.guesserReasoning)}</span>
-        </>
-      }
+      className="dbg-bench-fold dbg-bench-thoughts"
+      label={<span className="dbg-bench-fold-title">Guesser thoughts</span>}
+      collapsedPreview={preview(e.guesserReasoning, 220)}
     >
-      <pre>{e.guesserReasoning}</pre>
+      <pre className="dbg-bench-prose">{e.guesserReasoning}</pre>
     </Fold>
   ) : null;
 
   if (e.type === "guess") {
     const jev = e.method === "jev" ? `Jev${e.probability !== undefined ? ` p=${e.probability.toFixed(2)}` : ""}` : "alias match";
     return (
-      <div className="dbg-bench-turn guess">
-        <div className="dbg-bench-turn-h">
-          <span className="dbg-bench-t muted">T{e.turn}</span>
-          <span className="dbg-bench-q">
-            Guess: <b>{e.guess}</b>
-          </span>
-          <span className={`dbg-ans ${e.correct ? "yes" : "no"}`}>{e.correct ? "correct" : "wrong"}</span>
-          <span className="dbg-bench-jev muted">{jev}</span>
+      <div className={`dbg-bench-turn guess${e.correct ? " is-correct" : ""}`}>
+        {guesserThoughts}
+        <div className="dbg-bench-main">
+          <span className="dbg-bench-t">T{e.turn}</span>
+          <div className="dbg-bench-flow">
+            <span className="dbg-bench-action">{e.guess}</span>
+            <span className="dbg-bench-verdict">
+              <span className="dbg-bench-chip kind-guess">Guess</span>
+              <span className={`dbg-ans ${e.correct ? "correct" : "wrong"}`}>{e.correct ? "Correct" : "Wrong"}</span>
+              <span className="dbg-bench-jev">{jev}</span>
+            </span>
+          </div>
         </div>
-        {reasoning}
       </div>
     );
   }
 
   const reason = e.reason || e.note;
-  const cited = [...e.cited.map((n) => `L${n}`), ...e.citedUnseen.map((n) => `L${n} (not read)`)];
-  return (
-    <div className="dbg-bench-turn">
-      <div className="dbg-bench-turn-h">
-        <span className="dbg-bench-t muted">T{e.turn}</span>
-        <span className="dbg-bench-q">{e.question}</span>
-        <span className={`dbg-ans ${e.answer}`}>{ANSWER_TEXT[e.answer] ?? e.answer}</span>
+  const citations = benchCitations(e.cited, e.citedUnseen);
+  const unseenCount = citations.filter((c) => c.unseen).length;
+  const showTrace = hasAnswererTrace(e);
+  const hasSteps = e.commands.length > 0 || e.rejectedReplies.length > 0;
+  const reasonParts = reason ? splitReasonCitations(reason, e.citedUnseen) : [];
+
+  const answererTrace = showTrace ? (
+    <Fold
+      className="dbg-bench-fold dbg-bench-trace"
+      label={
+        <>
+          <span className="dbg-bench-fold-title">Answerer trace</span>
+          {e.commands.length > 0 && (
+            <span className="dbg-bench-chip">
+              {e.commands.length} {e.commands.length === 1 ? "cmd" : "cmds"}
+            </span>
+          )}
+          {e.rejectedReplies.length > 0 && <span className="dbg-bench-chip warn-no">{e.rejectedReplies.length} rejected</span>}
+          {unseenCount > 0 && <span className="dbg-bench-chip warn-maybe">{unseenCount} unread</span>}
+        </>
+      }
+      collapsedPreview={reason ? preview(reason, 220) : undefined}
+    >
+      <div className="dbg-trace-steps">
+        {e.commands.length > 0 && (
+          <div className="dbg-trace-group">
+            <div className="dbg-trace-label">Tool calls</div>
+            <div className="dbg-msgs">
+              {e.commands.map((c, j) => (
+                <div key={j} className="dbg-call dbg-bench-cmd">
+                  <div className="dbg-call-name">$ {c.command}</div>
+                  <pre className="mono">{c.output}</pre>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        {e.rejectedReplies.length > 0 && (
+          <div className="dbg-trace-group">
+            <div className="dbg-trace-label">Rejected</div>
+            <div className="dbg-msgs">
+              {e.rejectedReplies.map((r, j) => (
+                <div key={j} className="dbg-msg marked rejected">
+                  <pre>{r}</pre>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        {(reason || citations.length > 0) && (
+          <div className="dbg-trace-group">
+            {hasSteps && <div className="dbg-trace-label">Explanation</div>}
+            {reason && (
+              <p className="dbg-bench-reason">
+                {reasonParts.map((part, j) =>
+                  part.cite ? (
+                    <span key={j} className={part.cite === "unseen" ? "dbg-inline-cite unseen" : "dbg-inline-cite"}>
+                      {part.text}
+                    </span>
+                  ) : (
+                    <Fragment key={j}>{part.text}</Fragment>
+                  ),
+                )}
+              </p>
+            )}
+            {citations.length > 0 && (
+              <div className="dbg-bench-cite">
+                Cited{" "}
+                {citations.map((c, j) => (
+                  <Fragment key={c.line}>
+                    {j > 0 ? ", " : ""}
+                    {c.unseen ? <span className="dbg-cite-unseen">L{c.line} (not read)</span> : `L${c.line}`}
+                  </Fragment>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
-      {reason && <div className="dbg-bench-reason">{reason}</div>}
-      {cited.length > 0 && <div className="dbg-bench-cite muted">Cited {cited.join(", ")}</div>}
-      {reasoning}
-      {e.commands.length > 0 && (
-        <Fold
-          label={
-            <>
-              <span className="dbg-role">answerer commands</span> <span className="muted">· {e.commands.length}</span>
-            </>
-          }
-        >
-          <div className="dbg-msgs">
-            {e.commands.map((c, j) => (
-              <div key={j} className="dbg-call">
-                <div className="dbg-call-name">$ {c.command}</div>
-                <pre className="mono">{c.output}</pre>
-              </div>
-            ))}
-          </div>
-        </Fold>
-      )}
-      {e.rejectedReplies.length > 0 && (
-        <Fold
-          label={
-            <>
-              <span className="dbg-role">rejected replies</span> <span className="muted">· {e.rejectedReplies.length}</span>
-            </>
-          }
-        >
-          <div className="dbg-msgs">
-            {e.rejectedReplies.map((r, j) => (
-              <div key={j} className="dbg-msg marked rejected">
-                <pre>{r}</pre>
-              </div>
-            ))}
-          </div>
-        </Fold>
-      )}
+    </Fold>
+  ) : null;
+
+  return (
+    <div className="dbg-bench-turn question">
+      {guesserThoughts}
+      <div className="dbg-bench-main">
+        <span className="dbg-bench-t">T{e.turn}</span>
+        <div className="dbg-bench-flow">
+          <span className="dbg-bench-action">{e.question}</span>
+          <span className="dbg-bench-verdict">
+            <span className={`dbg-ans ${e.answer}`}>{ANSWER_TEXT[e.answer] ?? e.answer}</span>
+          </span>
+        </div>
+      </div>
+      {answererTrace}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 import type { Message } from "../../../src/engine/openrouter";
 import { ANSWER_TEXT, CORRECTION, MALFORMED_CALL, NUDGE } from "../../../src/engine/rules";
 import { formatGuesserKey } from "../../../src/engine/scoring";
-import type { GameResult } from "../../../src/engine/types";
+import type { GameResult, QuestionEvent } from "../../../src/engine/types";
 import type {
   BenchGameRow,
   BenchGamesResponse,
@@ -299,6 +299,54 @@ export function resolveBenchRun(runs: readonly BenchRunSummary[], q: Pick<BenchQ
     if (match) return match;
   }
   return runs[0]!;
+}
+
+export interface BenchCitation {
+  line: number;
+  unseen: boolean;
+}
+
+// Deduplicated sorted line citations, marking lines the answerer cited without reading.
+export function benchCitations(cited: readonly number[], citedUnseen: readonly number[]): BenchCitation[] {
+  const unseen = new Set(citedUnseen);
+  const lines = [...new Set([...cited, ...citedUnseen])].sort((a, b) => a - b);
+  return lines.map((line) => ({ line, unseen: unseen.has(line) }));
+}
+
+export interface ReasonSegment {
+  text: string;
+  cite?: "seen" | "unseen";
+}
+
+const INLINE_CITE_RE = /\[L(\d+)(?:\s*[-–]\s*L?(\d+))?\]/g;
+
+// Splits an answerer explanation into plain text and inline [L#] / [L#-L#] citation tokens.
+export function splitReasonCitations(text: string, citedUnseen: readonly number[]): ReasonSegment[] {
+  if (!text) return [];
+  const unseen = new Set(citedUnseen);
+  const out: ReasonSegment[] = [];
+  let last = 0;
+  for (const m of text.matchAll(INLINE_CITE_RE)) {
+    const idx = m.index ?? 0;
+    if (idx > last) out.push({ text: text.slice(last, idx) });
+    const lo = Number(m[1]);
+    const hi = Math.min(Number(m[2] ?? m[1]), lo + 200);
+    let anyUnseen = false;
+    for (let n = lo; n <= hi; n++) {
+      if (unseen.has(n)) {
+        anyUnseen = true;
+        break;
+      }
+    }
+    out.push({ text: m[0], cite: anyUnseen ? "unseen" : "seen" });
+    last = idx + m[0].length;
+  }
+  if (last < text.length) out.push({ text: text.slice(last) });
+  return out;
+}
+
+export function hasAnswererTrace(e: Pick<QuestionEvent, "commands" | "rejectedReplies" | "reason" | "note" | "cited" | "citedUnseen">): boolean {
+  return Boolean(e.commands.length || e.rejectedReplies.length || e.reason || e.note || e.cited.length || e.citedUnseen.length);
 }
 
 export interface BenchFacets {

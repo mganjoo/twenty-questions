@@ -284,28 +284,106 @@ describe("Debug Bench UI with mocked fetch", () => {
     expect(collapsed).toContain("1,200");
     expect(collapsed).toContain("$0.0180");
     expect(collapsed).toContain("$0.0020");
-    // Turn-by-turn Q&A, citations (line numbers only), Jev & alias verdicts, nudge
+    // Turn-by-turn Q&A, guesser thoughts & answerer trace collapsed by default, Jev & alias verdicts, nudge
     expect(collapsed).toContain("Please call ask_question.");
+    expect(collapsed).toContain("Guesser thoughts");
+    expect(collapsed).toContain("Answerer trace");
     expect(collapsed).toContain("Is it in Europe?");
     expect(collapsed).toContain(">Yes<");
+    expect(collapsed).toContain("1 cmd");
+    expect(collapsed).toContain("1 rejected");
+    expect(collapsed).toContain("1 unread");
     expect(collapsed).toContain("Capital of France [L2].");
-    expect(collapsed).toContain("Cited L2, L3 (not read)");
+    expect(collapsed).not.toContain("Cited L2");
     expect(collapsed).not.toContain("Paris is the capital of France.");
+    expect(collapsed).not.toContain("Maybe, let me check.");
     expect(collapsed).toContain("Start with continents &lt;first&gt;.");
     expect(collapsed).toContain('aria-expanded="false"');
+    expect(collapsed).toContain(">Guess<");
+    expect(collapsed).toContain(">Wrong<");
+    expect(collapsed).toContain(">Correct<");
     expect(collapsed).toContain("Jev p=0.12");
     expect(collapsed).toContain("alias match");
     expect(collapsed).toContain("Expand all");
     expect(collapsed).toContain("Collapse all");
 
-    // Expanded state: reasoning, answerer commands, and rejected replies open inside Fold bodies
+    // Chronological order in collapsed state: guesser thoughts -> question -> answerer trace
+    expect(collapsed.indexOf("Guesser thoughts")).toBeLessThan(collapsed.indexOf("Is it in Europe?"));
+    expect(collapsed.indexOf("Is it in Europe?")).toBeLessThan(collapsed.indexOf("Answerer trace"));
+    // Guess turn chronological order: guesser thoughts -> guess -> verdict -> Jev
+    expect(collapsed.indexOf("Try Lyon first.")).toBeLessThan(collapsed.indexOf("Lyon"));
+    expect(collapsed.indexOf("Lyon")).toBeLessThan(collapsed.indexOf("Jev p=0.12"));
+
+    // Questions and guesses share the exact same action typography class
+    expect(collapsed).toContain('<span class="dbg-bench-action">Is it in Europe?</span>');
+    expect(collapsed).toContain('<span class="dbg-bench-action">Lyon</span>');
+    expect(collapsed).toContain('<span class="dbg-bench-action">Paris</span>');
+
+    // Expanded state: guesser thoughts AND answerer trace open in strict chronological order
     const expanded = renderToStaticMarkup(
       createElement(BenchGameView, { season: "season-3", run: "full-1", game: loaded, defaultOpen: true }),
     );
     expect(expanded).toContain('aria-expanded="true"');
+    expect(expanded).not.toContain('aria-expanded="false"');
     expect(expanded).toContain("$ grep -n France /article.md");
     expect(expanded).toContain("2:Paris is the capital of France.");
     expect(expanded).toContain("Maybe, let me check.");
+    expect(expanded).toContain('Capital of France <span class="dbg-inline-cite">[L2]</span>.');
+    expect(expanded).toContain('Cited L2, <span class="dbg-cite-unseen">L3 (not read)</span>');
+
+    // Chronological order inside expanded question turn:
+    // (1) guesser thoughts -> (2) question -> (3) tool calls -> rejected replies -> answerer explanation -> citations
+    const iThoughts = expanded.indexOf("Start with continents &lt;first&gt;.");
+    const iQuestion = expanded.indexOf("Is it in Europe?");
+    const iCmd = expanded.indexOf("$ grep -n France /article.md");
+    const iRejected = expanded.indexOf("Maybe, let me check.");
+    const iReason = expanded.indexOf("Capital of France");
+    const iCited = expanded.indexOf("Cited L2");
+    expect(iThoughts).toBeGreaterThan(-1);
+    expect(iThoughts).toBeLessThan(iQuestion);
+    expect(iQuestion).toBeLessThan(iCmd);
+    expect(iCmd).toBeLessThan(iRejected);
+    expect(iRejected).toBeLessThan(iReason);
+    expect(iReason).toBeLessThan(iCited);
+  });
+
+  it("omits empty disclosures on bare turns and deduplicates unseen citations", async () => {
+    const bareGame: GameResult = {
+      ...sampleGame,
+      events: [
+        {
+          type: "question",
+          turn: 1,
+          question: "Is it in Asia?",
+          answer: "yes",
+          reason: "On Honshu [L3, L88].",
+          rejectedReplies: [],
+          commands: [],
+          cited: [3, 88],
+          citedUnseen: [88],
+        },
+        {
+          type: "question",
+          turn: 2,
+          question: "Is it in Japan?",
+          answer: "yes",
+          reason: "",
+          rejectedReplies: [],
+          commands: [],
+          cited: [],
+          citedUnseen: [],
+        },
+      ],
+    };
+    const loaded = await loadBenchGame("season-3", "full-1", bareGame.id, async () => Response.json(bareGame));
+    const expanded = renderToStaticMarkup(
+      createElement(BenchGameView, { season: "season-3", run: "full-1", game: loaded, defaultOpen: true }),
+    );
+    expect(expanded).not.toContain("Guesser thoughts");
+    expect(expanded).toContain('Cited L3, <span class="dbg-cite-unseen">L88 (not read)</span>');
+    expect(expanded).not.toContain("L88,");
+    // Only turn 1 has an Answerer trace fold; turn 2 renders no empty fold
+    expect(expanded.match(/Answerer trace/g)).toHaveLength(1);
   });
 
   it("shows forfeitBy and error reasons on bench game pages", async () => {
