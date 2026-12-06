@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { Answer } from "../../engine/rules";
-import type { Category } from "../../engine/types";
+import type { Category, Usage } from "../../engine/types";
 import { ANSWERER, ROOT } from "../config";
 
 export const ANSWERER_EVAL_ROOT = join(ROOT, "private/answerer-eval");
@@ -11,6 +11,17 @@ export const DEFAULT_CLUSTER_CONCURRENCY = 6;
 export const DEFAULT_CLUSTER_BUDGET = 5;
 export const DEFAULT_JEV_BATCH_SIZE = 20;
 export const DEFAULT_SEED = 20;
+
+export const DEFAULT_LABEL_MODELS = [
+  "anthropic/claude-opus-5.5",
+  "google/gemini-4-neon",
+  "openai/gpt-6.2-sol",
+] as const;
+export const DEFAULT_LABEL_CONCURRENCY = 6;
+export const DEFAULT_LABEL_BUDGET = 15;
+
+export const DEFAULT_RUN_CONCURRENCY = 8;
+export const DEFAULT_RUN_BUDGET = 15;
 
 export const AI_BUCKETS = [
   "simple_factual",
@@ -180,6 +191,110 @@ export interface ClusterRunState {
   classifications: Record<string, PersistedClusterBucket>;
 }
 
+export interface JudgeAnswer {
+  model: string;
+  answer: Answer;
+  reason: string;
+  cited: number[];
+  citedUnseen: number[];
+  commands: number;
+  durationMs: number;
+  usage: Usage;
+}
+
+export interface LabelsFile {
+  run: string;
+  models: string[];
+  updatedAt: string;
+  cost: number;
+  /** Map of caseId -> (modelId -> JudgeAnswer). */
+  cases: Record<string, Record<string, JudgeAnswer>>;
+}
+
+export type GoldAdjudication = "unanimous" | "human" | "verified";
+
+export interface GoldCase extends AnswererEvalCase {
+  expect: Answer[];
+  adjudication: GoldAdjudication;
+  /** Recorded judge answers (present for judge-labeled and reviewed cases). */
+  judges?: Record<string, Answer>;
+  /** Optional reviewer note carried over from `review.json`. */
+  note?: string;
+}
+
+export interface GoldStats {
+  totalCases: number;
+  goldCases: number;
+  unanimous: number;
+  verified: number;
+  humanAdjudicated: number;
+  pendingReview: number;
+  incomplete: number;
+}
+
+export interface GoldFile {
+  run: string;
+  models: string[];
+  generatedAt: string;
+  stats: GoldStats;
+  cases: GoldCase[];
+}
+
+export interface ReviewJudgeView {
+  answer: Answer;
+  reason: string;
+  cited: number[];
+  citedUnseen: number[];
+}
+
+export interface ReviewEntry {
+  id: string;
+  target: EvalTargetRef;
+  article: string;
+  articleSource: ArticleSource;
+  bucket: EvalBucket;
+  history: HistoryTurn[];
+  question: string;
+  source: AnswererEvalCase["source"];
+  judges: Record<string, ReviewJudgeView>;
+  /**
+   * Fill in one or more acceptable answers (e.g. ["yes"] or ["yes", "not_sure"])
+   * to adjudicate this split. Leave empty ([]) to exclude it from gold.json.
+   */
+  expect: Answer[];
+  /** Optional note explaining the adjudication. */
+  note?: string;
+}
+
+export interface ReviewFile {
+  run: string;
+  models: string[];
+  generatedAt: string;
+  instructions: string;
+  entries: ReviewEntry[];
+}
+
+export interface CandidateCaseResult {
+  caseId: string;
+  answer: Answer;
+  reason: string;
+  cited: number[];
+  citedUnseen: number[];
+  commands: number;
+  durationMs: number;
+  usage: Usage;
+}
+
+export interface CandidateResultFile {
+  run: string;
+  model: string;
+  modelSlug: string;
+  updatedAt: string;
+  cost: number;
+  /** Map of caseId -> CandidateCaseResult. */
+  results: Record<string, CandidateCaseResult>;
+}
+
 export function isAiBucket(v: string): v is AiBucket {
   return (AI_BUCKETS as readonly string[]).includes(v);
 }
@@ -192,6 +307,16 @@ export function slugify(s: string): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
   return slug || "item";
+}
+
+/** Filesystem-safe slug for model IDs (preserves dots so e.g. 5.5 stays readable and distinct). */
+export function modelSlug(model: string): string {
+  const slug = model
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9.]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return slug || "model";
 }
 
 export function validateRunName(run: string): string {

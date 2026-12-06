@@ -24,13 +24,14 @@ import {
   loadSourceRunGames,
 } from "./extract";
 import { loadEvalSnapshotCandidates, loadHumanExportCandidates } from "./human";
+import { type AnswererLabelArgs, type AnswererLabelOutcome, runAnswererLabel } from "./label";
+import { type AnswererRunArgs, type AnswererRunOutcome, runAnswererEval } from "./run";
 import { sampleStratifiedCases } from "./sample";
 import {
   AI_BUCKETS,
   ALL_BUCKETS,
   ANSWERER_EVAL_ROOT,
   type AiBucket,
-  type AnswererEvalCase,
   type ClusterRunState,
   type ClustersFile,
   DEFAULT_CLUSTER_BUDGET,
@@ -38,6 +39,11 @@ import {
   DEFAULT_CLUSTER_COUNT,
   DEFAULT_CLUSTER_MODEL,
   DEFAULT_JEV_BATCH_SIZE,
+  DEFAULT_LABEL_BUDGET,
+  DEFAULT_LABEL_CONCURRENCY,
+  DEFAULT_LABEL_MODELS,
+  DEFAULT_RUN_BUDGET,
+  DEFAULT_RUN_CONCURRENCY,
   DEFAULT_SEED,
   type EvalBucket,
   type InspectableCluster,
@@ -46,10 +52,14 @@ import {
   validateRunName,
 } from "./types";
 
-export const ANSWERER_USAGE =
-  "usage: bench answerer cluster --run <name> --sources <run1,run2> [--count 250] [--budget <usd>] [--cluster-model <id>] [--human-export <path>] [--concurrency 6] [--route <spec>] [--seed 20]";
+export const ANSWERER_USAGE = [
+  "usage:",
+  "  bench answerer cluster --run <name> --sources <run1,run2> [--count 250] [--budget <usd>] [--cluster-model <id>] [--human-export <path>] [--concurrency 6] [--route <spec>] [--seed 20]",
+  "  bench answerer label --run <name> [--models m1,m2,m3] [--budget <usd>] [--concurrency 6] [--route <spec>] [--apply-review]",
+  "  bench answerer run --run <name> --models <m1,m2,...> [--budget <usd>] [--concurrency 8] [--route <spec>]",
+].join("\n");
 
-export type AnswererCommand = "cluster";
+export type AnswererCommand = "cluster" | "label" | "run";
 
 export interface AnswererClusterArgs {
   command: "cluster";
@@ -64,7 +74,7 @@ export interface AnswererClusterArgs {
   seed: number;
 }
 
-export type AnswererArgs = AnswererClusterArgs;
+export type AnswererArgs = AnswererClusterArgs | AnswererLabelArgs | AnswererRunArgs;
 
 function parsePositiveInt(raw: string | undefined, name: string, fallback: number): number {
   if (raw === undefined) return fallback;
@@ -75,70 +85,153 @@ function parsePositiveInt(raw: string | undefined, name: string, fallback: numbe
   return n;
 }
 
+function parsePositiveBudget(raw: string | undefined, fallback: number): number {
+  const budget = raw !== undefined ? Number(raw) : fallback;
+  if (!Number.isFinite(budget) || budget <= 0) {
+    throw new Error(`--budget must be a positive number (got ${raw})`);
+  }
+  return budget;
+}
+
+function parseCsvList(raw: string | undefined): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of (raw ?? "").split(",")) {
+    const trimmed = part.trim();
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      out.push(trimmed);
+    }
+  }
+  return out;
+}
+
 export function parseAnswererArgs(argv: string[]): AnswererArgs {
   const args = argv[0] === "--" ? argv.slice(1) : argv;
-  const { values, positionals } = parseArgs({
-    args,
-    allowPositionals: true,
-    options: {
-      run: { type: "string" },
-      sources: { type: "string" },
-      count: { type: "string" },
-      budget: { type: "string" },
-      "cluster-model": { type: "string", default: DEFAULT_CLUSTER_MODEL },
-      "human-export": { type: "string" },
-      concurrency: { type: "string" },
-      route: { type: "string" },
-      seed: { type: "string", default: String(DEFAULT_SEED) },
-    },
-  });
+  if (args.length === 0 || args[0]!.startsWith("-")) {
+    throw new Error(`missing answerer subcommand (expected "cluster", "label", or "run")\n${ANSWERER_USAGE}`);
+  }
+  const [command, ...rest] = args;
 
-  if (positionals.length === 0) {
-    throw new Error(`missing answerer subcommand (expected "cluster")\n${ANSWERER_USAGE}`);
-  }
-  if (positionals.length > 1) {
-    throw new Error(`unexpected positional arguments: ${positionals.slice(1).join(" ")}\n${ANSWERER_USAGE}`);
-  }
-  const command = positionals[0]!;
-  if (command !== "cluster") {
-    throw new Error(`unknown answerer subcommand "${command}" (expected "cluster")\n${ANSWERER_USAGE}`);
-  }
+  switch (command) {
+    case "cluster": {
+      const { values, positionals } = parseArgs({
+        args: rest,
+        allowPositionals: true,
+        options: {
+          run: { type: "string" },
+          sources: { type: "string" },
+          count: { type: "string" },
+          budget: { type: "string" },
+          "cluster-model": { type: "string", default: DEFAULT_CLUSTER_MODEL },
+          "human-export": { type: "string" },
+          concurrency: { type: "string" },
+          route: { type: "string" },
+          seed: { type: "string", default: String(DEFAULT_SEED) },
+        },
+      });
+      if (positionals.length > 0) {
+        throw new Error(`unexpected positional arguments: ${positionals.join(" ")}\n${ANSWERER_USAGE}`);
+      }
+      if (!values.run) {
+        throw new Error(`--run is required\n${ANSWERER_USAGE}`);
+      }
+      const run = validateRunName(values.run);
+      const sources = parseCsvList(values.sources);
+      if (sources.length === 0) {
+        throw new Error(
+          `--sources is required (comma-separated run names under private/results/${SEASON}/)\n${ANSWERER_USAGE}`,
+        );
+      }
+      const seed = Number(values.seed);
+      if (!Number.isFinite(seed)) {
+        throw new Error(`--seed must be a number (got ${values.seed})`);
+      }
+      return {
+        command: "cluster",
+        run,
+        sources,
+        count: parsePositiveInt(values.count, "count", DEFAULT_CLUSTER_COUNT),
+        budget: parsePositiveBudget(values.budget, DEFAULT_CLUSTER_BUDGET),
+        clusterModel: values["cluster-model"]!,
+        humanExport: values["human-export"],
+        concurrency: parsePositiveInt(values.concurrency, "concurrency", DEFAULT_CLUSTER_CONCURRENCY),
+        route: values.route,
+        seed,
+      };
+    }
 
-  if (!values.run) {
-    throw new Error(`--run is required\n${ANSWERER_USAGE}`);
-  }
-  const run = validateRunName(values.run);
+    case "label": {
+      const { values, positionals } = parseArgs({
+        args: rest,
+        allowPositionals: true,
+        options: {
+          run: { type: "string" },
+          models: { type: "string" },
+          budget: { type: "string" },
+          concurrency: { type: "string" },
+          route: { type: "string" },
+          "apply-review": { type: "boolean", default: false },
+        },
+      });
+      if (positionals.length > 0) {
+        throw new Error(`unexpected positional arguments: ${positionals.join(" ")}\n${ANSWERER_USAGE}`);
+      }
+      if (!values.run) {
+        throw new Error(`--run is required\n${ANSWERER_USAGE}`);
+      }
+      const run = validateRunName(values.run);
+      const models = values.models !== undefined ? parseCsvList(values.models) : [...DEFAULT_LABEL_MODELS];
+      if (!values["apply-review"] && models.length < 2) {
+        throw new Error(`--models requires at least 2 distinct judge models\n${ANSWERER_USAGE}`);
+      }
+      return {
+        command: "label",
+        run,
+        models,
+        budget: parsePositiveBudget(values.budget, DEFAULT_LABEL_BUDGET),
+        concurrency: parsePositiveInt(values.concurrency, "concurrency", DEFAULT_LABEL_CONCURRENCY),
+        route: values.route,
+        applyReview: Boolean(values["apply-review"]),
+      };
+    }
 
-  const sources = (values.sources ?? "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  if (sources.length === 0) {
-    throw new Error(`--sources is required (comma-separated run names under private/results/${SEASON}/)\n${ANSWERER_USAGE}`);
-  }
+    case "run": {
+      const { values, positionals } = parseArgs({
+        args: rest,
+        allowPositionals: true,
+        options: {
+          run: { type: "string" },
+          models: { type: "string" },
+          budget: { type: "string" },
+          concurrency: { type: "string" },
+          route: { type: "string" },
+        },
+      });
+      if (positionals.length > 0) {
+        throw new Error(`unexpected positional arguments: ${positionals.join(" ")}\n${ANSWERER_USAGE}`);
+      }
+      if (!values.run) {
+        throw new Error(`--run is required\n${ANSWERER_USAGE}`);
+      }
+      const run = validateRunName(values.run);
+      const models = parseCsvList(values.models);
+      if (models.length === 0) {
+        throw new Error(`--models is required (comma-separated candidate model IDs)\n${ANSWERER_USAGE}`);
+      }
+      return {
+        command: "run",
+        run,
+        models,
+        budget: parsePositiveBudget(values.budget, DEFAULT_RUN_BUDGET),
+        concurrency: parsePositiveInt(values.concurrency, "concurrency", DEFAULT_RUN_CONCURRENCY),
+        route: values.route,
+      };
+    }
 
-  const budget = values.budget !== undefined ? Number(values.budget) : DEFAULT_CLUSTER_BUDGET;
-  if (!Number.isFinite(budget) || budget <= 0) {
-    throw new Error(`--budget must be a positive number (got ${values.budget})`);
+    default:
+      throw new Error(`unknown answerer subcommand "${command}" (expected "cluster", "label", or "run")\n${ANSWERER_USAGE}`);
   }
-
-  const seed = Number(values.seed);
-  if (!Number.isFinite(seed)) {
-    throw new Error(`--seed must be a number (got ${values.seed})`);
-  }
-
-  return {
-    command: "cluster",
-    run,
-    sources,
-    count: parsePositiveInt(values.count, "count", DEFAULT_CLUSTER_COUNT),
-    budget,
-    clusterModel: values["cluster-model"]!,
-    humanExport: values["human-export"],
-    concurrency: parsePositiveInt(values.concurrency, "concurrency", DEFAULT_CLUSTER_CONCURRENCY),
-    route: values.route,
-    seed,
-  };
 }
 
 export type CreateBenchChatFn = (opts: {
@@ -180,14 +273,6 @@ export interface AnswererClusterOutcome {
   clustersPath: string;
   casesPath: string;
   statePath: string;
-}
-
-export function loadCases(run: string, rootDir = ANSWERER_EVAL_ROOT): AnswererEvalCase[] {
-  const file = answererEvalPaths(rootDir).cases(run);
-  if (!existsSync(file)) {
-    throw new Error(`no cases.json for run "${run}" at ${file} — run "bench answerer cluster --run ${run}" first`);
-  }
-  return JSON.parse(readFileSync(file, "utf8")) as AnswererEvalCase[];
 }
 
 function loadOrInitClusterState(
@@ -564,17 +649,26 @@ export async function runAnswererCluster(
   };
 }
 
-export async function runAnswerer(args: AnswererArgs, deps: AnswererClusterDeps): Promise<AnswererClusterOutcome> {
+export type AnswererOutcome = AnswererClusterOutcome | AnswererLabelOutcome | AnswererRunOutcome;
+
+export async function runAnswerer(args: AnswererArgs, deps: AnswererClusterDeps): Promise<AnswererOutcome> {
   switch (args.command) {
     case "cluster":
       return runAnswererCluster(args, deps);
+    case "label":
+      return runAnswererLabel(args, deps);
+    case "run":
+      return runAnswererEval(args, deps);
   }
 }
 
 export * from "./budget";
 export * from "./classify";
 export * from "./cluster";
+export * from "./eval";
 export * from "./extract";
 export * from "./human";
+export * from "./label";
+export * from "./run";
 export * from "./sample";
 export * from "./types";

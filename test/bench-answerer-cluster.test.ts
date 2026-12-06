@@ -7,6 +7,7 @@ import {
   ALL_BUCKETS,
   ANSWERER_EVAL_ROOT,
   type AiBucket,
+  type AnswererClusterArgs,
   type AnswererEvalCase,
   type ClustersFile,
   DEFAULT_CLUSTER_MODEL,
@@ -832,7 +833,7 @@ describe("end-to-end runAnswererCluster: pipeline, budget stop & resume, and pri
       "2",
       "--concurrency",
       "2",
-    ]);
+    ]) as AnswererClusterArgs;
 
     const outcome = await runAnswererCluster(args, {
       createBenchChat,
@@ -905,7 +906,7 @@ describe("end-to-end runAnswererCluster: pipeline, budget stop & resume, and pri
     ];
 
     // Pass 1: budget $0.08 allows 2 cluster calls ($0.10 >= $0.08 after 2nd, so 3rd call hits budget check).
-    const pass1 = await runAnswererCluster(parseAnswererArgs([...baseArgs, "--budget", "0.08"]), {
+    const pass1 = await runAnswererCluster(parseAnswererArgs([...baseArgs, "--budget", "0.08"]) as AnswererClusterArgs, {
       createBenchChat,
       chat: chat1.client,
       jev: jev1.client,
@@ -926,7 +927,7 @@ describe("end-to-end runAnswererCluster: pipeline, budget stop & resume, and pri
     // Pass 2: budget $0.07 finishes the 3rd target ($0.05) + 1st Jev batch ($0.03 -> total $0.08 >= $0.07), stops before 2nd Jev batch.
     const chat2 = makeSmartClusterChat(0.05);
     const jev2 = makeSmartBucketJev(0.03);
-    const pass2 = await runAnswererCluster(parseAnswererArgs([...baseArgs, "--budget", "0.07"]), {
+    const pass2 = await runAnswererCluster(parseAnswererArgs([...baseArgs, "--budget", "0.07"]) as AnswererClusterArgs, {
       createBenchChat,
       chat: chat2.client,
       jev: jev2.client,
@@ -946,7 +947,7 @@ describe("end-to-end runAnswererCluster: pipeline, budget stop & resume, and pri
     // Pass 3: budget $1 finishes the remaining 1 Jev batch with 0 cluster calls and writes final outputs.
     const chat3 = makeSmartClusterChat(0.05);
     const jev3 = makeSmartBucketJev(0.03);
-    const pass3 = await runAnswererCluster(parseAnswererArgs([...baseArgs, "--budget", "1"]), {
+    const pass3 = await runAnswererCluster(parseAnswererArgs([...baseArgs, "--budget", "1"]) as AnswererClusterArgs, {
       createBenchChat,
       chat: chat3.client,
       jev: jev3.client,
@@ -1004,7 +1005,7 @@ describe("end-to-end runAnswererCluster: pipeline, budget stop & resume, and pri
       "2",
       "--human-export",
       humanExportPath,
-    ]);
+    ]) as AnswererClusterArgs;
 
     // Missing JEV_API_KEY fails fast BEFORE spending on clustering.
     await expect(
