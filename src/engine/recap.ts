@@ -54,6 +54,7 @@ export async function writeRecap(
           { role: "system", content: RECAP_SYSTEM },
           { role: "user", content: recapRequest(r) },
         ],
+        reasoningEffort: "low",
       },
       signal ? AbortSignal.any([signal, timeout]) : timeout,
     );

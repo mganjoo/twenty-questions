@@ -81,6 +81,7 @@ describe("guesser recap", () => {
     expect(saved).toEqual([result]);
     expect(gameRow(config, result, "v").cost_usd).toBeCloseTo(result.usage.guesser.cost + result.usage.answerer.cost + 0.003);
     expect(chat.recaps[0]!.model).toBe(config.guesser);
+    expect(chat.recaps[0]!.reasoningEffort).toBe("low");
     expect(userText(chat.recaps[0]!)).toContain("You got it in 2.");
     expect(userText(chat.recaps[0]!)).not.toContain("The answer was");
   });
