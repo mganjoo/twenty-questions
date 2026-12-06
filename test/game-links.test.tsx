@@ -570,11 +570,37 @@ describe("watchReducer and comparison UI helpers", () => {
         },
       }),
     );
-    expect(loadedHtml).toContain('<div class="recap coaching">');
+    expect(loadedHtml).toContain('<div class="end-notes">');
+    expect(loadedHtml.match(/class="end-notes"/g)).toHaveLength(1);
+    expect(loadedHtml.match(/class="end-note"/g)).toHaveLength(2);
+    expect(loadedHtml).not.toContain('class="recap');
+    expect(loadedHtml).toContain('<div class="wh-role">Guesser looks back</div>');
     expect(loadedHtml).toContain('<div class="wh-role">How yours compared</div>');
     expect(loadedHtml).toContain('<p class="rise">You narrowed to Europe on turn 1.</p>');
     expect(loadedHtml).toContain('<p class="rise">Holding off on narrow guesses until turn 4 saves turns.</p>');
     expect(loadedHtml.indexOf("Guesser looks back")).toBeLessThan(loadedHtml.indexOf("How yours compared"));
+
+    const recapOnlyHtml = renderToStaticMarkup(
+      createElement(EndCard, {
+        win: true,
+        text: "Got it in 4",
+        title: "Eiffel Tower",
+        recap: { heading: "Guesser looks back", text: "Europe first paid off." },
+      }),
+    );
+    expect(recapOnlyHtml.match(/class="end-notes"/g)).toHaveLength(1);
+    expect(recapOnlyHtml.match(/class="end-note"/g)).toHaveLength(1);
+    expect(recapOnlyHtml).toContain('<div class="wh-role">Guesser looks back</div>');
+    expect(recapOnlyHtml).not.toContain("How yours compared");
+
+    const neitherHtml = renderToStaticMarkup(
+      createElement(EndCard, {
+        win: true,
+        text: "Got it in 4",
+        title: "Eiffel Tower",
+      }),
+    );
+    expect(neitherHtml).not.toContain("end-notes");
   });
 
   it("tracks coachingPending and merges coaching in watchReducer and coachingView", () => {

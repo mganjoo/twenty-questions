@@ -300,23 +300,27 @@ export function EndCard({
         </div>
       )}
       {subtitle && <div className="end-sub">{subtitle}</div>}
-      {recap && (
-        <div className="recap">
-          <div className="wh-role">{recap.heading ?? `${recap.by} looks back`}</div>
-          {recap.text === null ? <Dots /> : <p className="rise">{recap.text}</p>}
-        </div>
-      )}
-      {coaching && (
-        <div className="recap coaching">
-          <div className="wh-role">{coaching.heading}</div>
-          {coaching.text === null ? (
-            <Dots />
-          ) : (
-            coachingParagraphs.map((p, i) => (
-              <p key={i} className="rise">
-                {p}
-              </p>
-            ))
+      {(recap || coaching) && (
+        <div className="end-notes">
+          {recap && (
+            <section className="end-note">
+              <div className="wh-role">{recap.heading ?? `${recap.by} looks back`}</div>
+              {recap.text === null ? <Dots /> : <p className="rise">{recap.text}</p>}
+            </section>
+          )}
+          {coaching && (
+            <section className="end-note">
+              <div className="wh-role">{coaching.heading}</div>
+              {coaching.text === null ? (
+                <Dots />
+              ) : (
+                coachingParagraphs.map((p, i) => (
+                  <p key={i} className="rise">
+                    {p}
+                  </p>
+                ))
+              )}
+            </section>
           )}
         </div>
       )}
