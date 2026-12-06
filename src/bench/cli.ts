@@ -17,6 +17,7 @@ import type { GameResult } from "../engine/types";
 import { annualViews, fetchArticle, fetchRedirects } from "../engine/wiki";
 import { ANSWERER, BENCH_ROUTES, GUESSERS, SEASON, paths } from "./config";
 import { parseAdversarialArgs, runAdversarial } from "./adversarial";
+import { parseAnswererArgs, runAnswerer } from "./answerer";
 import { compareRuns, formatComparison } from "./compare";
 import { type Job, runJobs } from "./runner";
 import { articlePath, loadArticle, loadResults, loadTargets, saveTargets, writeJson } from "./store";
@@ -273,9 +274,15 @@ export function parseBenchArgs(argv: string[]) {
 }
 
 async function main(argv = process.argv.slice(2)) {
+  if (argv[0] === "--") argv = argv.slice(1);
   if (argv[0] === "adversarial") {
     const advArgs = parseAdversarialArgs(argv.slice(1));
     await runAdversarial(advArgs, { createBenchChat });
+    return;
+  }
+  if (argv[0] === "answerer") {
+    const ansArgs = parseAnswererArgs(argv.slice(1));
+    await runAnswerer(ansArgs, { createBenchChat });
     return;
   }
   if (argv[0] === "upload") {
@@ -313,7 +320,7 @@ async function main(argv = process.argv.slice(2)) {
       break;
     default:
       console.log(
-        "usage: bench snapshot | run --budget N [--run name --guessers a,b --targets x,y --trials 2 --route spec --answerer model --stratify n] | aggregate | accuracy | compare --base run --alt run | adversarial [all|pool|search|verify|screen] --budget N --run name --category cat | upload --run name [--season s --local --public]",
+        "usage: bench snapshot | run --budget N [--run name --guessers a,b --targets x,y --trials 2 --route spec --answerer model --stratify n] | aggregate | accuracy | compare --base run --alt run | adversarial [all|pool|search|verify|screen] --budget N --run name --category cat | answerer cluster --run name --sources r1,r2 [--count 250 --budget N --cluster-model m --human-export path --concurrency 6 --route spec] | upload --run name [--season s --local --public]",
       );
   }
 }
