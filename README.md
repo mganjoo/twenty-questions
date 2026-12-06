@@ -88,6 +88,18 @@ pnpm bench upload --run full-1           # upload private/results/<season>/full-
 
 `adversarial` finds hard target candidates for a category without fixing a secret up front: it builds and caches a Wikipedia title pool (`pool`), plays a 20-turn search game where a cheap sorter model (`anthropic/claude-haiku-5.5` by default) keeps the larger half of the pool after each question (`search`), replays the search questions with the real article-reading answerer to verify survivors (`verify`), and screens verified candidates as normal games against other guessers (`screen`). Run all phases together or one phase at a time (`pnpm bench adversarial search ...`); every phase resumes from `private/adversarial/<run>/` (where `candidates.json` and screen transcripts are written) and enforces `--budget`. It never edits `private/targets.json`.
 
+`answerer` benchmarks candidate answerer models on real questions from past games. Everything lives in `private/answerer-eval/<run>/`:
+
+```sh
+pnpm bench answerer cluster --run v1 --sources full-1,full-2 --budget 5   # cluster past questions, sample cases.json across 6 buckets
+pnpm bench answerer label --run v1 --budget 15                           # 3 judge models label each case; splits go to review.json
+pnpm bench answerer label --run v1 --apply-review                        # fold hand-filled review.json answers into gold.json
+pnpm bench answerer run --run v1 --models a/x,b/y --budget 15            # each candidate answers every gold case: results/<model>.json
+pnpm bench answerer report --run v1                                      # scorecard per model, overall and per bucket (free)
+```
+
+`report` sorts models by hard flip rate (a plain yes/no case answered the opposite way), then accuracy, then cost, and lists each model's first 10 hard flips. A `-` means the metric had no cases to count.
+
 By default (`BENCH_ROUTES` in `src/bench/config.ts`), `run` sends every model through OpenRouter (`OPENROUTER_API_KEY`). With OpenRouter BYOK, OpenRouter bills your own OpenAI/Anthropic/Google accounts; the benchmark counts the upstream charge (`cost_details.upstream_inference_cost`) plus OpenRouter's fee toward `--budget`. To call a provider directly instead, use `--route`:
 
 ```sh

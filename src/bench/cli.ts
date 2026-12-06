@@ -320,7 +320,7 @@ async function main(argv = process.argv.slice(2)) {
       break;
     default:
       console.log(
-        "usage: bench snapshot | run --budget N [--run name --guessers a,b --targets x,y --trials 2 --route spec --answerer model --stratify n] | aggregate | accuracy | compare --base run --alt run | adversarial [all|pool|search|verify|screen] --budget N --run name --category cat | answerer [cluster|label|run] --run name ... | upload --run name [--season s --local --public]",
+        "usage: bench snapshot | run --budget N [--run name --guessers a,b --targets x,y --trials 2 --route spec --answerer model --stratify n] | aggregate | accuracy | compare --base run --alt run | adversarial [all|pool|search|verify|screen] --budget N --run name --category cat | answerer [cluster|label|run|report] --run name ... | upload --run name [--season s --local --public]",
       );
   }
 }

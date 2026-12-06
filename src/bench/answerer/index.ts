@@ -25,6 +25,7 @@ import {
 } from "./extract";
 import { loadEvalSnapshotCandidates, loadHumanExportCandidates } from "./human";
 import { type AnswererLabelArgs, type AnswererLabelOutcome, runAnswererLabel } from "./label";
+import { type AnswererReportArgs, type AnswererReportOutcome, runAnswererReport } from "./report";
 import { type AnswererRunArgs, type AnswererRunOutcome, runAnswererEval } from "./run";
 import { sampleStratifiedCases } from "./sample";
 import {
@@ -57,9 +58,10 @@ export const ANSWERER_USAGE = [
   "  bench answerer cluster --run <name> --sources <run1,run2> [--count 250] [--budget <usd>] [--cluster-model <id>] [--human-export <path>] [--concurrency 6] [--route <spec>] [--seed 20]",
   "  bench answerer label --run <name> [--models m1,m2,m3] [--budget <usd>] [--concurrency 6] [--route <spec>] [--apply-review]",
   "  bench answerer run --run <name> --models <m1,m2,...> [--budget <usd>] [--concurrency 8] [--route <spec>]",
+  "  bench answerer report --run <name>",
 ].join("\n");
 
-export type AnswererCommand = "cluster" | "label" | "run";
+export type AnswererCommand = "cluster" | "label" | "run" | "report";
 
 export interface AnswererClusterArgs {
   command: "cluster";
@@ -74,7 +76,7 @@ export interface AnswererClusterArgs {
   seed: number;
 }
 
-export type AnswererArgs = AnswererClusterArgs | AnswererLabelArgs | AnswererRunArgs;
+export type AnswererArgs = AnswererClusterArgs | AnswererLabelArgs | AnswererRunArgs | AnswererReportArgs;
 
 function parsePositiveInt(raw: string | undefined, name: string, fallback: number): number {
   if (raw === undefined) return fallback;
@@ -109,7 +111,7 @@ function parseCsvList(raw: string | undefined): string[] {
 export function parseAnswererArgs(argv: string[]): AnswererArgs {
   const args = argv[0] === "--" ? argv.slice(1) : argv;
   if (args.length === 0 || args[0]!.startsWith("-")) {
-    throw new Error(`missing answerer subcommand (expected "cluster", "label", or "run")\n${ANSWERER_USAGE}`);
+    throw new Error(`missing answerer subcommand (expected "cluster", "label", "run", or "report")\n${ANSWERER_USAGE}`);
   }
   const [command, ...rest] = args;
 
@@ -229,8 +231,23 @@ export function parseAnswererArgs(argv: string[]): AnswererArgs {
       };
     }
 
+    case "report": {
+      const { values, positionals } = parseArgs({
+        args: rest,
+        allowPositionals: true,
+        options: { run: { type: "string" } },
+      });
+      if (positionals.length > 0) {
+        throw new Error(`unexpected positional arguments: ${positionals.join(" ")}\n${ANSWERER_USAGE}`);
+      }
+      if (!values.run) {
+        throw new Error(`--run is required\n${ANSWERER_USAGE}`);
+      }
+      return { command: "report", run: validateRunName(values.run) };
+    }
+
     default:
-      throw new Error(`unknown answerer subcommand "${command}" (expected "cluster", "label", or "run")\n${ANSWERER_USAGE}`);
+      throw new Error(`unknown answerer subcommand "${command}" (expected "cluster", "label", "run", or "report")\n${ANSWERER_USAGE}`);
   }
 }
 
@@ -649,7 +666,11 @@ export async function runAnswererCluster(
   };
 }
 
-export type AnswererOutcome = AnswererClusterOutcome | AnswererLabelOutcome | AnswererRunOutcome;
+export type AnswererOutcome =
+  | AnswererClusterOutcome
+  | AnswererLabelOutcome
+  | AnswererRunOutcome
+  | AnswererReportOutcome;
 
 export async function runAnswerer(args: AnswererArgs, deps: AnswererClusterDeps): Promise<AnswererOutcome> {
   switch (args.command) {
@@ -659,6 +680,8 @@ export async function runAnswerer(args: AnswererArgs, deps: AnswererClusterDeps)
       return runAnswererLabel(args, deps);
     case "run":
       return runAnswererEval(args, deps);
+    case "report":
+      return runAnswererReport(args, { rootDir: deps.rootDir, log: deps.log });
   }
 }
 
@@ -669,6 +692,7 @@ export * from "./eval";
 export * from "./extract";
 export * from "./human";
 export * from "./label";
+export * from "./report";
 export * from "./run";
 export * from "./sample";
 export * from "./types";
