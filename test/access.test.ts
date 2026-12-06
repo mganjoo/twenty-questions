@@ -16,7 +16,7 @@ import { emptyUsage } from "../src/engine/types";
 import { Caps } from "../src/relay/caps";
 import { handleApi, type DebugApi, type GamesApi } from "../src/relay/handler";
 
-const SITE = "https://20questions.ganjoo.xyz";
+const SITE = "https://twentyquestions.org";
 const TEAM = "ganjoo";
 const ISSUER = `https://${TEAM}.cloudflareaccess.com`;
 const AUD = "a".repeat(64);
@@ -155,14 +155,14 @@ describe("parseAccessConfig", () => {
 describe("hasSuspiciousPath", () => {
   it("flags dot-segments and backslashes that could bypass edge path matching", () => {
     for (const url of [
-      "https://20questions.ganjoo.xyz/api/x/../debug/things",
-      "https://20questions.ganjoo.xyz/api/x/%2e%2e/debug/things",
-      "https://20questions.ganjoo.xyz/api/x/%2E%2E/debug/things",
-      "https://20questions.ganjoo.xyz/api/x/.%2e/debug/things",
-      "https://20questions.ganjoo.xyz/api/./debug/things",
-      "https://20questions.ganjoo.xyz/api\\debug\\things",
-      "https://20questions.ganjoo.xyz/api%5cdebug/things",
-      "https://20questions.ganjoo.xyz/api/debug/..",
+      "https://twentyquestions.org/api/x/../debug/things",
+      "https://twentyquestions.org/api/x/%2e%2e/debug/things",
+      "https://twentyquestions.org/api/x/%2E%2E/debug/things",
+      "https://twentyquestions.org/api/x/.%2e/debug/things",
+      "https://twentyquestions.org/api/./debug/things",
+      "https://twentyquestions.org/api\\debug\\things",
+      "https://twentyquestions.org/api%5cdebug/things",
+      "https://twentyquestions.org/api/debug/..",
     ]) {
       expect(hasSuspiciousPath(url), url).toBe(true);
     }
@@ -170,12 +170,12 @@ describe("hasSuspiciousPath", () => {
 
   it("allows normal routes and dots inside segment names or query strings", () => {
     for (const url of [
-      "https://20questions.ganjoo.xyz/",
-      "https://20questions.ganjoo.xyz/debug",
-      "https://20questions.ganjoo.xyz/api/debug/things",
-      "https://20questions.ganjoo.xyz/api/debug/games?q=..%2Ftest",
-      "https://20questions.ganjoo.xyz/api/stats?title=Dr.%20Strangelove",
-      "https://20questions.ganjoo.xyz/replay/dr.-strangelove",
+      "https://twentyquestions.org/",
+      "https://twentyquestions.org/debug",
+      "https://twentyquestions.org/api/debug/things",
+      "https://twentyquestions.org/api/debug/games?q=..%2Ftest",
+      "https://twentyquestions.org/api/stats?title=Dr.%20Strangelove",
+      "https://twentyquestions.org/replay/dr.-strangelove",
     ]) {
       expect(hasSuspiciousPath(url), url).toBe(false);
     }
@@ -390,7 +390,7 @@ describe("Cloudflare Access JWT verification on /api/debug/*", () => {
 
 describe("resolveDebugAccess", () => {
   it("fails closed in production and preview even if DEV_UPSTREAM or CF-Ray is present", () => {
-    const prodReq = new Request("https://20questions.ganjoo.xyz/api/debug/things");
+    const prodReq = new Request("https://twentyquestions.org/api/debug/things");
     const previewReq = new Request("https://abc-twenty-questions.user.workers.dev/api/debug/things");
     const localWithRay = new Request("http://localhost:5306/api/debug/things", { headers: { "CF-Ray": "8a1b2c3d-SJC" } });
     const localReq = new Request("http://localhost:5306/api/debug/things");
@@ -416,7 +416,7 @@ describe("resolveDebugAccess", () => {
 
   it("caches the verifier per config and invalidates when config changes", () => {
     const cache: { current: AccessCache | undefined } = { current: undefined };
-    const req = new Request("https://20questions.ganjoo.xyz/api/debug/things");
+    const req = new Request("https://twentyquestions.org/api/debug/things");
     const v1 = resolveDebugAccess({ CF_ACCESS_TEAM: TEAM, CF_ACCESS_AUD: AUD }, req, cache);
     const v2 = resolveDebugAccess({ CF_ACCESS_TEAM: TEAM, CF_ACCESS_AUD: AUD }, req, cache);
     const v3 = resolveDebugAccess({ CF_ACCESS_TEAM: TEAM, CF_ACCESS_AUD: "b".repeat(64) }, req, cache);

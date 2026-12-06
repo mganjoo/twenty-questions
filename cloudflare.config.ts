@@ -13,7 +13,7 @@ export default defineConfig({
     compatibilityDate: "2026-11-01",
     compatibilityFlags: ["nodejs_compat"],
     entrypoint,
-    domains: ["20questions.ganjoo.xyz"],
+    domains: ["twentyquestions.org"],
     // Off for production (the custom domain above is the only address); previewUrls gives Worker Previews HTTPS workers.dev URLs.
     workersDev: false,
     previewUrls: true,

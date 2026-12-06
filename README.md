@@ -113,7 +113,7 @@ Requires `OPENROUTER_API_KEY` and `JEV_API_KEY`. `pnpm test` validates the fixtu
 
 ## Web app
 
-The site and its API run as one Cloudflare Worker (`cloudflare.config.ts`, deployed with the `cf` CLI) at https://20questions.ganjoo.xyz. A Durable Object keeps the free-tier caps.
+The site and its API run as one Cloudflare Worker (`cloudflare.config.ts`, deployed with the `cf` CLI) at https://twentyquestions.org. A Durable Object keeps the free-tier caps.
 
 ```sh
 pnpm dev      # cf dev on http://localhost:5173, reads secrets from .dev.vars
@@ -150,7 +150,7 @@ Live, in your own Chrome (a DevTools-based browser agent):
 
 ### Staging previews
 
-Any branch pushed to `preview/<name>` deploys to a temporary Cloudflare Worker Preview URL via GitHub Actions (`.github/workflows/preview.yml`) without touching production (`https://20questions.ganjoo.xyz`). Deleting the `preview/<name>` branch deletes the preview.
+Any branch pushed to `preview/<name>` deploys to a temporary Cloudflare Worker Preview URL via GitHub Actions (`.github/workflows/preview.yml`) without touching production (`https://twentyquestions.org`). Deleting the `preview/<name>` branch deletes the preview.
 
 ```sh
 git push -f origin HEAD:refs/heads/preview/<name>   # stage current HEAD
@@ -178,7 +178,7 @@ Locally, `cf dev` keeps its own copy: `curl -X POST localhost:5173/cdn-cgi/local
 One-time setup in Cloudflare Zero Trust:
 
 1. Open **Zero Trust → Access → Applications → Add an application → Self-hosted**.
-2. Create **one** application with two public hostnames covering both `20questions.ganjoo.xyz/debug*` and `20questions.ganjoo.xyz/api/debug/*` (so both share a single AUD tag). Attach one Allow policy for your email only (no Service Auth or Bypass rules) and pick a short session duration (the Worker honours tokens until `exp`).
+2. Create **one** application with two public hostnames covering both `twentyquestions.org/debug*` and `twentyquestions.org/api/debug/*` (so both share a single AUD tag). Attach one Allow policy for your email only (no Service Auth or Bypass rules) and pick a short session duration (the Worker honours tokens until `exp`).
 3. Copy your team slug (`<team>` from `https://<team>.cloudflareaccess.com`) and the application's **Application Audience (AUD) Tag**.
 4. Set the Worker secrets on `twenty-questions` (leave them unset in **Previews Base** so preview URLs stay closed at `403`; the old `DEBUG_OWNERS` secret can be deleted):
 
@@ -192,10 +192,10 @@ cf workers secrets update --worker twenty-questions --type secret_text CF_ACCESS
 Verify after setup:
 
 ```sh
-curl -i https://20questions.ganjoo.xyz/api/debug/things                              # 302 to Access login
+curl -i https://twentyquestions.org/api/debug/things                              # 302 to Access login
 curl -i -H 'Cf-Access-Authenticated-User-Email: you@example.com' \
-  https://20questions.ganjoo.xyz/api/debug/things                                    # 302 (or 403 at Worker)
-curl -i --path-as-is https://20questions.ganjoo.xyz/api/x/../debug/things            # 302 to Access login (or 400 at Worker)
+  https://twentyquestions.org/api/debug/things                                    # 302 (or 403 at Worker)
+curl -i --path-as-is https://twentyquestions.org/api/x/../debug/things            # 302 to Access login (or 400 at Worker)
 ```
 
 Locally, `/debug` is open without Access only when running `cf dev` against a local fake upstream (`TQ_DEV_UPSTREAM=http://localhost:<port> pnpm dev`) with no `CF_ACCESS_*` variables set.
