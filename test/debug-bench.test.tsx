@@ -1,0 +1,327 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { emptyUsage, type GameEvent, type GameResult } from "../src/engine/types";
+import { summarizeBenchGames, type BenchGameRow, type BenchRunSummary } from "../src/server/archive";
+import {
+  benchFacets,
+  benchGameHref,
+  benchGamesUrl,
+  benchGameUrl,
+  benchHref,
+  loadBenchGame,
+  loadBenchGames,
+  loadBenchRuns,
+  parseDebugRoute,
+  resolveBenchRun,
+} from "../web/src/lib/debug";
+import { BenchGameView, BenchListView } from "../web/src/screens/Debug";
+
+function makeRow(o: {
+  id?: string;
+  guesser: string;
+  effort?: string | null;
+  targetId: string;
+  targetTitle: string;
+  category?: string;
+  tier?: string | null;
+  outcome: GameResult["outcome"];
+  turns?: number;
+  guesserCost?: number;
+  answererCost?: number;
+  judgeCost?: number;
+  durationMs?: number;
+}): BenchGameRow {
+  return {
+    season: "season-3",
+    run: "full-1",
+    id: o.id ?? `${o.guesser.replace("/", "-")}${o.effort ? `--${o.effort}` : ""}__${o.targetId}__t1`,
+    started_at: "2026-12-01T00:00:00Z",
+    target_id: o.targetId,
+    target_title: o.targetTitle,
+    target_category: o.category ?? "place",
+    target_tier: o.tier ?? null,
+    guesser: o.guesser,
+    guesser_effort: o.effort ?? null,
+    answerer: "anthropic/claude-haiku-5.5",
+    outcome: o.outcome,
+    turns_used: o.turns ?? 12,
+    guesser_cost_usd: o.guesserCost ?? 0.01,
+    answerer_cost_usd: o.answererCost ?? 0.018,
+    judge_cost_usd: o.judgeCost ?? 0.002,
+    duration_ms: o.durationMs ?? 12_300,
+  };
+}
+
+const sampleRuns: BenchRunSummary[] = [
+  { season: "season-3", run: "full-1", games: 5 },
+  { season: "season-1", run: "pilot", games: 14 },
+];
+
+const sampleRows: BenchGameRow[] = [
+  makeRow({ guesser: "a/one", effort: "high", targetId: "paris", targetTitle: "Paris", tier: "easy", outcome: "won", turns: 3 }),
+  makeRow({ guesser: "a/one", effort: "low", targetId: "paris", targetTitle: "Paris", tier: "easy", outcome: "lost", turns: 20 }),
+  makeRow({ guesser: "a/one", effort: "high", targetId: "tokyo", targetTitle: "Tokyo", tier: "hard", outcome: "forfeit", turns: 7 }),
+  makeRow({ guesser: "b/two", targetId: "tokyo", targetTitle: "Tokyo", tier: "hard", outcome: "error", turns: 0 }),
+  makeRow({ guesser: "b/two", targetId: "paris", targetTitle: "Paris", tier: "easy", outcome: "won", turns: 9 }),
+];
+
+const sampleEvents: GameEvent[] = [
+  { type: "nudge", text: "Please call ask_question." },
+  {
+    type: "question",
+    turn: 1,
+    question: "Is it in Europe?",
+    answer: "yes",
+    reason: "Capital of France [L2].",
+    rejectedReplies: ["Maybe, let me check."],
+    commands: [{ command: "grep -n France /article.md", output: "2:Paris is the capital of France." }],
+    cited: [2],
+    citedUnseen: [3],
+    guesserReasoning: "Start with continents <first>.",
+  },
+  { type: "guess", turn: 2, guess: "Lyon", correct: false, method: "jev", probability: 0.12, guesserReasoning: "Try Lyon first." },
+  { type: "guess", turn: 3, guess: "Paris", correct: true, method: "alias" },
+];
+
+const sampleGame: GameResult = {
+  id: sampleRows[0]!.id,
+  target: { id: "paris", title: "Paris", category: "place", revid: 7 },
+  guesser: "a/one",
+  guesserEffort: "high",
+  answerer: "anthropic/claude-haiku-5.5",
+  revealCategory: true,
+  outcome: "won",
+  turnsUsed: 3,
+  events: sampleEvents,
+  usage: {
+    guesser: { calls: 3, promptTokens: 1200, cachedTokens: 400, completionTokens: 250, cost: 0.01 },
+    answerer: { calls: 4, promptTokens: 2100, cachedTokens: 900, completionTokens: 180, cost: 0.018 },
+    judge: { calls: 1, promptTokens: 100, cachedTokens: 0, completionTokens: 10, cost: 0.002 },
+  },
+  durationMs: 12_300,
+  startedAt: "2026-12-01T00:00:00Z",
+};
+
+describe("debug bench routing & URL helpers", () => {
+  it("parses site, game, bench list, and bench game routes", () => {
+    expect(parseDebugRoute("")).toEqual({ view: "site" });
+    expect(parseDebugRoute("0b8a3c52-1f2e-4c8b-9a0d-2e5f6a7b8c9d")).toEqual({
+      view: "game",
+      id: "0b8a3c52-1f2e-4c8b-9a0d-2e5f6a7b8c9d",
+    });
+    expect(parseDebugRoute("bench")).toEqual({
+      view: "bench",
+      query: { season: undefined, run: undefined, guesser: undefined, target: undefined, outcome: undefined, category: undefined, tier: undefined },
+    });
+    expect(parseDebugRoute("bench?season=season-3&run=full-1&guesser=a%2Fone%40high&outcome=won&tier=easy")).toEqual({
+      view: "bench",
+      query: { season: "season-3", run: "full-1", guesser: "a/one@high", target: undefined, outcome: "won", category: undefined, tier: "easy" },
+    });
+    expect(parseDebugRoute("bench/season-3/full-1/a-one--high__paris__t1?outcome=won")).toEqual({
+      view: "benchGame",
+      season: "season-3",
+      run: "full-1",
+      id: "a-one--high__paris__t1",
+      query: { outcome: "won" },
+    });
+  });
+
+  it("builds bench hrefs and API URLs with encoded parameters", () => {
+    expect(benchHref({ season: "season-3", run: "full-1", guesser: "a/one@high", outcome: "won" })).toBe(
+      "/debug/bench?season=season-3&run=full-1&guesser=a%2Fone%40high&outcome=won",
+    );
+    expect(benchGameHref("season-3", "full-1", "a/one@high__paris", { outcome: "won" })).toBe(
+      "/debug/bench/season-3/full-1/a%2Fone%40high__paris?outcome=won",
+    );
+    expect(benchGamesUrl("season-3", "full-1", { guesser: "a/one@high", tier: "hard" })).toBe(
+      "/api/debug/bench/games?season=season-3&run=full-1&guesser=a%2Fone%40high&tier=hard",
+    );
+    expect(benchGameUrl("season-3", "full-1", "g1")).toBe("/api/debug/bench/game?season=season-3&run=full-1&id=g1");
+    expect(resolveBenchRun(sampleRuns, { season: "season-1", run: "pilot" })).toEqual(sampleRuns[1]);
+    expect(resolveBenchRun(sampleRuns, {})).toEqual(sampleRuns[0]);
+    expect(resolveBenchRun([], {})).toBeNull();
+  });
+});
+
+describe("Debug Bench UI with mocked fetch", () => {
+  it("loads runs list and renders unfiltered summaries and games table", async () => {
+    const requested: string[] = [];
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      requested.push(url);
+      expect(init?.redirect).toBe("manual");
+      if (url === "/api/debug/bench/runs") {
+        return Response.json({ runs: sampleRuns });
+      }
+      if (url === "/api/debug/bench/games?season=season-3&run=full-1") {
+        return Response.json({ season: "season-3", run: "full-1", games: sampleRows, summary: summarizeBenchGames(sampleRows) });
+      }
+      return Response.json({ error: "not_found" }, { status: 404 });
+    };
+
+    const runs = await loadBenchRuns(mockFetch);
+    const games = await loadBenchGames("season-3", "full-1", {}, mockFetch);
+    expect(requested).toEqual(["/api/debug/bench/runs", "/api/debug/bench/games?season=season-3&run=full-1"]);
+
+    const html = renderToStaticMarkup(createElement(BenchListView, { runs, games, query: {} }));
+
+    // Top navigation
+    expect(html).toContain('href="/debug"');
+    expect(html).toContain('href="/debug/bench"');
+    expect(html).toContain('aria-current="page"');
+
+    // Run selector and filter options
+    expect(html).toContain("season-3 / full-1 (5)");
+    expect(html).toContain("season-1 / pilot (14)");
+    expect(html).toContain("a/one@high");
+    expect(html).toContain("a/one@low");
+    expect(html).toContain("b/two");
+    expect(html).toContain("Paris (place, easy)");
+    expect(html).toContain("Tokyo (place, hard)");
+    expect(html).toContain(">easy<");
+    expect(html).toContain(">hard<");
+    expect(html).toContain("5 games");
+    expect(html).not.toContain(">Clear<");
+
+    // Summaries and games table
+    expect(html).toContain("Win rate by guesser");
+    expect(html).toContain("Solve rate by target");
+    expect(html).toContain("67%");
+    expect(html).toContain("0%");
+    expect(html).toContain(`href="/debug/bench/season-3/full-1/${encodeURIComponent(sampleRows[0]!.id)}"`);
+    expect(html).toContain("$0.0300");
+    expect(html).toContain("12.3s");
+    expect(html).toContain("forfeit");
+    expect(html).toContain("error");
+  });
+
+  it("loads filtered bench games and preserves full facet dropdowns and Clear link", async () => {
+    const requested: string[] = [];
+    const filteredRows = sampleRows.filter((r) => r.guesser === "a/one" && r.guesser_effort === "high" && r.outcome === "won");
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      requested.push(url);
+      if (url === "/api/debug/bench/runs") return Response.json({ runs: sampleRuns });
+      if (url === "/api/debug/bench/games?season=season-3&run=full-1&guesser=a%2Fone%40high&outcome=won&tier=easy") {
+        return Response.json({ season: "season-3", run: "full-1", games: filteredRows, summary: summarizeBenchGames(filteredRows) });
+      }
+      return Response.json({ error: "not_found" }, { status: 404 });
+    };
+
+    const query = { season: "season-3", run: "full-1", guesser: "a/one@high", outcome: "won", tier: "easy" };
+    const runs = await loadBenchRuns(mockFetch);
+    const games = await loadBenchGames("season-3", "full-1", { guesser: "a/one@high", outcome: "won", tier: "easy" }, mockFetch);
+    expect(requested).toEqual([
+      "/api/debug/bench/runs",
+      "/api/debug/bench/games?season=season-3&run=full-1&guesser=a%2Fone%40high&outcome=won&tier=easy",
+    ]);
+
+    const facets = benchFacets(sampleRows, query);
+    const html = renderToStaticMarkup(createElement(BenchListView, { runs, games, query, facets }));
+
+    expect(html).toContain("1 of 5 games");
+    expect(html).toContain('href="/debug/bench?season=season-3&amp;run=full-1"');
+    expect(html).toContain(">Clear<");
+    // Cached facets still offer other guessers/targets
+    expect(html).toContain("b/two");
+    expect(html).toContain("Tokyo (place, hard)");
+    // Matching game link preserves filters; excluded games are not in the table
+    expect(html).toContain(`href="/debug/bench/season-3/full-1/${encodeURIComponent(sampleRows[0]!.id)}?guesser=a%2Fone%40high&amp;outcome=won&amp;tier=easy"`);
+    expect(html).not.toContain(encodeURIComponent(sampleRows[2]!.id));
+  });
+
+  it("renders plain empty/no-runs, no-matching-games, and 403 restricted states", async () => {
+    const emptyRuns = await loadBenchRuns(async () => Response.json({ runs: [] }));
+    const emptyHtml = renderToStaticMarkup(createElement(BenchListView, { runs: emptyRuns, games: { kind: "loading" }, query: {} }));
+    expect(emptyHtml).toContain("No benchmark runs uploaded yet.");
+    expect(emptyHtml).toContain('href="/debug"');
+
+    const forbidden = await loadBenchRuns(async () => Response.json({ error: "forbidden" }, { status: 403 }));
+    const gateHtml = renderToStaticMarkup(createElement(BenchListView, { runs: forbidden, games: { kind: "loading" }, query: {} }));
+    expect(gateHtml).toContain("Access restricted.");
+    expect(gateHtml).not.toContain("season-3");
+    expect(gateHtml).not.toContain('href="/debug/bench"');
+
+    const runs = await loadBenchRuns(async () => Response.json({ runs: sampleRuns }));
+    const noMatch = await loadBenchGames("season-3", "full-1", { outcome: "error", target: "paris" }, async () =>
+      Response.json({ season: "season-3", run: "full-1", games: [], summary: { guessers: [], targets: [] } }),
+    );
+    const noMatchHtml = renderToStaticMarkup(
+      createElement(BenchListView, { runs, games: noMatch, query: { season: "season-3", run: "full-1", outcome: "error", target: "paris" } }),
+    );
+    expect(noMatchHtml).toContain("0 of 5 games");
+    expect(noMatchHtml).toContain("No matching games.");
+  });
+
+  it("loads and renders a bench game page with Q&A, reasoning, line citations, Jev, usage/costs, and duration", async () => {
+    const requested: string[] = [];
+    const mockFetch: typeof fetch = async (input, init) => {
+      requested.push(String(input));
+      expect(init?.redirect).toBe("manual");
+      return Response.json(sampleGame);
+    };
+
+    const loaded = await loadBenchGame("season-3", "full-1", sampleGame.id, mockFetch);
+    expect(requested).toEqual([`/api/debug/bench/game?season=season-3&run=full-1&id=${encodeURIComponent(sampleGame.id)}`]);
+
+    // Default collapsed state: previews show, fold bodies start collapsed
+    const collapsed = renderToStaticMarkup(
+      createElement(BenchGameView, { season: "season-3", run: "full-1", query: { outcome: "won" }, game: loaded }),
+    );
+    expect(collapsed).toContain('href="/debug/bench?season=season-3&amp;run=full-1&amp;outcome=won"');
+    expect(collapsed).toContain("← season-3 / full-1");
+    expect(collapsed).toContain("https://en.wikipedia.org/w/index.php?title=Paris&amp;oldid=7");
+    expect(collapsed).toContain("a/one@high vs anthropic/claude-haiku-5.5");
+    expect(collapsed).toContain("3 turns");
+    expect(collapsed).toContain("$0.0300");
+    expect(collapsed).toContain("12.3s");
+    expect(collapsed).toContain("category shown");
+    // Per-side usage table
+    expect(collapsed).toContain(">guesser<");
+    expect(collapsed).toContain(">answerer<");
+    expect(collapsed).toContain(">judge<");
+    expect(collapsed).toContain("1,200");
+    expect(collapsed).toContain("$0.0180");
+    expect(collapsed).toContain("$0.0020");
+    // Turn-by-turn Q&A, citations (line numbers only), Jev & alias verdicts, nudge
+    expect(collapsed).toContain("Please call ask_question.");
+    expect(collapsed).toContain("Is it in Europe?");
+    expect(collapsed).toContain(">Yes<");
+    expect(collapsed).toContain("Capital of France [L2].");
+    expect(collapsed).toContain("Cited L2, L3 (not read)");
+    expect(collapsed).not.toContain("Paris is the capital of France.");
+    expect(collapsed).toContain("Start with continents &lt;first&gt;.");
+    expect(collapsed).toContain('aria-expanded="false"');
+    expect(collapsed).toContain("Jev p=0.12");
+    expect(collapsed).toContain("alias match");
+    expect(collapsed).toContain("Expand all");
+    expect(collapsed).toContain("Collapse all");
+
+    // Expanded state: reasoning, answerer commands, and rejected replies open inside Fold bodies
+    const expanded = renderToStaticMarkup(
+      createElement(BenchGameView, { season: "season-3", run: "full-1", game: loaded, defaultOpen: true }),
+    );
+    expect(expanded).toContain('aria-expanded="true"');
+    expect(expanded).toContain("$ grep -n France /article.md");
+    expect(expanded).toContain("2:Paris is the capital of France.");
+    expect(expanded).toContain("Maybe, let me check.");
+  });
+
+  it("shows forfeitBy and error reasons on bench game pages", async () => {
+    const errored: GameResult = {
+      ...sampleGame,
+      outcome: "forfeit",
+      forfeitBy: "guesser",
+      reason: "upstream 502",
+      events: [],
+      usage: { guesser: emptyUsage(), answerer: emptyUsage(), judge: emptyUsage() },
+    };
+    const loaded = await loadBenchGame("season-3", "full-1", errored.id, async () => Response.json(errored));
+    const html = renderToStaticMarkup(createElement(BenchGameView, { season: "season-3", run: "full-1", game: loaded }));
+    expect(html).toContain("forfeit");
+    expect(html).toContain("by guesser");
+    expect(html).toContain("upstream 502");
+    expect(html).toContain("No events.");
+  });
+});

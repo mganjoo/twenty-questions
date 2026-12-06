@@ -1,10 +1,36 @@
 import type { Message } from "../../../src/engine/openrouter";
 import { ANSWER_TEXT, CORRECTION, MALFORMED_CALL, NUDGE } from "../../../src/engine/rules";
+import { formatGuesserKey } from "../../../src/engine/scoring";
 import type { GameResult } from "../../../src/engine/types";
-import type { DebugAnswerTurn, DebugGame, GameListing, LiveGameListing, LiveGameStatus, ThingListing } from "../../../src/server/archive";
+import type {
+  BenchGameRow,
+  BenchGamesResponse,
+  BenchGuesserSummary,
+  BenchRunSummary,
+  BenchTargetSummary,
+  DebugAnswerTurn,
+  DebugGame,
+  GameListing,
+  LiveGameListing,
+  LiveGameStatus,
+  ThingListing,
+} from "../../../src/server/archive";
 import type { FeedbackRow } from "../../../src/server/feedback";
 
-export type { DebugAnswerTurn, DebugGame, FeedbackRow, GameListing, LiveGameListing, LiveGameStatus, ThingListing };
+export type {
+  BenchGameRow,
+  BenchGamesResponse,
+  BenchGuesserSummary,
+  BenchRunSummary,
+  BenchTargetSummary,
+  DebugAnswerTurn,
+  DebugGame,
+  FeedbackRow,
+  GameListing,
+  LiveGameListing,
+  LiveGameStatus,
+  ThingListing,
+};
 
 export type Load<T> =
   | { kind: "loading" }
@@ -147,3 +173,168 @@ export const isGameUuid = (q: string) => UUID_RE.test(q.trim());
 
 // Games from /api/debug/live that are not yet archived in D1.
 export const inProgress = (games: readonly LiveGameListing[]): LiveGameListing[] => games.filter((g) => g.status !== "archived");
+
+export interface BenchFilters {
+  guesser?: string;
+  target?: string;
+  outcome?: string;
+  category?: string;
+  tier?: string;
+}
+
+export interface BenchQuery extends BenchFilters {
+  season?: string;
+  run?: string;
+}
+
+export type DebugRoute =
+  | { view: "site" }
+  | { view: "game"; id: string }
+  | { view: "bench"; query: BenchQuery }
+  | { view: "benchGame"; season: string; run: string; id: string; query: BenchFilters };
+
+const safeDecode = (s: string) => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+};
+
+export function parseBenchQuery(search: string): BenchQuery {
+  const p = new URLSearchParams(search);
+  const get = (k: string) => p.get(k)?.trim() || undefined;
+  return {
+    season: get("season"),
+    run: get("run"),
+    guesser: get("guesser"),
+    target: get("target"),
+    outcome: get("outcome"),
+    category: get("category"),
+    tier: get("tier"),
+  };
+}
+
+export function parseDebugRoute(path: string): DebugRoute {
+  const qIdx = path.indexOf("?");
+  const pathname = (qIdx === -1 ? path : path.slice(0, qIdx)).replace(/^\/+/, "");
+  const search = qIdx === -1 ? "" : path.slice(qIdx + 1);
+  if (!pathname) return { view: "site" };
+  if (pathname === "bench" || pathname === "bench/") {
+    return { view: "bench", query: parseBenchQuery(search) };
+  }
+  if (pathname.startsWith("bench/")) {
+    const parts = pathname.slice("bench/".length).split("/").filter(Boolean);
+    const q = parseBenchQuery(search);
+    if (parts.length === 3) {
+      return {
+        view: "benchGame",
+        season: safeDecode(parts[0]!),
+        run: safeDecode(parts[1]!),
+        id: safeDecode(parts[2]!),
+        query: {
+          ...(q.guesser ? { guesser: q.guesser } : {}),
+          ...(q.target ? { target: q.target } : {}),
+          ...(q.outcome ? { outcome: q.outcome } : {}),
+          ...(q.category ? { category: q.category } : {}),
+          ...(q.tier ? { tier: q.tier } : {}),
+        },
+      };
+    }
+    return { view: "bench", query: q };
+  }
+  return { view: "game", id: safeDecode(pathname) };
+}
+
+export function benchQueryString(q: BenchQuery): string {
+  const p = new URLSearchParams();
+  for (const k of ["season", "run", "guesser", "target", "outcome", "category", "tier"] as const) {
+    const v = q[k]?.trim();
+    if (v) p.set(k, v);
+  }
+  const s = p.toString();
+  return s ? `?${s}` : "";
+}
+
+export const benchHref = (q: BenchQuery = {}) => `/debug/bench${benchQueryString(q)}`;
+
+export const benchGameHref = (season: string, run: string, id: string, filters: BenchFilters = {}) =>
+  `/debug/bench/${encodeURIComponent(season)}/${encodeURIComponent(run)}/${encodeURIComponent(id)}${benchQueryString(filters)}`;
+
+export const hasBenchFilters = (f: BenchFilters) => Boolean(f.guesser || f.target || f.outcome || f.category || f.tier);
+
+export const benchRunsUrl = () => "/api/debug/bench/runs";
+
+export const benchGamesUrl = (season: string, run: string, f: BenchFilters = {}) =>
+  `/api/debug/bench/games${benchQueryString({ season, run, ...f })}`;
+
+export const benchGameUrl = (season: string, run: string, id: string) => {
+  const p = new URLSearchParams({ season, run, id });
+  return `/api/debug/bench/game?${p.toString()}`;
+};
+
+export const loadBenchRuns = (fetchFn: typeof fetch = fetch) => load<{ runs: BenchRunSummary[] }>(benchRunsUrl(), fetchFn);
+
+export const loadBenchGames = (season: string, run: string, f: BenchFilters = {}, fetchFn: typeof fetch = fetch) =>
+  load<BenchGamesResponse>(benchGamesUrl(season, run, f), fetchFn);
+
+export const loadBenchGame = (season: string, run: string, id: string, fetchFn: typeof fetch = fetch) =>
+  load<GameResult>(benchGameUrl(season, run, id), fetchFn);
+
+export const benchRowGuesserKey = (r: Pick<BenchGameRow, "guesser" | "guesser_effort">) =>
+  r.guesser_effort ? `${r.guesser}@${r.guesser_effort}` : r.guesser;
+
+export const benchResultGuesserKey = (g: Pick<GameResult, "guesser" | "guesserEffort">) =>
+  formatGuesserKey(g.guesser, g.guesserEffort);
+
+export const benchRowCost = (r: Pick<BenchGameRow, "guesser_cost_usd" | "answerer_cost_usd" | "judge_cost_usd">) =>
+  r.guesser_cost_usd + r.answerer_cost_usd + r.judge_cost_usd;
+
+export const benchTargetMeta = (category: string, tier?: string | null) => [category, tier].filter(Boolean).join(", ");
+
+export function resolveBenchRun(runs: readonly BenchRunSummary[], q: Pick<BenchQuery, "season" | "run">): BenchRunSummary | null {
+  if (!runs.length) return null;
+  if (q.season && q.run) {
+    const match = runs.find((r) => r.season === q.season && r.run === q.run);
+    if (match) return match;
+  }
+  return runs[0]!;
+}
+
+export interface BenchFacets {
+  guessers: string[];
+  targets: Array<{ id: string; title: string; category: string; tier: string | null }>;
+  categories: string[];
+  tiers: string[];
+}
+
+const TIER_ORDER: Record<string, number> = { easy: 0, medium: 1, hard: 2 };
+
+export function benchFacets(rows: readonly BenchGameRow[], active: BenchFilters = {}): BenchFacets {
+  const guessers = new Set<string>();
+  const targets = new Map<string, { id: string; title: string; category: string; tier: string | null }>();
+  const categories = new Set<string>();
+  const tiers = new Set<string>();
+
+  for (const r of rows) {
+    guessers.add(benchRowGuesserKey(r));
+    if (!targets.has(r.target_id)) {
+      targets.set(r.target_id, { id: r.target_id, title: r.target_title, category: r.target_category, tier: r.target_tier });
+    }
+    if (r.target_category) categories.add(r.target_category);
+    if (r.target_tier) tiers.add(r.target_tier);
+  }
+  if (active.guesser) guessers.add(active.guesser);
+  if (active.target && !targets.has(active.target)) {
+    targets.set(active.target, { id: active.target, title: active.target, category: "", tier: null });
+  }
+  if (active.category) categories.add(active.category);
+  if (active.tier) tiers.add(active.tier);
+
+  return {
+    guessers: [...guessers].sort((a, b) => a.localeCompare(b)),
+    targets: [...targets.values()].sort((a, b) => a.title.localeCompare(b.title)),
+    categories: [...categories].sort((a, b) => a.localeCompare(b)),
+    tiers: [...tiers].sort((a, b) => (TIER_ORDER[a] ?? 99) - (TIER_ORDER[b] ?? 99) || a.localeCompare(b)),
+  };
+}

@@ -35,7 +35,6 @@ export const paths = {
   publicTargets: join(ROOT, "benchmark/targets.json"),
   privateTargets: join(ROOT, "private/targets.json"),
   articles: (isPrivate: boolean) => join(ROOT, isPrivate ? "private/articles" : "benchmark/articles"),
-  resultsRoot: (isPrivate: boolean) => join(ROOT, isPrivate ? "private/results" : "results"),
   results: (isPrivate: boolean, run: string, season: string = SEASON) => join(ROOT, isPrivate ? "private/results" : "results", season, run),
   webData: join(ROOT, "web/public/data"),
 };

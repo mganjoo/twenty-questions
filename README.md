@@ -79,15 +79,12 @@ pnpm bench run --budget 3 --run pilot --targets tiger,zheng-he --trials 1
 pnpm bench aggregate --run pilot         # leaderboard + public replays into web/public/data
 pnpm bench accuracy --run pilot          # Jev grades a sample of the answerer's replies
 pnpm bench adversarial --run s3-place --category place --budget 1
-pnpm bench upload --run full-1           # upload private/results/<season>/full-1 into D1 (bench_games) for /debug
-pnpm bench view                          # browse private/results/<season>/full-1 transcripts at http://127.0.0.1:5180
+pnpm bench upload --run full-1           # upload private/results/<season>/full-1 into D1 (bench_games) for /debug Bench
 ```
 
 `run` skips games that already have a result, so rerunning after a crash or a budget stop picks up where it left off. It stops starting new games once `--budget` dollars are spent (direct-provider calls count their nominal USD list cost toward `--budget`).
 
-`upload` bulk-loads a run's JSON transcripts (and target tiers) into the D1 `bench_games` table with idempotent `INSERT OR REPLACE` batches via `cf d1 raw`, served only behind Cloudflare Access under `/api/debug/bench/*` (never written to `web/public/data/` or exposed on public routes). It reads `private/results/<season>/<run>` and uploads to remote `twenty-questions-games` by default; pass `--local` to target `pnpm dev`'s local D1, `--public` to read `results/` instead of `private/results/`, and `--season` to override the active season (`pnpm bench upload --local --public --season season-1 --run pilot`).
-
-`view` is a local, read-only transcript browser: a table of games filterable by guesser, target and outcome, win rate per guesser, solve rate per target, and each game's full turn-by-turn transcript. It reads private results by default; `--public` reads `results/` instead, and `--season`, `--run` and `--port` pick another run (`pnpm bench view --public --season season-1 --run pilot`). Given a run that doesn't exist, it lists the ones that do.
+`upload` bulk-loads a run's JSON transcripts (and target tiers) into the D1 `bench_games` table with idempotent `INSERT OR REPLACE` batches via `cf d1 raw`, served behind Cloudflare Access in `/debug` (**Bench** tab, `/debug/bench`, backed by `/api/debug/bench/*`) and never written to `web/public/data/` or exposed on public routes. It reads `private/results/<season>/<run>` and uploads to remote `twenty-questions-games` by default; pass `--local` to target `pnpm dev`'s local D1, `--public` to read `results/` instead of `private/results/`, and `--season` to override the active season (`pnpm bench upload --local --public --season season-1 --run pilot`).
 
 `adversarial` finds hard target candidates for a category without fixing a secret up front: it builds and caches a Wikipedia title pool (`pool`), plays a 20-turn search game where a cheap sorter model (`anthropic/claude-haiku-5.5` by default) keeps the larger half of the pool after each question (`search`), replays the search questions with the real article-reading answerer to verify survivors (`verify`), and screens verified candidates as normal games against other guessers (`screen`). Run all phases together or one phase at a time (`pnpm bench adversarial search ...`); every phase resumes from `private/adversarial/<run>/` (where `candidates.json` and screen transcripts are written) and enforces `--budget`. It never edits `private/targets.json`.
 

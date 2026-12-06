@@ -985,3 +985,67 @@ select.chip option { color: #000; }
 .dbg-turn { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
 .dbg-turn-head { font-weight: 600; padding: 4px 0; border-bottom: 1px solid var(--line); }
 .dbg-system { margin-bottom: 4px; }
+.dbg-nav { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
+.dbg-nav a { padding: 8px 14px; border-bottom: 2px solid transparent; font-weight: 600; color: var(--muted); }
+.dbg-nav a:hover { color: var(--text); }
+.dbg-nav a.on { color: var(--text); border-color: var(--accent); }
+.dbg-bench-filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+.dbg-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: 100%; }
+.dbg-field > span { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.dbg-select {
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 30px 6px 10px;
+  max-width: 100%;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5L6 6.5L11 1.5' fill='none' stroke='%23cfd2f0' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+}
+.dbg-select option { background: var(--bg); color: var(--text); }
+.dbg-select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px rgba(124, 108, 255, 0.28); }
+.dbg-bench-clear { align-self: flex-end; }
+.dbg-bench-count { margin: -6px 0 0; font-size: 13px; }
+.dbg-bench-cols { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 18px; }
+.dbg-bench-cols > section, .dbg > section { min-width: 0; }
+.dbg-table-wrap { overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; }
+.dbg-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.dbg-table th, .dbg-table td { text-align: left; padding: 6px 6px; border-bottom: 1px solid var(--line); vertical-align: top; white-space: nowrap; }
+.dbg-table th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); font-weight: 600; }
+.dbg-table th.n, .dbg-table td.n { text-align: right; font-variant-numeric: tabular-nums; }
+.dbg-table tbody tr:hover { background: var(--panel); }
+.dbg-table tbody tr.on { background: var(--panel-strong); }
+.dbg-table a:hover { text-decoration: underline; }
+.dbg-table-total td { border-top: 1px solid var(--line); border-bottom: 0; }
+.dbg-bar-title { padding: 8px 0; font-weight: 600; font-size: 14px; }
+.dbg-bench-events { display: flex; flex-direction: column; gap: 8px; }
+.dbg-bench-turn { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.dbg-bench-turn.guess { border-left: 3px solid var(--accent); }
+.dbg-bench-turn.nudge { border-left: 3px solid var(--no); }
+.dbg-bench-turn-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 8px; min-width: 0; }
+.dbg-bench-t { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; min-width: 2.4em; flex: none; }
+.dbg-bench-q { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
+.dbg-ans { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; flex: none; }
+.dbg-ans.yes { color: var(--yes); }
+.dbg-ans.no { color: var(--no); }
+.dbg-ans.not_sure { color: var(--idk); }
+.dbg-ans.invalid_question { color: var(--invalid); }
+.dbg-bench-jev { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.dbg-bench-reason { font-size: 13px; color: var(--muted); line-height: 1.45; overflow-wrap: anywhere; }
+.dbg-bench-cite { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) {
+  .dbg-bench-cols { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+  .dbg-nav a { min-height: 44px; display: inline-flex; align-items: center; }
+  .dbg-bench-filters { display: grid; grid-template-columns: 1fr; }
+  .dbg-select { font-size: 16px; min-height: 44px; width: 100%; }
+  .dbg-bench-clear { min-height: 44px; justify-self: start; display: inline-flex; align-items: center; }
+  .dbg-table { font-size: 12px; }
+  .dbg-table th { font-size: 10px; }
+  .dbg-table th, .dbg-table td { padding: 5px 4px; }
+}

@@ -1,18 +1,38 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import type { Message } from "../../../src/engine/openrouter";
+import { ANSWER_TEXT } from "../../../src/engine/rules";
+import type { GameEvent, GameResult } from "../../../src/engine/types";
 import {
   bashCommand,
+  benchFacets,
+  benchGameHref,
+  benchGamesUrl,
+  benchGameUrl,
+  benchHref,
+  benchResultGuesserKey,
+  benchRowCost,
+  benchRowGuesserKey,
+  benchRunsUrl,
+  benchTargetMeta,
   byCategory,
   exactMatch,
+  hasBenchFilters,
   inProgress,
   isGameUuid,
   lineCount,
   load,
   marks,
+  parseDebugRoute,
   prettyArgs,
   preview,
+  resolveBenchRun,
   shape,
   turnLabel,
+  type BenchFacets,
+  type BenchFilters,
+  type BenchGamesResponse,
+  type BenchQuery,
+  type BenchRunSummary,
   type DebugGame,
   type FeedbackRow,
   type GameListing,
@@ -26,7 +46,24 @@ import { Link } from "../ui";
 
 // For milind only: /api/debug/* is gated by Cloudflare Access JWT verification (src/auth/access.ts).
 export function Debug({ path }: { path: string }) {
-  return path ? <GamePage key={path} id={decodeURIComponent(path)} /> : <ListPage />;
+  const r = parseDebugRoute(path);
+  if (r.view === "bench") return <BenchPage query={r.query} />;
+  if (r.view === "benchGame") return <BenchGamePage key={`${r.season}/${r.run}/${r.id}`} season={r.season} run={r.run} id={r.id} query={r.query} />;
+  if (r.view === "game") return <GamePage key={r.id} id={r.id} />;
+  return <ListPage />;
+}
+
+function DebugNav({ active }: { active: "site" | "bench" }) {
+  return (
+    <nav className="dbg-nav" aria-label="Debug views">
+      <Link href="/debug" className={active === "site" ? "on" : undefined} aria-current={active === "site" ? "page" : undefined}>
+        Site
+      </Link>
+      <Link href="/debug/bench" className={active === "bench" ? "on" : undefined} aria-current={active === "bench" ? "page" : undefined}>
+        Bench
+      </Link>
+    </nav>
+  );
 }
 
 function useLoad<T>(url: string | null, reload = 0): Load<T> {
@@ -63,6 +100,8 @@ function Gate<T>({ s, children }: { s: Load<T>; children: (data: T) => ReactNode
 
 const when = (iso: string) => iso.slice(0, 16).replace("T", " ");
 const cost = (usd: number) => `$${usd.toFixed(4)}`;
+const pct = (x: number | null) => (x === null ? "–" : `${Math.round(x * 100)}%`);
+const secs = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 
 function ListPage() {
   const [q, setQ] = useState("");
@@ -85,6 +124,7 @@ function ListPage() {
 
   return (
     <div className="dbg">
+      <DebugNav active="site" />
       <form
         className="dbg-search"
         onSubmit={(e) => {
@@ -229,13 +269,13 @@ const FoldAll = createContext<{ open: boolean; v: number }>({ open: false, v: 0 
 
 function Fold({ label, children, start = false, className = "" }: { label: ReactNode; children: ReactNode; start?: boolean; className?: string }) {
   const all = useContext(FoldAll);
-  const [open, setOpen] = useState(start);
+  const [open, setOpen] = useState(all.v ? all.open : start);
   useEffect(() => {
     if (all.v) setOpen(all.open);
   }, [all]);
   return (
     <div className={`dbg-fold ${className}`}>
-      <button className="dbg-fold-head" onClick={() => setOpen(!open)} aria-expanded={open}>
+      <button type="button" className="dbg-fold-head" onClick={() => setOpen(!open)} aria-expanded={open}>
         <span className="dbg-caret">{open ? "▾" : "▸"}</span> {label}
       </button>
       {open && <div className="dbg-fold-body">{children}</div>}
@@ -422,6 +462,574 @@ function MessageView({ msg, mark, toolName }: { msg: Message; mark: Mark | null;
           </div>
         );
       })}
+    </div>
+  );
+}
+
+const BENCH_OUTCOMES = ["won", "lost", "forfeit", "error"] as const;
+
+function withActiveFacets(base: BenchFacets, active: BenchFilters): BenchFacets {
+  const guessers = active.guesser && !base.guessers.includes(active.guesser) ? [...base.guessers, active.guesser].sort() : base.guessers;
+  const targets =
+    active.target && !base.targets.some((t) => t.id === active.target)
+      ? [...base.targets, { id: active.target, title: active.target, category: "", tier: null }].sort((a, b) => a.title.localeCompare(b.title))
+      : base.targets;
+  const categories = active.category && !base.categories.includes(active.category) ? [...base.categories, active.category].sort() : base.categories;
+  const tiers = active.tier && !base.tiers.includes(active.tier) ? [...base.tiers, active.tier] : base.tiers;
+  return { guessers, targets, categories, tiers };
+}
+
+function BenchPage({ query }: { query: BenchQuery }) {
+  const runs = useLoad<{ runs: BenchRunSummary[] }>(benchRunsUrl());
+  const selected = runs.kind === "ok" ? resolveBenchRun(runs.data.runs, query) : null;
+  const filters: BenchFilters = {
+    guesser: query.guesser,
+    target: query.target,
+    outcome: query.outcome,
+    category: query.category,
+    tier: query.tier,
+  };
+  const filtered = hasBenchFilters(filters);
+  const gamesUrl = selected ? benchGamesUrl(selected.season, selected.run, filters) : null;
+  const games = useLoad<BenchGamesResponse>(gamesUrl);
+  const runKey = selected ? `${selected.season}\0${selected.run}` : null;
+  const [facetsByRun, setFacetsByRun] = useState<Record<string, BenchFacets>>({});
+
+  useEffect(() => {
+    if (!runKey || filtered || games.kind !== "ok") return;
+    setFacetsByRun((prev) => ({ ...prev, [runKey]: benchFacets(games.data.games) }));
+  }, [runKey, filtered, games]);
+
+  useEffect(() => {
+    if (!selected || !runKey || !filtered || facetsByRun[runKey]) return;
+    let live = true;
+    load<BenchGamesResponse>(benchGamesUrl(selected.season, selected.run)).then((r) => {
+      if (live && r.kind === "ok") {
+        setFacetsByRun((prev) => ({ ...prev, [runKey]: benchFacets(r.data.games) }));
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, [selected?.season, selected?.run, runKey, filtered, facetsByRun]);
+
+  const cached = runKey ? facetsByRun[runKey] : undefined;
+  const facets = cached ? withActiveFacets(cached, filters) : undefined;
+  return <BenchListView runs={runs} games={games} query={query} facets={facets} />;
+}
+
+export function BenchListView({
+  runs,
+  games,
+  query,
+  facets,
+  onNavigate = navigate,
+}: {
+  runs: Load<{ runs: BenchRunSummary[] }>;
+  games: Load<BenchGamesResponse>;
+  query: BenchQuery;
+  facets?: BenchFacets;
+  onNavigate?: (to: string) => void;
+}) {
+  if (runs.kind !== "ok") return <Gate s={runs}>{() => null}</Gate>;
+  if (!runs.data.runs.length) {
+    return (
+      <div className="dbg">
+        <DebugNav active="bench" />
+        <p className="muted">No benchmark runs uploaded yet.</p>
+      </div>
+    );
+  }
+
+  const selected = resolveBenchRun(runs.data.runs, query)!;
+  const filters: BenchFilters = {
+    guesser: query.guesser,
+    target: query.target,
+    outcome: query.outcome,
+    category: query.category,
+    tier: query.tier,
+  };
+  const filtered = hasBenchFilters(filters);
+  const opts = facets ?? (games.kind === "ok" ? benchFacets(games.data.games, filters) : benchFacets([], filters));
+
+  const setFilter = (patch: Partial<BenchFilters>) => {
+    onNavigate(benchHref({ season: selected.season, run: selected.run, ...filters, ...patch }));
+  };
+
+  const selectRun = (val: string) => {
+    const sep = val.indexOf("\0");
+    if (sep === -1) return;
+    onNavigate(benchHref({ season: val.slice(0, sep), run: val.slice(sep + 1) }));
+  };
+
+  return (
+    <div className="dbg">
+      <DebugNav active="bench" />
+
+      <div className="dbg-bench-filters">
+        <label className="dbg-field">
+          <span>Run</span>
+          <select className="dbg-select" aria-label="Run" value={`${selected.season}\0${selected.run}`} onChange={(e) => selectRun(e.target.value)}>
+            {runs.data.runs.map((r) => (
+              <option key={`${r.season}\0${r.run}`} value={`${r.season}\0${r.run}`}>
+                {r.season} / {r.run} ({r.games})
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="dbg-field">
+          <span>Guesser</span>
+          <select className="dbg-select" aria-label="Guesser" value={filters.guesser ?? ""} onChange={(e) => setFilter({ guesser: e.target.value || undefined })}>
+            <option value="">All</option>
+            {opts.guessers.map((k) => (
+              <option key={k} value={k}>
+                {k}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="dbg-field">
+          <span>Target</span>
+          <select className="dbg-select" aria-label="Target" value={filters.target ?? ""} onChange={(e) => setFilter({ target: e.target.value || undefined })}>
+            <option value="">All</option>
+            {opts.targets.map((t) => {
+              const meta = benchTargetMeta(t.category, t.tier);
+              return (
+                <option key={t.id} value={t.id}>
+                  {t.title}
+                  {meta ? ` (${meta})` : ""}
+                </option>
+              );
+            })}
+          </select>
+        </label>
+
+        <label className="dbg-field">
+          <span>Outcome</span>
+          <select className="dbg-select" aria-label="Outcome" value={filters.outcome ?? ""} onChange={(e) => setFilter({ outcome: e.target.value || undefined })}>
+            <option value="">All</option>
+            {BENCH_OUTCOMES.map((o) => (
+              <option key={o} value={o}>
+                {o}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        {opts.categories.length > 0 && (
+          <label className="dbg-field">
+            <span>Category</span>
+            <select
+              className="dbg-select"
+              aria-label="Category"
+              value={filters.category ?? ""}
+              onChange={(e) => setFilter({ category: e.target.value || undefined })}
+            >
+              <option value="">All</option>
+              {opts.categories.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+
+        {opts.tiers.length > 0 && (
+          <label className="dbg-field">
+            <span>Tier</span>
+            <select className="dbg-select" aria-label="Tier" value={filters.tier ?? ""} onChange={(e) => setFilter({ tier: e.target.value || undefined })}>
+              <option value="">All</option>
+              {opts.tiers.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+
+        {filtered && (
+          <Link className="btn small dbg-bench-clear" href={benchHref({ season: selected.season, run: selected.run })}>
+            Clear
+          </Link>
+        )}
+      </div>
+
+      <Gate s={games}>
+        {(d) => (
+          <>
+            <p className="dbg-bench-count muted">
+              {filtered ? `${d.games.length} of ${selected.games} games` : `${d.games.length} ${d.games.length === 1 ? "game" : "games"}`}
+            </p>
+            {!d.games.length ? (
+              <p className="muted">{filtered ? "No matching games." : "No games in this run."}</p>
+            ) : (
+              <>
+                <div className="dbg-bench-cols">
+                  <section>
+                    <h3>Win rate by guesser</h3>
+                    <div className="dbg-table-wrap">
+                      <table className="dbg-table">
+                        <thead>
+                          <tr>
+                            <th>Guesser</th>
+                            <th className="n">Games</th>
+                            <th className="n">Won</th>
+                            <th className="n">Win</th>
+                            <th className="n">Turns</th>
+                            <th className="n">Forfeit</th>
+                            <th className="n">Error</th>
+                            <th className="n">$/game</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {d.summary.guessers.map((r) => (
+                            <tr key={r.key} className={filters.guesser === r.key ? "on" : undefined}>
+                              <td>
+                                <Link
+                                  href={benchHref({
+                                    season: selected.season,
+                                    run: selected.run,
+                                    ...filters,
+                                    guesser: filters.guesser === r.key ? undefined : r.key,
+                                  })}
+                                >
+                                  {r.key}
+                                </Link>
+                              </td>
+                              <td className="n">{r.games}</td>
+                              <td className="n">{r.wins}</td>
+                              <td className="n">{r.games ? pct(r.winRate) : "–"}</td>
+                              <td className="n">{r.games ? r.avgTurns.toFixed(1) : "–"}</td>
+                              <td className="n">{r.forfeits}</td>
+                              <td className="n">{r.errors}</td>
+                              <td className="n">{r.games ? cost(r.costPerGame) : "–"}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+
+                  <section>
+                    <h3>Solve rate by target</h3>
+                    <div className="dbg-table-wrap">
+                      <table className="dbg-table">
+                        <thead>
+                          <tr>
+                            <th>Target</th>
+                            <th className="n">Games</th>
+                            <th className="n">Solved</th>
+                            <th className="n">Rate</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {d.summary.targets.map((r) => (
+                            <tr key={r.id} className={filters.target === r.id ? "on" : undefined}>
+                              <td>
+                                <Link
+                                  href={benchHref({
+                                    season: selected.season,
+                                    run: selected.run,
+                                    ...filters,
+                                    target: filters.target === r.id ? undefined : r.id,
+                                  })}
+                                >
+                                  {r.title}
+                                </Link>
+                              </td>
+                              <td className="n">{r.games}</td>
+                              <td className="n">{r.wins}</td>
+                              <td className="n">{pct(r.rate)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+                </div>
+
+                <section>
+                  <h3>Games</h3>
+                  <div className="dbg-table-wrap">
+                    <table className="dbg-table">
+                      <thead>
+                        <tr>
+                          <th>Target</th>
+                          <th>Guesser</th>
+                          <th>Outcome</th>
+                          <th className="n">Turns</th>
+                          <th className="n">Cost</th>
+                          <th className="n">Time</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {d.games.map((g) => {
+                          const meta = benchTargetMeta(g.target_category, g.target_tier);
+                          return (
+                            <tr key={g.id}>
+                              <td>
+                                <Link href={benchGameHref(selected.season, selected.run, g.id, filters)}>
+                                  <b>{g.target_title}</b>
+                                </Link>
+                                {meta && <span className="muted"> {meta}</span>}
+                              </td>
+                              <td>{benchRowGuesserKey(g)}</td>
+                              <td>
+                                <span className={`dbg-outcome ${g.outcome}`}>{g.outcome}</span>
+                              </td>
+                              <td className="n">{g.turns_used}</td>
+                              <td className="n">{cost(benchRowCost(g))}</td>
+                              <td className="n">{secs(g.duration_ms)}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              </>
+            )}
+          </>
+        )}
+      </Gate>
+    </div>
+  );
+}
+
+function BenchGamePage({ season, run, id, query }: { season: string; run: string; id: string; query: BenchFilters }) {
+  const s = useLoad<GameResult>(benchGameUrl(season, run, id));
+  return <BenchGameView season={season} run={run} query={query} game={s} />;
+}
+
+export function BenchGameView({
+  season,
+  run,
+  query = {},
+  game,
+  defaultOpen = false,
+}: {
+  season: string;
+  run: string;
+  query?: BenchFilters;
+  game: Load<GameResult>;
+  defaultOpen?: boolean;
+}) {
+  const [all, setAll] = useState({ open: defaultOpen, v: defaultOpen ? 1 : 0 });
+  return (
+    <div className="dbg">
+      <div className="dbg-head">
+        <Link className="quiet dbg-back" href={benchHref({ season, run, ...query })}>
+          ← {season} / {run}
+        </Link>
+      </div>
+      <Gate s={game}>
+        {(g) => {
+          const sides = (["guesser", "answerer", "judge"] as const).map((side) => ({ side, u: g.usage[side] }));
+          const totals = sides.reduce(
+            (acc, { u }) => ({
+              calls: acc.calls + u.calls,
+              promptTokens: acc.promptTokens + u.promptTokens,
+              cachedTokens: acc.cachedTokens + u.cachedTokens,
+              completionTokens: acc.completionTokens + u.completionTokens,
+              cost: acc.cost + u.cost,
+            }),
+            { calls: 0, promptTokens: 0, cachedTokens: 0, completionTokens: 0, cost: 0 },
+          );
+          const wiki = g.target.revid
+            ? `https://en.wikipedia.org/w/index.php?title=${encodeURIComponent(g.target.title.replace(/ /g, "_"))}&oldid=${g.target.revid}`
+            : null;
+          return (
+            <>
+              <div className="dbg-summary">
+                {wiki ? (
+                  <a href={wiki} target="_blank" rel="noreferrer">
+                    <b>{g.target.title}</b> ↗
+                  </a>
+                ) : (
+                  <b>{g.target.title}</b>
+                )}{" "}
+                <span className="muted">({g.target.category})</span> · {benchResultGuesserKey(g)} vs {g.answerer} ·{" "}
+                <span className={`dbg-outcome ${g.outcome}`}>{g.outcome}</span>
+                {g.forfeitBy ? ` by ${g.forfeitBy}` : ""} · {g.turnsUsed} turns · {cost(totals.cost)} · {secs(g.durationMs)} · category{" "}
+                {g.revealCategory ? "shown" : "hidden"}
+                {g.startedAt ? ` · ${when(g.startedAt)}` : ""}
+                {g.reason && <div className="dbg-reason">{g.reason}</div>}
+                <div className="dbg-id muted">{g.id}</div>
+              </div>
+
+              <div className="dbg-table-wrap">
+                <table className="dbg-table">
+                  <thead>
+                    <tr>
+                      <th>Side</th>
+                      <th className="n">Calls</th>
+                      <th className="n">Prompt</th>
+                      <th className="n">Cached</th>
+                      <th className="n">Output</th>
+                      <th className="n">Cost</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sides.map(({ side, u }) => (
+                      <tr key={side}>
+                        <td>{side}</td>
+                        <td className="n">{u.calls}</td>
+                        <td className="n">{u.promptTokens.toLocaleString("en-US")}</td>
+                        <td className="n">{u.cachedTokens.toLocaleString("en-US")}</td>
+                        <td className="n">{u.completionTokens.toLocaleString("en-US")}</td>
+                        <td className="n">{cost(u.cost)}</td>
+                      </tr>
+                    ))}
+                    <tr className="dbg-table-total">
+                      <td>
+                        <b>total</b>
+                      </td>
+                      <td className="n">
+                        <b>{totals.calls}</b>
+                      </td>
+                      <td className="n">
+                        <b>{totals.promptTokens.toLocaleString("en-US")}</b>
+                      </td>
+                      <td className="n">
+                        <b>{totals.cachedTokens.toLocaleString("en-US")}</b>
+                      </td>
+                      <td className="n">
+                        <b>{totals.completionTokens.toLocaleString("en-US")}</b>
+                      </td>
+                      <td className="n">
+                        <b>{cost(totals.cost)}</b>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="dbg-bar">
+                <div className="dbg-bar-title">
+                  Transcript <span className="muted">· {g.events.length} {g.events.length === 1 ? "event" : "events"}</span>
+                </div>
+                <div className="dbg-all">
+                  <button type="button" onClick={() => setAll({ open: true, v: all.v + 1 })}>
+                    Expand all
+                  </button>
+                  <button type="button" onClick={() => setAll({ open: false, v: all.v + 1 })}>
+                    Collapse all
+                  </button>
+                </div>
+              </div>
+
+              <FoldAll.Provider value={all}>
+                {g.events.length ? (
+                  <div className="dbg-bench-events">
+                    {g.events.map((e, i) => (
+                      <BenchEventView key={i} event={e} />
+                    ))}
+                  </div>
+                ) : (
+                  <p className="muted">No events.</p>
+                )}
+              </FoldAll.Provider>
+            </>
+          );
+        }}
+      </Gate>
+    </div>
+  );
+}
+
+function BenchEventView({ event: e }: { event: GameEvent }) {
+  if (e.type === "nudge") {
+    return (
+      <div className="dbg-bench-turn nudge">
+        <div className="dbg-bench-turn-h">
+          <span className="dbg-mark nudge">nudge</span>
+          <span className="muted">{e.text}</span>
+        </div>
+      </div>
+    );
+  }
+
+  const reasoning = e.guesserReasoning ? (
+    <Fold
+      className="dbg-reasoning"
+      label={
+        <>
+          <span className="dbg-role">reasoning</span> <span className="muted">{preview(e.guesserReasoning)}</span>
+        </>
+      }
+    >
+      <pre>{e.guesserReasoning}</pre>
+    </Fold>
+  ) : null;
+
+  if (e.type === "guess") {
+    const jev = e.method === "jev" ? `Jev${e.probability !== undefined ? ` p=${e.probability.toFixed(2)}` : ""}` : "alias match";
+    return (
+      <div className="dbg-bench-turn guess">
+        <div className="dbg-bench-turn-h">
+          <span className="dbg-bench-t muted">T{e.turn}</span>
+          <span className="dbg-bench-q">
+            Guess: <b>{e.guess}</b>
+          </span>
+          <span className={`dbg-ans ${e.correct ? "yes" : "no"}`}>{e.correct ? "correct" : "wrong"}</span>
+          <span className="dbg-bench-jev muted">{jev}</span>
+        </div>
+        {reasoning}
+      </div>
+    );
+  }
+
+  const reason = e.reason || e.note;
+  const cited = [...e.cited.map((n) => `L${n}`), ...e.citedUnseen.map((n) => `L${n} (not read)`)];
+  return (
+    <div className="dbg-bench-turn">
+      <div className="dbg-bench-turn-h">
+        <span className="dbg-bench-t muted">T{e.turn}</span>
+        <span className="dbg-bench-q">{e.question}</span>
+        <span className={`dbg-ans ${e.answer}`}>{ANSWER_TEXT[e.answer] ?? e.answer}</span>
+      </div>
+      {reason && <div className="dbg-bench-reason">{reason}</div>}
+      {cited.length > 0 && <div className="dbg-bench-cite muted">Cited {cited.join(", ")}</div>}
+      {reasoning}
+      {e.commands.length > 0 && (
+        <Fold
+          label={
+            <>
+              <span className="dbg-role">answerer commands</span> <span className="muted">· {e.commands.length}</span>
+            </>
+          }
+        >
+          <div className="dbg-msgs">
+            {e.commands.map((c, j) => (
+              <div key={j} className="dbg-call">
+                <div className="dbg-call-name">$ {c.command}</div>
+                <pre className="mono">{c.output}</pre>
+              </div>
+            ))}
+          </div>
+        </Fold>
+      )}
+      {e.rejectedReplies.length > 0 && (
+        <Fold
+          label={
+            <>
+              <span className="dbg-role">rejected replies</span> <span className="muted">· {e.rejectedReplies.length}</span>
+            </>
+          }
+        >
+          <div className="dbg-msgs">
+            {e.rejectedReplies.map((r, j) => (
+              <div key={j} className="dbg-msg marked rejected">
+                <pre>{r}</pre>
+              </div>
+            ))}
+          </div>
+        </Fold>
+      )}
     </div>
   );
 }
