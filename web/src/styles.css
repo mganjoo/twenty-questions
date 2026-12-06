@@ -20,16 +20,29 @@
 
 * { box-sizing: border-box; }
 
-html, body, #root { height: 100%; }
-html { overflow-x: clip; }
+html, body, #root { min-height: 100%; }
+html {
+  background: var(--bg);
+  overflow-x: clip;
+}
 
 body {
   margin: 0;
-  background: var(--bg);
+  min-height: 100vh;
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  background: transparent;
   color: var(--text);
   font-family: var(--body);
   -webkit-font-smoothing: antialiased;
   overflow-x: clip;
+}
+
+#root {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
 }
 
 button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none; }
@@ -38,9 +51,14 @@ a { color: inherit; text-decoration: none; }
 
 .sky {
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: calc(-120px - env(safe-area-inset-bottom, 0px));
+  min-height: calc(100lvh + env(safe-area-inset-bottom, 0px));
   z-index: -1;
   overflow: hidden;
+  pointer-events: none;
   background: radial-gradient(1200px 800px at 80% -10%, #2a1f6b 0%, transparent 60%),
     radial-gradient(900px 700px at -10% 110%, #3b1650 0%, transparent 55%), var(--bg);
 }
@@ -54,10 +72,11 @@ a { color: inherit; text-decoration: none; }
 }
 
 .shell {
+  width: 100%;
   max-width: 980px;
   margin: 0 auto;
   padding: 20px 16px calc(24px + env(safe-area-inset-bottom));
-  min-height: 100%;
+  flex: 1;
   display: flex;
   flex-direction: column;
 }
@@ -66,7 +85,7 @@ a { color: inherit; text-decoration: none; }
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 28px;
+  margin-bottom: 24px;
 }
 .wordmark {
   font-family: var(--display);
@@ -80,16 +99,19 @@ a { color: inherit; text-decoration: none; }
 .wordmark .q { color: var(--accent-2); }
 
 .site-footer {
-  margin-top: 56px;
+  margin-top: 32px;
   padding: 4px 0 2px;
   text-align: center;
-  font-size: 12.5px;
-  line-height: 1.6;
-  color: var(--muted);
-  opacity: 0.8;
+  font-family: var(--display);
+  font-weight: 500;
+  font-size: 13px;
+  letter-spacing: -0.01em;
+  line-height: 1.5;
+  color: rgba(196, 198, 232, 0.78);
 }
 .site-footer-sep {
   margin: 0 7px;
+  opacity: 0.55;
 }
 .site-footer-link {
   display: inline-block;
@@ -97,7 +119,7 @@ a { color: inherit; text-decoration: none; }
   margin: -6px 0;
   color: inherit;
   text-decoration: underline;
-  text-decoration-color: rgba(154, 156, 196, 0.4);
+  text-decoration-color: rgba(196, 198, 232, 0.42);
   text-underline-offset: 3px;
   transition: color 0.15s, text-decoration-color 0.15s;
 }
@@ -111,8 +133,14 @@ a { color: inherit; text-decoration: none; }
   border-radius: 3px;
 }
 @media (max-width: 640px) {
+  .shell {
+    padding: 14px 16px calc(16px + env(safe-area-inset-bottom));
+  }
+  .topbar {
+    margin-bottom: 12px;
+  }
   .site-footer {
-    margin-top: 44px;
+    margin-top: 20px;
   }
   .site-footer-link {
     padding: 11px 0;
@@ -132,7 +160,8 @@ a { color: inherit; text-decoration: none; }
 .logo {
   font-family: var(--display);
   font-weight: 800;
-  font-size: clamp(120px, 28vw, 260px);
+  font-size: clamp(84px, 22vw, 184px);
+  font-size: clamp(84px, min(24vw, 24svh), 184px);
   line-height: 0.85;
   letter-spacing: -0.06em;
   /* Background-clip text only paints inside the border box; the negative letter-spacing
@@ -433,18 +462,27 @@ select.chip option { color: #000; }
 .spacer { height: 14px; }
 
 /* home picker */
+.play-screen { flex: 1; display: flex; flex-direction: column; }
 .top-links { display: flex; align-items: center; gap: 18px; }
 .quiet { color: var(--muted); font-size: 14px; }
 .quiet:hover { color: var(--text); }
 .home { gap: 0; justify-content: center; }
 .home.searching { justify-content: flex-start; }
-.intro { display: flex; flex-direction: column; align-items: center; overflow: hidden; padding: 48px 72px 8px; margin-top: -48px; } /* room for the ? glow and mode toggle shadow, which the height animation's clip would cut */
-.premise { font-family: var(--display); font-weight: 700; font-size: clamp(20px, 3.2vw, 28px); line-height: 1.25; letter-spacing: -0.02em; margin: 22px 0 14px; text-wrap: balance; }
+.intro { display: flex; flex-direction: column; align-items: center; overflow: hidden; padding: 36px 56px 8px; margin-top: -36px; } /* room for the ? glow and mode toggle shadow, which the height animation's clip would cut */
+.premise { font-family: var(--display); font-weight: 700; font-size: clamp(20px, 3.2vw, 28px); line-height: 1.2; letter-spacing: -0.02em; margin: 14px 0 6px; text-wrap: balance; }
+.howto {
+  margin: 0 0 16px;
+  max-width: 44ch;
+  font-size: 15px;
+  line-height: 1.45;
+  color: rgba(206, 208, 238, 0.86);
+  text-wrap: balance;
+}
 .mode-row {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  margin: 0 0 6px;
+  margin: 0 0 4px;
 }
 .mode-heading {
   font-size: 14px;
@@ -460,7 +498,7 @@ select.chip option { color: #000; }
 .mode-toggle {
   display: inline-flex;
   align-items: center;
-  padding: 4px;
+  padding: 3px;
   border-radius: 999px;
   background: var(--panel);
   border: 1px solid var(--line);
@@ -472,8 +510,8 @@ select.chip option { color: #000; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 64px;
-  padding: 8px 16px;
+  min-width: 60px;
+  padding: 7px 16px;
   border-radius: 999px;
   font-family: var(--display);
   font-weight: 700;
@@ -500,17 +538,17 @@ select.chip option { color: #000; }
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 .human-start { margin-top: 2px; }
-.pick-hint { margin: 14px 0 28px; font-size: 15px; color: var(--muted); }
-.picked { margin-top: 16px; display: flex; justify-content: center; }
+.pick-hint { margin: 16px 0 18px; font-size: 14px; color: rgba(186, 188, 226, 0.88); }
+.picked { margin-top: 14px; display: flex; justify-content: center; }
 .searching .picked { margin-top: 4px; }
-.controls { position: relative; z-index: 5; width: 100%; max-width: 660px; margin-top: 18px; display: flex; flex-direction: column; gap: 14px; }
-.others-head { margin: 44px 0 16px; font-size: 17px; font-weight: 700; color: var(--muted); letter-spacing: 0.01em; }
+.controls { position: relative; z-index: 5; width: 100%; max-width: 660px; margin-top: 16px; display: flex; flex-direction: column; gap: 12px; }
+.others-head { margin: 26px 0 14px; font-size: 15px; font-weight: 700; color: var(--muted); letter-spacing: 0.01em; }
 
-.cloud { display: flex; flex-wrap: wrap; justify-content: center; gap: 22px 18px; max-width: 720px; }
-.cloud-small { gap: 14px 12px; max-width: 620px; }
+.cloud { display: flex; flex-wrap: wrap; justify-content: center; gap: 18px 16px; max-width: 580px; }
+.cloud-small { gap: 12px 10px; max-width: 620px; }
 .tile-slot { display: inline-block; padding: 0; border-radius: 999px; position: relative; }
 .tile-slot:hover, .tile-slot:focus-visible { z-index: 1; }
 .tile-slot:focus-visible { outline: none; }
@@ -553,14 +591,21 @@ select.chip option { color: #000; }
 .why-btn { background: none; border: 0; padding: 0 2px; font: inherit; color: var(--text); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .hits-empty .why-note { margin: 6px auto 0; max-width: 36ch; font-size: 14px; color: var(--muted); }
 @media (max-width: 640px) {
-  .intro { padding: 40px 16px 8px; margin-top: -40px; }
-  .premise { min-height: 2.5em; display: flex; align-items: center; justify-content: center; }
-  .mode-btn { min-height: 36px; padding: 0 18px; display: inline-flex; align-items: center; font-size: 14px; }
-  .cloud { gap: 14px 10px; }
+  .intro { padding: 28px 16px 6px; margin-top: -28px; }
+  .premise { margin: 10px 0 4px; }
+  .howto { font-size: 14px; max-width: 34ch; margin: 0 0 12px; }
+  .mode-btn { min-height: 36px; padding: 0 16px; display: inline-flex; align-items: center; font-size: 14px; }
+  .pick-hint { margin: 12px 0 14px; }
+  .picked { margin-top: 10px; }
+  .controls { margin-top: 12px; gap: 6px; }
+  .human-controls { gap: 4px; }
+  .human-controls .rounds-status { margin-top: 2px; }
+  .others-head { margin: 8px 0 10px; font-size: 14px; }
+  .cloud { gap: 12px 10px; }
   .tile { font-size: 15px; padding: 9px 15px; }
   .cloud-small .tile { font-size: 13px; padding: 7px 12px; }
-  .picked-tile .tile { font-size: 20px; padding: 12px 18px 12px 24px; }
-  .search { font-size: 17px; padding: 16px 20px; }
+  .picked-tile .tile { font-size: 19px; padding: 11px 16px 11px 22px; }
+  .search { font-size: 17px; padding: 14px 18px; }
 }
 
 .game-wait { display: flex; justify-content: center; padding: 64px 0; }
@@ -596,7 +641,7 @@ select.chip option { color: #000; }
   margin-top: 6px;
 }
 @media (max-width: 640px) {
-  .human-start .btn.primary { height: 54px; padding: 0 26px; }
+  .human-start .btn.primary { height: 48px; padding: 0 26px; }
 }
 
 /* Watch: guesser on the left, answerer on the right, a sticky header over both. */

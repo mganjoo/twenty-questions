@@ -58,8 +58,8 @@ function Tile({ category, from, onClick, picked }: { category: Category; from: n
 }
 
 const MODES: ReadonlyArray<{ id: HomeMode; label: string }> = [
-  { id: "ai", label: "AI" },
   { id: "human", label: "Me" },
+  { id: "ai", label: "AI" },
 ];
 
 /**
@@ -68,7 +68,7 @@ const MODES: ReadonlyArray<{ id: HomeMode; label: string }> = [
  * and the rest drop to a smaller cloud at the bottom.
  */
 export function Home({
-  mode = "ai",
+  mode = "human",
   onMode,
   picked,
   onPick,
@@ -119,13 +119,18 @@ export function Home({
                   ?
                 </motion.span>
               </motion.div>
-              <p className="premise">{mode === "human" ? "Can you guess it in 20 questions?" : "Can the bot guess it in 20 questions?"}</p>
+              <p className="premise">{mode === "human" ? "Can you guess it?" : "Can AI guess it?"}</p>
+              <p className="howto">
+                {mode === "human"
+                  ? "AI picks a secret thing, and you get 20 yes/no questions."
+                  : "You pick a secret thing, and AI gets 20 yes/no questions."}
+              </p>
               {onMode && (
                 <div className="mode-row">
                   <span className="mode-heading" aria-hidden="true">
-                    Who is guessing?
+                    Who guesses?
                   </span>
-                  <div className="mode-toggle" role="tablist" aria-label="Who is guessing?">
+                  <div className="mode-toggle" role="tablist" aria-label="Who guesses?">
                     {MODES.map((m) => {
                       const active = mode === m.id;
                       return (
@@ -174,7 +179,7 @@ export function Home({
           </AnimatePresence>
           {picked && (
             <motion.h2 layout="position" transition={MOVE} className="others-head">
-              Or pick another category
+              Other categories
             </motion.h2>
           )}
           <div className={`cloud ${picked ? "cloud-small" : ""}`}>

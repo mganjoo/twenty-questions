@@ -555,7 +555,7 @@ function Watch({ id, view }: { id: string; view: GameView }) {
     answererAuto: s.result?.answererAuto || s.start?.answerer === AUTO_MODEL,
     hideModels: true,
   });
-  const againHref = isHuman || sourceGame ? "/?m=you" : "/";
+  const againHref = isHuman || sourceGame ? "/" : "/?m=ai";
 
   return (
     <div className="watch">
@@ -693,7 +693,7 @@ export function Play({ route }: { route: string }) {
   }, [busy]);
 
   return (
-    <div>
+    <div className="play-screen">
       {!secret && (
         <Pick
           mode={home.mode}
