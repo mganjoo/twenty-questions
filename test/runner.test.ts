@@ -5,12 +5,15 @@ import { describe, expect, it, vi } from "vitest";
 import { pendingJobs, runJobs, type Job } from "../src/bench/runner";
 import { gameId, type StoredTarget } from "../src/bench/store";
 import { answererSystem } from "../src/engine/answerer";
+import { COACHING_SYSTEM } from "../src/engine/coaching";
 import type { JevClient } from "../src/engine/jev";
 import { type ChatClient, type ChatRequest, type ChatResponse, KeyError, ModelError, UnavailableError } from "../src/engine/chat";
 import { ANSWERER_TIERS, GUESSER_TIERS } from "../src/engine/models";
 import { OpenRouterClient } from "../src/engine/openrouter";
-import { emptyUsage, type GameResult } from "../src/engine/types";
+import { RECAP_SYSTEM } from "../src/engine/recap";
+import { emptyUsage, type GameEvent, type GameResult } from "../src/engine/types";
 import { Caps } from "../src/relay/caps";
+import { gameRow } from "../src/server/archive";
 import type { StreamEvent } from "../src/server/events";
 import { FAILOVER_PATIENCE_MS } from "../src/server/failover";
 import { type GameConfig, GameRun, HUMAN_MAX_MS, type RunDeps, hashPlayToken } from "../src/server/runner";
@@ -1446,5 +1449,180 @@ describe("bench runner & gameId", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("post-game strategy coaching", () => {
+  const RECAP_TEXT = "Europe first narrowed it down right away.";
+  const COACHING_TEXT =
+    "Asking about Europe on turn 1 got you into the right region fast.\n\nHolding off on naming a landmark until narrowing the country saves a turn or two.";
+  const humanEvents: GameEvent[] = [
+    {
+      type: "question",
+      turn: 1,
+      question: "Is it in Europe?",
+      answer: "yes",
+      reason: "Paris is in Europe [L1].",
+      rejectedReplies: [],
+      commands: [],
+      cited: [1],
+      citedUnseen: [],
+    },
+    { type: "guess", turn: 2, guess: "Big Ben", correct: false, method: "alias" },
+    { type: "guess", turn: 3, guess: "Eiffel Tower", correct: true, method: "alias" },
+  ];
+
+  const comparisonConfig = (overrides: Partial<GameConfig> = {}): GameConfig => ({
+    ...config,
+    id: "cmp-1",
+    guesserAuto: true,
+    answererAuto: true,
+    sourceGame: { id: "human-1", outcome: "won", turnsUsed: 3 },
+    sourceEvents: humanEvents,
+    ...overrides,
+  });
+
+  it("runs recap and coaching in parallel, emits pending/final events, archives usage/cost, and hides sourceEvents", async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let releaseBoth!: () => void;
+    const bothStarted = new Promise<void>((r) => (releaseBoth = r));
+    const startedKinds = new Set<string>();
+    const script = [ask("Is it in Europe?"), yes(), guess("Eiffel Tower")];
+    const postModels: Record<string, string> = {};
+
+    const chat: ChatClient = {
+      async chat(req) {
+        const sys = req.messages[0]?.content;
+        if (sys === RECAP_SYSTEM || sys === COACHING_SYSTEM) {
+          const kind = sys === RECAP_SYSTEM ? "recap" : "coaching";
+          postModels[kind] = req.model;
+          startedKinds.add(kind);
+          inFlight++;
+          maxInFlight = Math.max(maxInFlight, inFlight);
+          if (startedKinds.size === 2) releaseBoth();
+          await bothStarted;
+          inFlight--;
+          return kind === "recap" ? reply(RECAP_TEXT, undefined, 0.003) : reply(COACHING_TEXT, undefined, 0.005);
+        }
+        return script.shift()!;
+      },
+    };
+
+    const caps = new Caps();
+    const saved: GameResult[] = [];
+    const store = new MemoryStore();
+    const run = new GameRun(store, { save: async (_c, r) => void saved.push(r) });
+    const cfg = comparisonConfig();
+    await run.init(cfg);
+    await run.run(() => ({ chat, jev, budget: caps, callsPerSide: 45, recap: true }));
+
+    // Both calls ran concurrently, using the finishing guesser model.
+    expect(maxInFlight).toBe(2);
+    expect(postModels).toEqual({ recap: cfg.guesser, coaching: cfg.guesser });
+
+    const events = (await readSse((await run.stream(-1))!)).map((m) => m.event);
+    expect(events[0]).toMatchObject({ type: "start", sourceGame: cfg.sourceGame });
+    expect(events[0]).not.toHaveProperty("sourceEvents");
+    expect(events.at(-2)).toMatchObject({ type: "result", recap: "pending", coaching: "pending", result: { outcome: "won" } });
+    expect(events.at(-1)).toEqual({ type: "recap", text: RECAP_TEXT, coaching: COACHING_TEXT });
+
+    const result = (await run.result())!;
+    expect(result.recap).toBe(RECAP_TEXT);
+    expect(result.coaching).toBe(COACHING_TEXT);
+    expect(result).not.toHaveProperty("sourceEvents");
+    expect(result.usage.recap).toMatchObject({ calls: 1, cost: 0.003 });
+    expect(result.usage.coaching).toMatchObject({ calls: 1, cost: 0.005 });
+    expect(saved).toEqual([result]);
+
+    const expectedCost = result.usage.guesser.cost + result.usage.answerer.cost + result.usage.judge.cost + 0.003 + 0.005;
+    expect(gameRow(cfg, result, "v").cost_usd).toBeCloseTo(expectedCost, 6);
+    const dbg = await run.debugSnapshot();
+    expect(dbg?.game.cost_usd).toBeCloseTo(expectedCost, 6);
+    // Recap + coaching cost is billed to the daily budget under the finishing guesser model.
+    expect(caps.snapshot().spentByModel?.[cfg.guesser]).toBeCloseTo(result.usage.guesser.cost + 0.003 + 0.005, 6);
+  });
+
+  it("isolates failures: coaching failure preserves recap, and recap failure preserves coaching", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      // 1. Coaching times out while recap succeeds.
+      const s1 = [ask("Is it in Europe?"), yes(), guess("Eiffel Tower")];
+      const chat1: ChatClient = {
+        async chat(req) {
+          const sys = req.messages[0]?.content;
+          if (sys === RECAP_SYSTEM) return reply(RECAP_TEXT, undefined, 0.003);
+          if (sys === COACHING_SYSTEM) return new Promise(() => {});
+          return s1.shift()!;
+        },
+      };
+      const saved1: GameResult[] = [];
+      const run1 = new GameRun(new MemoryStore(), { save: async (_c, r) => void saved1.push(r) });
+      await run1.init(comparisonConfig({ id: "cmp-coach-timeout" }));
+      await run1.run(() => ({ chat: chat1, jev, callsPerSide: 45, recap: true, coachingTimeoutMs: 20 }));
+
+      const events1 = (await readSse((await run1.stream(-1))!)).map((m) => m.event);
+      expect(events1.at(-1)).toEqual({ type: "recap", text: RECAP_TEXT });
+      expect(saved1).toHaveLength(1);
+      expect(saved1[0]!.recap).toBe(RECAP_TEXT);
+      expect(saved1[0]!.coaching).toBeUndefined();
+
+      // 2. Recap fails while coaching succeeds.
+      const s2 = [ask("Is it in Europe?"), yes(), guess("Eiffel Tower")];
+      const chat2: ChatClient = {
+        async chat(req) {
+          const sys = req.messages[0]?.content;
+          if (sys === RECAP_SYSTEM) throw new Error("502 recap down");
+          if (sys === COACHING_SYSTEM) return reply(COACHING_TEXT, undefined, 0.004);
+          return s2.shift()!;
+        },
+      };
+      const saved2: GameResult[] = [];
+      const run2 = new GameRun(new MemoryStore(), { save: async (_c, r) => void saved2.push(r) });
+      await run2.init(comparisonConfig({ id: "cmp-recap-fail" }));
+      await run2.run(() => ({ chat: chat2, jev, callsPerSide: 45, recap: true }));
+
+      const events2 = (await readSse((await run2.stream(-1))!)).map((m) => m.event);
+      expect(events2.at(-1)).toEqual({ type: "recap", coaching: COACHING_TEXT });
+      expect(saved2).toHaveLength(1);
+      expect(saved2[0]!.recap).toBeUndefined();
+      expect(saved2[0]!.coaching).toBe(COACHING_TEXT);
+      expect(saved2[0]!.usage.coaching).toMatchObject({ calls: 1, cost: 0.004 });
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("skips coaching for a 0-turn human give-up while still running normal recap", async () => {
+    const seenSystems: unknown[] = [];
+    const script = [ask("Is it in Europe?"), yes(), guess("Eiffel Tower")];
+    const chat: ChatClient = {
+      async chat(req) {
+        const sys = req.messages[0]?.content;
+        if (sys === RECAP_SYSTEM || sys === COACHING_SYSTEM) {
+          seenSystems.push(sys);
+          return reply(RECAP_TEXT, undefined, 0.003);
+        }
+        return script.shift()!;
+      },
+    };
+    const saved: GameResult[] = [];
+    const run = new GameRun(new MemoryStore(), { save: async (_c, r) => void saved.push(r) });
+    await run.init(
+      comparisonConfig({
+        id: "cmp-zero-turns",
+        sourceGame: { id: "human-0", outcome: "forfeit", turnsUsed: 0, reason: "gave up" },
+        sourceEvents: [],
+      }),
+    );
+    await run.run(() => ({ chat, jev, callsPerSide: 45, recap: true }));
+
+    expect(seenSystems).toEqual([RECAP_SYSTEM]);
+    const events = (await readSse((await run.stream(-1))!)).map((m) => m.event);
+    expect(events.at(-2)).toMatchObject({ type: "result", recap: "pending" });
+    expect(events.at(-2)).not.toHaveProperty("coaching");
+    expect(events.at(-1)).toEqual({ type: "recap", text: RECAP_TEXT });
+    expect(saved[0]!.recap).toBe(RECAP_TEXT);
+    expect(saved[0]!.coaching).toBeUndefined();
   });
 });

@@ -94,12 +94,15 @@ export interface GameResult {
   reason?: string;
   turnsUsed: number;
   events: GameEvent[];
-  // `recap` (the guesser's look-back) is a site-game extra; `notes` is legacy from archived games.
-  usage: Record<Side | "judge", Usage> & { notes?: Usage; recap?: Usage };
+  // `recap` (the guesser's look-back) and `coaching` (comparison against a linked human game)
+  // are site-game extras; `notes` is legacy from archived games.
+  usage: Record<Side | "judge", Usage> & { notes?: Usage; recap?: Usage; coaching?: Usage };
   durationMs: number;
   startedAt: string;
   // The guesser looking back on a won or lost site game (src/engine/recap.ts).
   recap?: string;
+  // Strategy comparison against the linked human game (src/engine/coaching.ts).
+  coaching?: string;
   // Set on an AI game launched from a finished human game, linking back to it.
   sourceGame?: SourceGameSummary;
 }

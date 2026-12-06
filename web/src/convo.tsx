@@ -255,7 +255,7 @@ export function Turn({ t }: { t: TurnView }) {
   );
 }
 
-// `recap.text` null means it's still coming.
+// `recap.text` / `coaching.text` null means it's still coming.
 export function EndCard({
   win,
   text,
@@ -263,6 +263,7 @@ export function EndCard({
   showWinTitle,
   subtitle,
   recap,
+  coaching,
   children,
 }: {
   win: boolean;
@@ -271,8 +272,15 @@ export function EndCard({
   showWinTitle?: boolean;
   subtitle?: string | null;
   recap?: { by?: string; heading?: string; text: string | null };
+  coaching?: { heading: string; text: string | null };
   children?: ReactNode;
 }) {
+  const coachingParagraphs = coaching?.text
+    ? coaching.text
+        .split(/\n\s*\n/)
+        .map((p) => p.trim())
+        .filter(Boolean)
+    : [];
   return (
     <motion.div className="end-card" initial={{ opacity: 0, scale: 0.85 }} animate={{ opacity: 1, scale: 1 }} transition={{ type: "spring", stiffness: 200, damping: 16 }}>
       <div className={`big ${win ? "win" : "lose"}`}>{text}</div>
@@ -296,6 +304,20 @@ export function EndCard({
         <div className="recap">
           <div className="wh-role">{recap.heading ?? `${recap.by} looks back`}</div>
           {recap.text === null ? <Dots /> : <p className="rise">{recap.text}</p>}
+        </div>
+      )}
+      {coaching && (
+        <div className="recap coaching">
+          <div className="wh-role">{coaching.heading}</div>
+          {coaching.text === null ? (
+            <Dots />
+          ) : (
+            coachingParagraphs.map((p, i) => (
+              <p key={i} className="rise">
+                {p}
+              </p>
+            ))
+          )}
         </div>
       )}
       {children}

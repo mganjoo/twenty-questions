@@ -3,7 +3,7 @@ import { useEffect, useReducer, useRef, useState } from "react";
 import { fetchArticle, searchArticles, type SearchHit } from "../../../src/engine/wiki";
 import { AUTO_MODEL, classify, classifyHits, fetchStats, refreshFreeStatus, statsLine, useFreeStatus, type StatsPart } from "../lib/clients";
 import { EXHAUSTED_MESSAGE, freeGamesLabel, pickerState, roundsLeft, type FreeStatus, type PickerBeside } from "../lib/picker";
-import { comparedAiLabel, emptyWatch, endLabel, fetchGame, finishedWatch, giveUpGame, isComparableHumanResult, liveTurns, recapView, resumeGame, sourceGameScoreLine, startComparisonGame, startGame, startHumanGame, submitHumanTurn, turnsShown, watchGame, watchLabels, watchReducer, type Asked } from "../lib/watch";
+import { coachingView, comparedAiLabel, emptyWatch, endLabel, fetchGame, finishedWatch, giveUpGame, isComparableHumanResult, liveTurns, recapView, resumeGame, sourceGameScoreLine, startComparisonGame, startGame, startHumanGame, submitHumanTurn, turnsShown, watchGame, watchLabels, watchReducer, type Asked } from "../lib/watch";
 import { Confetti, Link, Thinking, categoryColor } from "../ui";
 import { EndCard, MysteryPill, ReportError, SecretPill, Turn, WatchHeader } from "../convo";
 import type { Category } from "../../../src/engine/types";
@@ -489,6 +489,7 @@ function Watch({ id, view }: { id: string; view: GameView }) {
   const won = s.result?.outcome === "won";
   const turns = liveTurns(s, !!end, pending);
   const recap = isHuman ? undefined : recapView(s);
+  const coaching = isHuman ? undefined : coachingView(s);
   const title = s.result?.target.title ?? s.start?.title;
   const canPlay = view.status === "live" && !!view.canPlay && !end && !!s.start;
   const busy = !!pending || givingUp;
@@ -612,6 +613,7 @@ function Watch({ id, view }: { id: string; view: GameView }) {
           showWinTitle={isHuman}
           subtitle={sourceScore}
           recap={recap === undefined ? undefined : { heading: labels.recapHeading, text: recap }}
+          coaching={coaching === undefined ? undefined : { heading: "How yours compared", text: coaching }}
         >
           <div className="end-actions">
             <Link className="btn primary" href={againHref}>

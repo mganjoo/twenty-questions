@@ -24,9 +24,21 @@ export interface WatchState {
   result: GameResult | null;
   // The guesser's look-back is on its way, after the result.
   recapPending: boolean;
+  // Strategy comparison against the linked human game is on its way, after the result.
+  coachingPending: boolean;
 }
 
-export const emptyWatch = (): WatchState => ({ start: null, events: [], thinking: null, asked: null, retrying: null, paused: null, result: null, recapPending: false });
+export const emptyWatch = (): WatchState => ({
+  start: null,
+  events: [],
+  thinking: null,
+  asked: null,
+  retrying: null,
+  paused: null,
+  result: null,
+  recapPending: false,
+  coachingPending: false,
+});
 
 export type WatchAction = StreamEvent | { type: "clear_pending" };
 
@@ -59,9 +71,18 @@ export function watchReducer(s: WatchState, e: WatchAction): WatchState {
         paused: null,
         result: e.result,
         recapPending: e.recap === "pending",
+        coachingPending: e.coaching === "pending",
       };
     case "recap":
-      return { ...s, recapPending: false, result: s.result && e.text ? { ...s.result, recap: e.text } : s.result };
+      return {
+        ...s,
+        recapPending: false,
+        coachingPending: false,
+        result:
+          s.result && (e.text || e.coaching)
+            ? { ...s.result, ...(e.text ? { recap: e.text } : {}), ...(e.coaching ? { coaching: e.coaching } : {}) }
+            : s.result,
+      };
     case "nudge":
       return { ...s, retrying: null };
     default: {
@@ -171,6 +192,12 @@ export function statusText(s: HeadStatus): string {
 export function recapView(s: WatchState): string | null | undefined {
   if (s.result?.recap) return s.result.recap;
   return s.result && s.recapPending ? null : undefined;
+}
+
+// The end card's strategy comparison: its text, null while it's coming, undefined when there's none.
+export function coachingView(s: WatchState): string | null | undefined {
+  if (s.result?.coaching) return s.result.coaching;
+  return s.result && s.coachingPending ? null : undefined;
 }
 
 export const wikiUrl = (title: string) => `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, "_"))}`;
@@ -375,7 +402,7 @@ export function watchGame(id: string, on: (e: StreamEvent) => void, onLost: () =
   src.onmessage = (m) => {
     const e = JSON.parse(m.data) as StreamEvent;
     on(e);
-    if ((e.type === "result" && !e.recap) || e.type === "recap") src.close();
+    if ((e.type === "result" && !e.recap && !e.coaching) || e.type === "recap") src.close();
   };
   src.onerror = () => {
     if (src.readyState === EventSource.CLOSED) onLost();

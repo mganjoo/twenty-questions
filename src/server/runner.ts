@@ -5,6 +5,7 @@ import type { JevClient } from "../engine/jev";
 import { JevJudge, evaluateHumanTurn } from "../engine/judge";
 import { type ChatClient, type ChatRequest, InfraError, type Message, type RetryInfo, UnavailableError } from "../engine/chat";
 import { AUTO_MODEL } from "../engine/models";
+import { wantsCoaching, writeCoaching } from "../engine/coaching";
 import { wantsRecap, writeRecap } from "../engine/recap";
 import { MAX_TURNS } from "../engine/rules";
 import { firstParagraph } from "../engine/wiki";
@@ -54,6 +55,8 @@ export interface GameConfig {
   playTokenHash?: string;
   // Set on an AI game launched from a finished human game, linking back to it.
   sourceGame?: SourceGameSummary;
+  // Server-only events from the linked human game, for post-game coaching; never emitted or archived.
+  sourceEvents?: GameEvent[];
 }
 
 export interface Budget {
@@ -76,6 +79,7 @@ export interface RunDeps {
   // Have the guesser look back on a won or lost game, after the result. Billed like the rest.
   recap?: boolean;
   recapTimeoutMs?: number;
+  coachingTimeoutMs?: number;
   // Free games: each role's preference list, for handing a turn to another model
   // when one fails mid-game. Only used for roles the server picked (auto).
   fallback?: { guesser: readonly string[]; answerer: readonly string[] };
@@ -170,7 +174,7 @@ function sanitizeLiveQuestion(e: QuestionEvent): QuestionEvent {
   };
 }
 
-type CallSide = Side | "recap";
+type CallSide = Side | "recap" | "coaching";
 interface CallHooks {
   retrying?: (side: CallSide, r: RetryInfo) => void;
   // A call that had to be retried got through.
@@ -241,8 +245,9 @@ function pauseReason(e: unknown, timedOut = false): PauseReason | null {
 
 const isMove = (e: StreamEvent): e is Extract<GameEvent, { turn: number }> => e.type === "question" || e.type === "guess";
 type Recapper = (r: GameResult) => Promise<{ text: string | null; usage?: Usage }>;
-// The stream ends after the result, or after the recap when one is coming.
-const isEnd = (e: StreamEvent | undefined) => (e?.type === "result" && !e.recap) || e?.type === "recap";
+type Coacher = (r: GameResult) => Promise<{ text: string | null; usage?: Usage }>;
+// The stream ends after the result, or after the recap when recap or coaching is coming.
+const isEnd = (e: StreamEvent | undefined) => (e?.type === "result" && !e.recap && !e.coaching) || e?.type === "recap";
 
 // A paused game's transcript, as of its last checkpoint.
 function savedTranscript(config: GameConfig, p: Pick<Paused, "guesser" | "answerer" | "guesserPrior">): Transcript {
@@ -326,22 +331,50 @@ export class GameRun {
     return timingSafeEqual(await hashPlayToken(playToken), config.playTokenHash);
   }
 
-  private async finish(config: GameConfig, result: GameResult, recap?: Recapper, transcript?: Transcript) {
+  private async finish(
+    config: GameConfig,
+    result: GameResult,
+    post?: { recap?: Recapper; coaching?: Coacher },
+    transcript?: Transcript,
+  ) {
     // The full reason goes to the Worker log; the public one may be cut short.
     const expectedHumanForfeit =
       result.guesser === "human" && result.outcome === "forfeit" && (result.reason === "gave up" || result.reason === "abandoned");
     if ((result.outcome === "error" || result.outcome === "forfeit") && !expectedHumanForfeit)
       console.error("game ended", { game: config.id, outcome: result.outcome, forfeitBy: result.forfeitBy, turn: result.turnsUsed, guesser: config.guesser, answerer: config.answerer, reason: result.reason });
     result = this.redact(config, result);
-    const recapping = !!recap && wantsRecap(result);
-    this.emit({ type: "result", result, ...(recapping ? { recap: "pending" as const } : {}) });
+    const recapping = !!post?.recap && wantsRecap(result);
+    const coaching = !!post?.coaching && wantsCoaching(result, config.sourceEvents);
+    this.emit({
+      type: "result",
+      result,
+      ...(recapping ? { recap: "pending" as const } : {}),
+      ...(coaching ? { coaching: "pending" as const } : {}),
+    });
     await Promise.all(this.writes);
     this.writes = [];
     await this.store.put("status", "done" satisfies Status);
-    if (recapping) {
-      const { text, usage } = await recap(result);
-      result = { ...result, ...(text ? { recap: text } : {}), ...(usage ? { usage: { ...result.usage, recap: usage } } : {}) };
-      this.emit({ type: "recap", ...(text ? { text } : {}) });
+    if (recapping || coaching) {
+      const [recapOut, coachingOut] = await Promise.all([
+        recapping ? post!.recap!(result) : Promise.resolve(null),
+        coaching ? post!.coaching!(result) : Promise.resolve(null),
+      ]);
+      const usage = {
+        ...result.usage,
+        ...(recapOut?.usage ? { recap: recapOut.usage } : {}),
+        ...(coachingOut?.usage ? { coaching: coachingOut.usage } : {}),
+      };
+      result = {
+        ...result,
+        ...(recapOut?.text ? { recap: recapOut.text } : {}),
+        ...(coachingOut?.text ? { coaching: coachingOut.text } : {}),
+        usage,
+      };
+      this.emit({
+        type: "recap",
+        ...(recapOut?.text ? { text: recapOut.text } : {}),
+        ...(coachingOut?.text ? { coaching: coachingOut.text } : {}),
+      });
       await Promise.all(this.writes);
       this.writes = [];
       await this.store.put("result", result);
@@ -399,7 +432,7 @@ export class GameRun {
           ...(config.answererAuto ? { answererAuto: true } : {}),
           ...(config.sourceGame ? { sourceGame: config.sourceGame } : {}),
         };
-        await this.finish(config, result, session.recap, session.transcript());
+        await this.finish(config, result, { recap: session.recap, coaching: session.coaching }, session.transcript());
       } catch (e) {
         const reason = pauseReason(e, session.timedOut());
         if (!reason) {
@@ -517,8 +550,26 @@ export class GameRun {
     const thinking = (side: Side | "judge", text?: string) => this.emit({ type: "thinking", side, turn: turn(), ...(text === undefined ? {} : { text }) });
     const brief = () => handoffBrief(config.revealCategory ? config.category : null, moves());
 
-    // The recap is written by whichever guesser finished the game.
+    // The recap (and optional strategy comparison) are written by whichever guesser finished the game.
     const recap: Recapper | undefined = deps.recap ? (r) => writeRecap(metered("recap"), gf.model, r, undefined, deps.recapTimeoutMs) : undefined;
+    const coaching: Coacher | undefined =
+      deps.recap && config.sourceGame && config.sourceEvents
+        ? (r) =>
+            writeCoaching(
+              metered("coaching"),
+              gf.model,
+              {
+                target: { id: config.title, title: config.title, category: config.category, revid: config.revid },
+                outcome: config.sourceGame!.outcome,
+                turnsUsed: config.sourceGame!.turnsUsed,
+                ...(config.sourceGame!.reason ? { reason: config.sourceGame!.reason } : {}),
+                events: config.sourceEvents!,
+              },
+              r,
+              undefined,
+              deps.coachingTimeoutMs,
+            )
+        : undefined;
     const models = () => ({
       ...(gf.model !== config.guesser ? { guesserModel: gf.model } : {}),
       ...(af.model !== config.answerer ? { answererModel: af.model } : {}),
@@ -527,6 +578,7 @@ export class GameRun {
 
     return {
       recap,
+      coaching,
       transcript: (): Transcript =>
         structuredClone({ guesser: [...guesserPrior, ...gf.current.messages], answerer: { system: af.current.system, turns: af.current.turns } }),
       usage: (): GameResult["usage"] => structuredClone({ guesser: gf.current.usage, answerer: af.current.usage, judge: judge.usage }),
@@ -877,7 +929,7 @@ export class GameRun {
     await this.load();
 
     const totalCost = (u: GameResult["usage"]) =>
-      u.guesser.cost + u.answerer.cost + u.judge.cost + (u.notes?.cost ?? 0) + (u.recap?.cost ?? 0);
+      u.guesser.cost + u.answerer.cost + u.judge.cost + (u.notes?.cost ?? 0) + (u.recap?.cost ?? 0) + (u.coaching?.cost ?? 0);
 
     if (config.mode === "human") {
       const state = await this.store.get<HumanState>("human");

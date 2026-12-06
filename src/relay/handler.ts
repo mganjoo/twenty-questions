@@ -249,6 +249,7 @@ async function startComparisonGame(body: any, visitor: string, d: RelayDeps): Pr
     guesserAuto: true,
     answererAuto: true,
     sourceGame,
+    sourceEvents: source.events,
   };
   try {
     await d.games.start(config);

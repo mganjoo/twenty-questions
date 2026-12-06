@@ -9,7 +9,7 @@ import { D1Archive } from "../src/server/archive";
 import type { GameView, StartEvent, StreamEvent } from "../src/server/events";
 import { GameRun, type GameConfig } from "../src/server/runner";
 import { EndCard } from "../web/src/convo";
-import { comparedAiLabel, emptyWatch, finishedWatch, isComparableHumanResult, sourceGameScoreLine, watchReducer } from "../web/src/lib/watch";
+import { coachingView, comparedAiLabel, emptyWatch, finishedWatch, isComparableHumanResult, recapView, sourceGameScoreLine, watchReducer } from "../web/src/lib/watch";
 import { LocalD1, MemoryStore, ScriptedClient, reply, toolCall } from "./helpers";
 
 const HUMAN_ID = "11111111-1111-4111-8111-111111111111";
@@ -195,7 +195,25 @@ describe("handleApi comparison games (fromGameId) and viewGame", () => {
     const depsWithSpy: RelayDeps = { ...deps, caps: spyCaps };
     await archive.save(
       makeConfig(),
-      makeResult({ outcome: "forfeit", forfeitBy: "guesser", reason: "gave up", turnsUsed: 5 }),
+      makeResult({
+        outcome: "forfeit",
+        forfeitBy: "guesser",
+        reason: "gave up",
+        turnsUsed: 5,
+        events: [
+          {
+            type: "question",
+            turn: 1,
+            question: "Is it in Europe?",
+            answer: "yes",
+            reason: "Paris [L1].",
+            rejectedReplies: [],
+            commands: [],
+            cited: [1],
+            citedUnseen: [],
+          },
+        ],
+      }),
     );
     const okRes = await post(
       "/api/games",
@@ -220,6 +238,7 @@ describe("handleApi comparison games (fromGameId) and viewGame", () => {
       guesserAuto: true,
       answererAuto: true,
       sourceGame: { id: HUMAN_ID, outcome: "forfeit", turnsUsed: 5, reason: "gave up" },
+      sourceEvents: [{ type: "question", turn: 1, question: "Is it in Europe?", answer: "yes" }],
     });
 
     // 5. Repeat call returns same AI game id without touching caps or Wikipedia again
@@ -515,7 +534,76 @@ describe("watchReducer and comparison UI helpers", () => {
       ),
     );
     expect(html).toContain('<div class="end-sub">You got it in 7</div>');
+    expect(html).toContain("Got it in 4");
     expect(html.indexOf("Got it in 4")).toBeLessThan(html.indexOf("You got it in 7"));
     expect(html.indexOf("You got it in 7")).toBeLessThan(html.indexOf("end-actions"));
+    expect(html).not.toContain("How yours compared");
+    expect(html).not.toContain("coaching");
+  });
+
+  it("renders EndCard coaching pending, multi-paragraph loaded below recap, and absent cleanly", () => {
+    const pendingHtml = renderToStaticMarkup(
+      createElement(EndCard, {
+        win: true,
+        text: "Got it in 4",
+        title: "Eiffel Tower",
+        subtitle: "You got it in 7",
+        recap: { heading: "Guesser looks back", text: null },
+        coaching: { heading: "How yours compared", text: null },
+      }),
+    );
+    expect(pendingHtml).toContain("Guesser looks back");
+    expect(pendingHtml).toContain("How yours compared");
+    expect(pendingHtml.match(/class="dots"/g)).toHaveLength(2);
+    expect(pendingHtml.indexOf("Guesser looks back")).toBeLessThan(pendingHtml.indexOf("How yours compared"));
+
+    const loadedHtml = renderToStaticMarkup(
+      createElement(EndCard, {
+        win: true,
+        text: "Got it in 4",
+        title: "Eiffel Tower",
+        subtitle: "You got it in 7",
+        recap: { heading: "Guesser looks back", text: "Europe first paid off." },
+        coaching: {
+          heading: "How yours compared",
+          text: "You narrowed to Europe on turn 1.\n\nHolding off on narrow guesses until turn 4 saves turns.",
+        },
+      }),
+    );
+    expect(loadedHtml).toContain('<div class="recap coaching">');
+    expect(loadedHtml).toContain('<div class="wh-role">How yours compared</div>');
+    expect(loadedHtml).toContain('<p class="rise">You narrowed to Europe on turn 1.</p>');
+    expect(loadedHtml).toContain('<p class="rise">Holding off on narrow guesses until turn 4 saves turns.</p>');
+    expect(loadedHtml.indexOf("Guesser looks back")).toBeLessThan(loadedHtml.indexOf("How yours compared"));
+  });
+
+  it("tracks coachingPending and merges coaching in watchReducer and coachingView", () => {
+    const r = makeResult({ id: AI_ID_1, guesser: "google/gemini-4-hydrogen", outcome: "won", turnsUsed: 4 });
+    const pending = watchReducer(emptyWatch(), { type: "result", result: r, recap: "pending", coaching: "pending" });
+    expect(pending.recapPending).toBe(true);
+    expect(pending.coachingPending).toBe(true);
+    expect(recapView(pending)).toBeNull();
+    expect(coachingView(pending)).toBeNull();
+
+    const both = watchReducer(pending, { type: "recap", text: "Quick win.", coaching: "Solid first split." });
+    expect(both.recapPending).toBe(false);
+    expect(both.coachingPending).toBe(false);
+    expect(recapView(both)).toBe("Quick win.");
+    expect(coachingView(both)).toBe("Solid first split.");
+
+    const recapOnly = watchReducer(pending, { type: "recap", text: "Quick win." });
+    expect(recapView(recapOnly)).toBe("Quick win.");
+    expect(coachingView(recapOnly)).toBeUndefined();
+
+    const coachingOnly = watchReducer(pending, { type: "recap", coaching: "Solid first split." });
+    expect(recapView(coachingOnly)).toBeUndefined();
+    expect(coachingView(coachingOnly)).toBe("Solid first split.");
+
+    const failed = watchReducer(pending, { type: "recap" });
+    expect(recapView(failed)).toBeUndefined();
+    expect(coachingView(failed)).toBeUndefined();
+
+    const reloaded = finishedWatch({ ...r, coaching: "Saved coaching." });
+    expect(coachingView(reloaded)).toBe("Saved coaching.");
   });
 });

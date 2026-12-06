@@ -6,7 +6,12 @@
 //   POST /google/models/<m>:generateContent  direct Google Gemini API equivalent
 //   POST /jev/v1/systemone                   classifies everything as a place; guesses are judged wrong
 
+import { COACHING_SYSTEM } from "../src/engine/coaching";
 import { RECAP_SYSTEM } from "../src/engine/recap";
+
+const FAKE_RECAP = "Asking about Europe first paid off. A few questions in, a capital city was the safe bet, and the first guess landed.";
+const FAKE_COACHING =
+  "You locked onto Europe early on turn 1, which matched the AI's opening move and cut the map down fast.\n\nWhere the AI saved turns was staying broad for one more step before naming specific places. Holding off on narrow guesses until only a handful of options remain usually pays off.";
 
 export class FakeUpstream {
   readonly chatKeys: string[] = [];
@@ -46,7 +51,9 @@ export class FakeUpstream {
           ? { role: "assistant", content: null, tool_calls: [{ id, type: "function", function: { name: "ask_question", arguments: JSON.stringify({ question: `Is it question ${asked + 1}?` }) } }] }
           : { role: "assistant", content: null, tool_calls: [{ id, type: "function", function: { name: "make_guess", arguments: JSON.stringify({ guess: this.guess }) } }] };
     } else if ((body.messages[0] as { content?: unknown })?.content === RECAP_SYSTEM) {
-      message = { role: "assistant", content: "Asking about Europe first paid off. A few questions in, a capital city was the safe bet, and the first guess landed." };
+      message = { role: "assistant", content: FAKE_RECAP };
+    } else if ((body.messages[0] as { content?: unknown })?.content === COACHING_SYSTEM) {
+      message = { role: "assistant", content: FAKE_COACHING };
     } else {
       message = { role: "assistant", content: "Yes\nThe article says so [L1]." };
     }
@@ -77,8 +84,10 @@ export class FakeUpstream {
     }
     const text =
       body.instructions === RECAP_SYSTEM
-        ? "Asking about Europe first paid off. A few questions in, a capital city was the safe bet, and the first guess landed."
-        : "Yes\nThe article says so [L1].";
+        ? FAKE_RECAP
+        : body.instructions === COACHING_SYSTEM
+          ? FAKE_COACHING
+          : "Yes\nThe article says so [L1].";
     return Response.json({ status: "completed", service_tier, output: [{ type: "message", content: [{ type: "output_text", text }] }], usage });
   }
 
@@ -107,8 +116,10 @@ export class FakeUpstream {
     }
     const text =
       body.system === RECAP_SYSTEM
-        ? "Asking about Europe first paid off. A few questions in, a capital city was the safe bet, and the first guess landed."
-        : "Yes\nThe article says so [L1].";
+        ? FAKE_RECAP
+        : body.system === COACHING_SYSTEM
+          ? FAKE_COACHING
+          : "Yes\nThe article says so [L1].";
     return Response.json({ id: `msg_${++this.n}`, type: "message", role: "assistant", content: [{ type: "text", text }], stop_reason: "end_turn", usage });
   }
 
@@ -152,8 +163,10 @@ export class FakeUpstream {
     const sysText = (body.systemInstruction?.parts ?? []).map((p) => p.text ?? "").join("\n\n");
     const text =
       sysText === RECAP_SYSTEM
-        ? "Asking about Europe first paid off. A few questions in, a capital city was the safe bet, and the first guess landed."
-        : "Yes\nThe article says so [L1].";
+        ? FAKE_RECAP
+        : sysText === COACHING_SYSTEM
+          ? FAKE_COACHING
+          : "Yes\nThe article says so [L1].";
     return Response.json({
       candidates: [{ content: { role: "model", parts: [{ text }] }, finishReason: "STOP" }],
       usageMetadata,

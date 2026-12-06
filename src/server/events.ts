@@ -38,19 +38,21 @@ export interface ThinkingEvent {
   text?: string;
 }
 
-// The stream closes after this, unless `recap` is "pending": then a recap
-// event follows and closes it.
+// The stream closes after this, unless `recap` or `coaching` is "pending":
+// then a recap event follows and closes it.
 export interface ResultEvent {
   type: "result";
   result: GameResult;
   recap?: "pending";
+  coaching?: "pending";
 }
 
-// The guesser's look-back after a won or lost game. No `text` means there
-// isn't one (the call failed or timed out).
+// The guesser's look-back (and optional comparison coaching) after a won or
+// lost game. Missing fields mean that call failed, timed out, or wasn't run.
 export interface RecapEvent {
   type: "recap";
   text?: string;
+  coaching?: string;
 }
 
 // A model call failed for a passing reason (busy, down, empty reply) and will
