@@ -2,7 +2,19 @@ import type { AccessVerifier } from "../auth/access";
 import type { JevClient } from "../engine/jev";
 import { classifyCategory, classifyMany } from "../engine/judge";
 import { fetchArticle, fetchRedirects, resolveTitle } from "../engine/wiki";
-import type { ArchivedGameSummary, DebugGame, GameListing, GameStats, LiveGameListing, SiteStats, StumpedGame, ThingListing } from "../server/archive";
+import type {
+  ArchivedGameSummary,
+  BenchGamesFilter,
+  BenchGamesResponse,
+  BenchRunSummary,
+  DebugGame,
+  GameListing,
+  GameStats,
+  LiveGameListing,
+  SiteStats,
+  StumpedGame,
+  ThingListing,
+} from "../server/archive";
 import { MAX_REPORT_CHARS, type FeedbackKind, type FeedbackRow, type ReportSource, reportSnapshot } from "../server/feedback";
 import { pickRandomTargets, type HumanTarget } from "../server/humanPool";
 import { hashPlayToken, randomPlayToken, type GameConfig, type GiveUpResult, type HumanTurnInput, type TurnErrorCode, type TurnResult } from "../server/runner";
@@ -48,6 +60,9 @@ export interface DebugApi {
   game(id: string): Promise<DebugGame | null>;
   feedback(game?: string): Promise<FeedbackRow[]>;
   archivedByIds?(ids: readonly string[]): Promise<Map<string, ArchivedGameSummary>>;
+  benchRuns?(): Promise<BenchRunSummary[]>;
+  benchGames?(f: BenchGamesFilter): Promise<BenchGamesResponse>;
+  benchGame?(season: string, run: string, id: string): Promise<GameResult | null>;
 }
 
 // Viewers' reports on a game.
@@ -542,6 +557,49 @@ async function debugApi(url: URL, debug: DebugApi, d: RelayDeps): Promise<Respon
   }
   if (url.pathname === "/api/debug/feedback") return json(200, { feedback: await debug.feedback(p.get("game")?.slice(0, 64) || undefined) });
   if (url.pathname === "/api/debug/things") return json(200, { things: await debug.things() });
+  if (url.pathname === "/api/debug/bench/runs") {
+    if (!debug.benchRuns) return null;
+    return json(200, { runs: await debug.benchRuns() });
+  }
+  if (url.pathname === "/api/debug/bench/games") {
+    if (!debug.benchGames) return null;
+    const season = p.get("season")?.trim().slice(0, 100) ?? "";
+    const run = p.get("run")?.trim().slice(0, 100) ?? "";
+    if (!season || !run) return json(400, { error: "bad_request", message: "season and run are required" });
+    let guesser = p.get("guesser")?.trim().slice(0, 200) || undefined;
+    let effort = p.get("effort")?.trim().slice(0, 50) || undefined;
+    if (guesser && !effort && guesser.includes("@")) {
+      const at = guesser.indexOf("@");
+      const model = guesser.slice(0, at);
+      const parsedEffort = guesser.slice(at + 1);
+      if (model && parsedEffort) {
+        guesser = model;
+        effort = parsedEffort;
+      }
+    }
+    return json(
+      200,
+      await debug.benchGames({
+        season,
+        run,
+        guesser,
+        effort,
+        target: p.get("target")?.trim().slice(0, 200) || undefined,
+        outcome: p.get("outcome")?.trim().slice(0, 50) || undefined,
+        category: p.get("category")?.trim().slice(0, 100) || undefined,
+        tier: p.get("tier")?.trim().slice(0, 50) || undefined,
+      }),
+    );
+  }
+  if (url.pathname === "/api/debug/bench/game") {
+    if (!debug.benchGame) return null;
+    const season = p.get("season")?.trim().slice(0, 100) ?? "";
+    const run = p.get("run")?.trim().slice(0, 100) ?? "";
+    const id = p.get("id")?.trim().slice(0, 300) ?? "";
+    if (!season || !run || !id) return json(400, { error: "bad_request", message: "season, run, and id are required" });
+    const game = await debug.benchGame(season, run, id);
+    return game ? json(200, game) : json(404, { error: "not_found" });
+  }
   const m = url.pathname.match(DEBUG_GAME);
   if (!m) return null;
   const id = m[1]!;

@@ -30,6 +30,9 @@ const ROUTES = [
   "/api/debug/games/abc",
   "/api/debug/feedback",
   "/api/debug/feedback?game=abc",
+  "/api/debug/bench/runs",
+  "/api/debug/bench/games?season=season-3&run=full-1",
+  "/api/debug/bench/game?season=season-3&run=full-1&id=g1",
 ];
 
 const jev: JevClient = {
@@ -51,6 +54,9 @@ const debug: DebugApi = {
   things: async () => [],
   game: async () => ({ game: {}, result: {}, transcript: null }) as never,
   feedback: async () => [],
+  benchRuns: async () => [],
+  benchGames: async ({ season, run }) => ({ season, run, games: [], summary: { guessers: [], targets: [] } }),
+  benchGame: async () => ({ id: "g1" }) as never,
 };
 
 function callDebug(path: string, debugAccess: AccessVerifier | undefined, init: RequestInit = {}) {

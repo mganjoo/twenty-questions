@@ -2,7 +2,9 @@ import games from "../../migrations/0001_games.sql?raw";
 import transcripts from "../../migrations/0002_transcripts.sql?raw";
 import feedback from "../../migrations/0003_feedback.sql?raw";
 import gameLinks from "../../migrations/0004_game_links.sql?raw";
+import benchGames from "../../migrations/0005_bench_games.sql?raw";
 import type { Message } from "../engine/openrouter";
+import { MAX_TURNS, penalizedTurns } from "../engine/rules";
 import type { Category, GameResult, Transcript } from "../engine/types";
 import type { ComparedAi, GameMode } from "./events";
 import type { FeedbackKind, FeedbackRow, ReportSource } from "./feedback";
@@ -21,7 +23,13 @@ export interface SqlStatement {
 }
 
 const statements = (sql: string) => sql.split(";").map((s) => s.replace(/^\s*--.*$/gm, "").trim()).filter(Boolean);
-const SCHEMA = [...statements(games), ...statements(transcripts), ...statements(feedback), ...statements(gameLinks)];
+const SCHEMA = [
+  ...statements(games),
+  ...statements(transcripts),
+  ...statements(feedback),
+  ...statements(gameLinks),
+  ...statements(benchGames),
+];
 
 export interface GameStats {
   played: number;
@@ -130,6 +138,137 @@ export interface LiveGameListing {
 }
 
 export type ArchivedGameSummary = Pick<GameRow, "id" | "target_title" | "guesser" | "answerer" | "outcome" | "turns_used" | "cost_usd" | "finished_at">;
+
+export interface BenchRunSummary {
+  season: string;
+  run: string;
+  games: number;
+}
+
+export interface BenchGameRow {
+  season: string;
+  run: string;
+  id: string;
+  started_at: string;
+  target_id: string;
+  target_title: string;
+  target_category: string;
+  target_tier: string | null;
+  guesser: string;
+  guesser_effort: string | null;
+  answerer: string;
+  outcome: GameResult["outcome"];
+  turns_used: number;
+  guesser_cost_usd: number;
+  answerer_cost_usd: number;
+  judge_cost_usd: number;
+  duration_ms: number;
+}
+
+export interface BenchGamesFilter {
+  season: string;
+  run: string;
+  guesser?: string;
+  effort?: string;
+  target?: string;
+  outcome?: string;
+  category?: string;
+  tier?: string;
+}
+
+export interface BenchGuesserSummary {
+  key: string;
+  guesser: string;
+  effort: string | null;
+  games: number;
+  wins: number;
+  winRate: number;
+  avgTurns: number;
+  avgTurnsOnWins: number | null;
+  forfeits: number;
+  errors: number;
+  costPerGame: number;
+  guesserCostPerGame: number;
+}
+
+export interface BenchTargetSummary {
+  id: string;
+  title: string;
+  category: string;
+  tier: string | null;
+  games: number;
+  wins: number;
+  rate: number | null;
+}
+
+export interface BenchGamesResponse {
+  season: string;
+  run: string;
+  games: BenchGameRow[];
+  summary: {
+    guessers: BenchGuesserSummary[];
+    targets: BenchTargetSummary[];
+  };
+}
+
+const benchMean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
+
+// Win rate per guesser@effort (best first) and solve rate per target (hardest first),
+// excluding errors from win/solve denominators just like src/engine/scoring.ts.
+export function summarizeBenchGames(rows: readonly BenchGameRow[]): BenchGamesResponse["summary"] {
+  const byGuesser = new Map<string, BenchGameRow[]>();
+  const byTarget = new Map<string, BenchTargetSummary>();
+
+  for (const r of rows) {
+    const key = r.guesser_effort ? `${r.guesser}@${r.guesser_effort}` : r.guesser;
+    const list = byGuesser.get(key);
+    if (list) list.push(r);
+    else byGuesser.set(key, [r]);
+
+    const t = byTarget.get(r.target_id) ?? {
+      id: r.target_id,
+      title: r.target_title,
+      category: r.target_category,
+      tier: r.target_tier,
+      games: 0,
+      wins: 0,
+      rate: null,
+    };
+    byTarget.set(r.target_id, t);
+    if (r.outcome !== "error") {
+      t.games++;
+      if (r.outcome === "won") t.wins++;
+    }
+  }
+
+  const guessers: BenchGuesserSummary[] = [];
+  for (const [key, all] of byGuesser) {
+    const first = all[0]!;
+    const scored = all.filter((g) => g.outcome !== "error");
+    const wins = scored.filter((g) => g.outcome === "won");
+    guessers.push({
+      key,
+      guesser: first.guesser,
+      effort: first.guesser_effort,
+      games: scored.length,
+      wins: wins.length,
+      winRate: scored.length ? wins.length / scored.length : 0,
+      avgTurns: scored.length ? benchMean(scored.map((g) => penalizedTurns(g.outcome, g.turns_used))) : MAX_TURNS + 1,
+      avgTurnsOnWins: wins.length ? benchMean(wins.map((g) => g.turns_used)) : null,
+      forfeits: scored.filter((g) => g.outcome === "forfeit").length,
+      errors: all.length - scored.length,
+      costPerGame: benchMean(scored.map((g) => g.guesser_cost_usd + g.answerer_cost_usd + g.judge_cost_usd)),
+      guesserCostPerGame: benchMean(scored.map((g) => g.guesser_cost_usd)),
+    });
+  }
+  guessers.sort((a, b) => b.winRate - a.winRate || a.avgTurns - b.avgTurns || a.costPerGame - b.costPerGame || a.key.localeCompare(b.key));
+
+  const targets = [...byTarget.values()]
+    .map((t) => ({ ...t, rate: t.games ? t.wins / t.games : null }))
+    .sort((a, b) => (a.rate ?? 2) - (b.rate ?? 2) || a.title.localeCompare(b.title));
+
+  return { guessers, targets };
+}
 
 // Answerer turns run in the same order as the question events, one each.
 export function debugTranscript(t: Transcript, result: Pick<GameResult, "events">): NonNullable<DebugGame["transcript"]> {
@@ -403,7 +542,89 @@ export class D1Archive implements Archive {
       .bind(sourceGameId, aiGameId)
       .run();
   }
+
+  // Access-gated debug views over uploaded benchmark transcripts (bench_games).
+  // Nothing outside /api/debug/bench/* calls these.
+  async benchRuns(): Promise<BenchRunSummary[]> {
+    await this.schema();
+    const { results } = await this.db
+      .prepare("SELECT season, run, COUNT(*) AS games FROM bench_games GROUP BY season, run ORDER BY season DESC, run ASC")
+      .all<BenchRunSummary>();
+    return results.map((r) => ({ season: r.season, run: r.run, games: Number(r.games ?? 0) }));
+  }
+
+  async benchGames(f: BenchGamesFilter): Promise<BenchGamesResponse> {
+    await this.schema();
+    const where = ["season = ?", "run = ?"];
+    const args: unknown[] = [f.season, f.run];
+    if (f.guesser) {
+      where.push("guesser = ?");
+      args.push(f.guesser);
+    }
+    if (f.effort) {
+      where.push("guesser_effort = ?");
+      args.push(f.effort);
+    }
+    if (f.target) {
+      where.push("target_id = ?");
+      args.push(f.target);
+    }
+    if (f.outcome) {
+      where.push("outcome = ?");
+      args.push(f.outcome);
+    }
+    if (f.category) {
+      where.push("target_category = ?");
+      args.push(f.category);
+    }
+    if (f.tier) {
+      where.push("target_tier = ?");
+      args.push(f.tier);
+    }
+    const { results } = await this.db
+      .prepare(
+        `SELECT season, run, id, started_at, target_id, target_title, target_category, target_tier,
+                guesser, guesser_effort, answerer, outcome, turns_used,
+                guesser_cost_usd, answerer_cost_usd, judge_cost_usd, duration_ms
+         FROM bench_games
+         WHERE ${where.join(" AND ")}
+         ORDER BY id ASC`,
+      )
+      .bind(...args)
+      .all<BenchGameRow>();
+    const games = results.map(benchGameRow);
+    return { season: f.season, run: f.run, games, summary: summarizeBenchGames(games) };
+  }
+
+  async benchGame(season: string, run: string, id: string): Promise<GameResult | null> {
+    await this.schema();
+    const row = await this.db
+      .prepare("SELECT result_json FROM bench_games WHERE season = ? AND run = ? AND id = ?")
+      .bind(season, run, id)
+      .first<{ result_json: string }>();
+    return row ? (JSON.parse(row.result_json) as GameResult) : null;
+  }
 }
+
+const benchGameRow = (r: BenchGameRow): BenchGameRow => ({
+  season: r.season,
+  run: r.run,
+  id: r.id,
+  started_at: r.started_at,
+  target_id: r.target_id,
+  target_title: r.target_title,
+  target_category: r.target_category,
+  target_tier: r.target_tier ?? null,
+  guesser: r.guesser,
+  guesser_effort: r.guesser_effort ?? null,
+  answerer: r.answerer,
+  outcome: r.outcome,
+  turns_used: Number(r.turns_used ?? 0),
+  guesser_cost_usd: Number(r.guesser_cost_usd ?? 0),
+  answerer_cost_usd: Number(r.answerer_cost_usd ?? 0),
+  judge_cost_usd: Number(r.judge_cost_usd ?? 0),
+  duration_ms: Number(r.duration_ms ?? 0),
+});
 
 const modelStats = (r: ModelStats): ModelStats => ({
   model: r.model,

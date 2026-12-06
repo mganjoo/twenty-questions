@@ -21,6 +21,7 @@ import { compareRuns, formatComparison } from "./compare";
 import { type Job, runJobs } from "./runner";
 import { articlePath, loadArticle, loadResults, loadTargets, saveTargets, writeJson } from "./store";
 import { describeSample, stratify } from "./stratify";
+import { uploadMain } from "./upload";
 import { viewMain } from "./view";
 
 export const PROVIDER_ENV: Record<Provider, string> = {
@@ -282,6 +283,10 @@ async function main(argv = process.argv.slice(2)) {
     await viewMain(argv.slice(1));
     return;
   }
+  if (argv[0] === "upload") {
+    await uploadMain(argv.slice(1));
+    return;
+  }
   const { cmd, values } = parseBenchArgs(argv);
   switch (cmd) {
     case "snapshot":
@@ -313,7 +318,7 @@ async function main(argv = process.argv.slice(2)) {
       break;
     default:
       console.log(
-        "usage: bench snapshot | run --budget N [--run name --guessers a,b --targets x,y --trials 2 --route spec --answerer model --stratify n] | aggregate | accuracy | compare --base run --alt run | adversarial [all|pool|search|verify|screen] --budget N --run name --category cat | view [--private|--public --season s --run r --port n]",
+        "usage: bench snapshot | run --budget N [--run name --guessers a,b --targets x,y --trials 2 --route spec --answerer model --stratify n] | aggregate | accuracy | compare --base run --alt run | adversarial [all|pool|search|verify|screen] --budget N --run name --category cat | upload --run name [--season s --local --public] | view [--private|--public --season s --run r --port n]",
       );
   }
 }
