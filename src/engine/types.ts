@@ -71,6 +71,13 @@ export type GameEvent = QuestionEvent | GuessEvent | NudgeEvent;
 
 export type Side = "guesser" | "answerer";
 
+export interface SourceGameSummary {
+  id: string;
+  outcome: GameResult["outcome"];
+  turnsUsed: number;
+  reason?: string;
+}
+
 export interface GameResult {
   id: string;
   target: Pick<Target, "id" | "title" | "category" | "revid">;
@@ -93,6 +100,8 @@ export interface GameResult {
   startedAt: string;
   // The guesser looking back on a won or lost site game (src/engine/recap.ts).
   recap?: string;
+  // Set on an AI game launched from a finished human game, linking back to it.
+  sourceGame?: SourceGameSummary;
 }
 
 // One answerer turn: the messages it added while answering `question`, its

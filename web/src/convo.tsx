@@ -261,6 +261,7 @@ export function EndCard({
   text,
   title,
   showWinTitle,
+  subtitle,
   recap,
   children,
 }: {
@@ -268,6 +269,7 @@ export function EndCard({
   text: string;
   title: string;
   showWinTitle?: boolean;
+  subtitle?: string | null;
   recap?: { by?: string; heading?: string; text: string | null };
   children?: ReactNode;
 }) {
@@ -289,6 +291,7 @@ export function EndCard({
           </a>
         </div>
       )}
+      {subtitle && <div className="end-sub">{subtitle}</div>}
       {recap && (
         <div className="recap">
           <div className="wh-role">{recap.heading ?? `${recap.by} looks back`}</div>

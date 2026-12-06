@@ -1,6 +1,12 @@
-import type { Category, GameEvent, GameResult, GuessEvent, QuestionEvent, Side } from "../engine/types";
+import type { Category, GameEvent, GameResult, GuessEvent, QuestionEvent, Side, SourceGameSummary } from "../engine/types";
 
 export type GameMode = "ai" | "human";
+
+export interface ComparedAi {
+  id: string;
+  outcome?: GameResult["outcome"];
+  turnsUsed?: number;
+}
 
 // What `GET /api/games/<id>/events` sends, one per SSE message. Each message's
 // `id:` is its index in the game, so a reconnecting EventSource resumes with
@@ -18,6 +24,7 @@ export interface StartEvent {
   // "auto" during live auto games so the underlying model isn't revealed.
   answerer: string;
   mode?: GameMode;
+  sourceGame?: SourceGameSummary;
 }
 
 // Sent when a side starts working on its move; the next question, guess or
@@ -82,6 +89,9 @@ export type StartGameRequest =
   | {
       mode: "human";
       category: Category;
+    }
+  | {
+      fromGameId: string;
     };
 
 export type StartGameResponse = { id: string } | { error: string; message: string };
@@ -103,5 +113,5 @@ export type GiveUpResponse = { result: GameResult } | { error: string; message: 
 // For live human games, `mode: "human"` and `canPlay` say whether this browser
 // holds the game's play cookie.
 export type GameView =
-  | { status: "finished"; result: GameResult }
+  | { status: "finished"; result: GameResult; comparedAi?: ComparedAi }
   | { status: "live"; mode?: GameMode; canPlay?: boolean };

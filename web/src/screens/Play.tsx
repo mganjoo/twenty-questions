@@ -3,7 +3,7 @@ import { useEffect, useReducer, useRef, useState } from "react";
 import { fetchArticle, searchArticles, type SearchHit } from "../../../src/engine/wiki";
 import { AUTO_MODEL, classify, classifyHits, fetchStats, refreshFreeStatus, statsLine, useFreeStatus, type StatsPart } from "../lib/clients";
 import { EXHAUSTED_MESSAGE, freeGamesLabel, pickerState, roundsLeft, type FreeStatus, type PickerBeside } from "../lib/picker";
-import { emptyWatch, endLabel, fetchGame, finishedWatch, giveUpGame, liveTurns, recapView, resumeGame, startGame, startHumanGame, submitHumanTurn, turnsShown, watchGame, watchLabels, watchReducer, type Asked } from "../lib/watch";
+import { comparedAiLabel, emptyWatch, endLabel, fetchGame, finishedWatch, giveUpGame, isComparableHumanResult, liveTurns, recapView, resumeGame, sourceGameScoreLine, startComparisonGame, startGame, startHumanGame, submitHumanTurn, turnsShown, watchGame, watchLabels, watchReducer, type Asked } from "../lib/watch";
 import { Confetti, Link, Thinking, categoryColor } from "../ui";
 import { EndCard, MysteryPill, ReportError, SecretPill, Turn, WatchHeader } from "../convo";
 import type { Category } from "../../../src/engine/types";
@@ -465,6 +465,9 @@ function Watch({ id, view }: { id: string; view: GameView }) {
   const [confirming, setConfirming] = useState(false);
   const [givingUp, setGivingUp] = useState(false);
   const [turnError, setTurnError] = useState<{ code: string; message: string } | null>(null);
+  const [comparing, setComparing] = useState(false);
+  const [compareError, setCompareError] = useState<string | null>(null);
+  const comparingRef = useRef(false);
   const bottom = useRef<HTMLDivElement>(null);
   const convo = useRef<HTMLDivElement>(null);
   useEffect(() => (finished ? undefined : watchGame(id, dispatch, () => setLost(true))), [id, finished]);
@@ -521,6 +524,26 @@ function Watch({ id, view }: { id: string; view: GameView }) {
     }
   }
 
+  async function onCompare() {
+    if (comparingRef.current) return;
+    comparingRef.current = true;
+    setComparing(true);
+    setCompareError(null);
+    const r = await startComparisonGame(id);
+    if ("id" in r) {
+      navigate(`/game/${r.id}`);
+      return;
+    }
+    comparingRef.current = false;
+    setComparing(false);
+    setCompareError(r.message);
+  }
+
+  const comparedAi = view.status === "finished" ? view.comparedAi : undefined;
+  const sourceGame = s.result?.sourceGame ?? s.start?.sourceGame;
+  const canCompare = isHuman && isComparableHumanResult(s.result);
+  const sourceScore = sourceGame ? sourceGameScoreLine(sourceGame) : null;
+
   const watchGuesser = s.result?.guesserAuto ? AUTO_MODEL : s.start?.guesser;
   const watchAnswerer = s.result?.answererAuto ? AUTO_MODEL : s.start?.answerer;
   const labels = watchLabels({
@@ -531,10 +554,15 @@ function Watch({ id, view }: { id: string; view: GameView }) {
     answererAuto: s.result?.answererAuto || s.start?.answerer === AUTO_MODEL,
     hideModels: true,
   });
-  const againHref = isHuman ? "/?m=you" : "/";
+  const againHref = isHuman || sourceGame ? "/?m=you" : "/";
 
   return (
     <div className="watch">
+      {sourceGame && (
+        <Link className="back watch-back" href={`/game/${sourceGame.id}`}>
+          ← Your game
+        </Link>
+      )}
       <WatchHeader
         guesser={labels.guesser}
         answerer={labels.answerer}
@@ -582,11 +610,30 @@ function Watch({ id, view }: { id: string; view: GameView }) {
           text={end.text}
           title={title ?? ""}
           showWinTitle={isHuman}
+          subtitle={sourceScore}
           recap={recap === undefined ? undefined : { heading: labels.recapHeading, text: recap }}
         >
-          <Link className="btn primary" href={againHref}>
-            Again
-          </Link>
+          <div className="end-actions">
+            <Link className="btn primary" href={againHref}>
+              Again
+            </Link>
+            {canCompare &&
+              (comparedAi ? (
+                <Link className="btn" href={`/game/${comparedAi.id}`}>
+                  {comparedAiLabel(comparedAi)}
+                </Link>
+              ) : (
+                <button type="button" className="btn" onClick={onCompare} disabled={comparing}>
+                  See how AI does
+                </button>
+              ))}
+            {sourceGame && (
+              <Link className="btn" href={`/game/${sourceGame.id}`}>
+                Your game
+              </Link>
+            )}
+          </div>
+          {compareError && <div className="start-error">{compareError}</div>}
         </EndCard>
       )}
       {s.start && (
@@ -602,15 +649,18 @@ function Watch({ id, view }: { id: string; view: GameView }) {
 
 // /game/<id>: a game live, paused or finished, from a start, a reload or a link.
 export function Game({ id }: { id: string }) {
-  const [view, setView] = useState<GameView | null | { message: string } | undefined>(undefined);
+  const [loaded, setLoaded] = useState<{ id: string; view: GameView | null | { message: string } } | null>(null);
+  const prevId = useRef<string | null>(null);
   useEffect(() => {
+    if (prevId.current !== null && prevId.current !== id) scrollTo(0, 0);
+    prevId.current = id;
     let live = true;
-    setView(undefined);
-    fetchGame(id).then((v) => live && setView(v));
+    fetchGame(id).then((view) => live && setLoaded({ id, view }));
     return () => {
       live = false;
     };
   }, [id]);
+  const view = loaded?.id === id ? loaded.view : undefined;
   if (view === undefined)
     return (
       <div className="game-wait">

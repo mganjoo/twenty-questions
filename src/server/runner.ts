@@ -8,7 +8,7 @@ import { AUTO_MODEL } from "../engine/models";
 import { wantsRecap, writeRecap } from "../engine/recap";
 import { MAX_TURNS } from "../engine/rules";
 import { firstParagraph } from "../engine/wiki";
-import { type Category, type GameEvent, type GameResult, type GuessEvent, type QuestionEvent, type Side, type Transcript, type Usage, addUsage, emptyUsage } from "../engine/types";
+import { type Category, type GameEvent, type GameResult, type GuessEvent, type QuestionEvent, type Side, type SourceGameSummary, type Transcript, type Usage, addUsage, emptyUsage } from "../engine/types";
 import type { GameMode, PauseReason, StreamEvent } from "./events";
 import { FAILOVER_PATIENCE_MS, Failover, FailoverExhaustedError, type FailoverKind } from "./failover";
 import type { ReportSource } from "./feedback";
@@ -52,6 +52,8 @@ export interface GameConfig {
   themes?: string[];
   // SHA-256 hash of the per-game `tq_human` cookie token, for human games.
   playTokenHash?: string;
+  // Set on an AI game launched from a finished human game, linking back to it.
+  sourceGame?: SourceGameSummary;
 }
 
 export interface Budget {
@@ -395,6 +397,7 @@ export class GameRun {
           ...raw,
           ...(config.guesserAuto ? { guesserAuto: true } : {}),
           ...(config.answererAuto ? { answererAuto: true } : {}),
+          ...(config.sourceGame ? { sourceGame: config.sourceGame } : {}),
         };
         await this.finish(config, result, session.recap, session.transcript());
       } catch (e) {
@@ -547,6 +550,7 @@ export class GameRun {
             revealCategory: config.revealCategory,
             guesser: config.guesserAuto ? AUTO_MODEL : config.guesser,
             answerer: config.answererAuto ? AUTO_MODEL : config.answerer,
+            ...(config.sourceGame ? { sourceGame: config.sourceGame } : {}),
           });
         const result = await play({
           id: config.id,
@@ -602,6 +606,7 @@ export class GameRun {
       usage: saved ? { guesser: saved.guesser.usage, answerer: saved.answerer.usage, judge: saved.judge } : { guesser: emptyUsage(), answerer: emptyUsage(), judge: emptyUsage() },
       durationMs: 0,
       startedAt: saved ? new Date(saved.play.startedAt).toISOString() : now,
+      ...(config.sourceGame ? { sourceGame: config.sourceGame } : {}),
     };
   }
 
@@ -969,6 +974,7 @@ export class GameRun {
       usage,
       durationMs: Math.max(0, now() - startedAtMs),
       startedAt,
+      ...(config.sourceGame ? { sourceGame: config.sourceGame } : {}),
     };
 
     let rawTranscript: Transcript | null = null;

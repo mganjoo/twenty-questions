@@ -6,8 +6,8 @@ import type { ArchivedGameSummary, DebugGame, GameListing, GameStats, LiveGameLi
 import { MAX_REPORT_CHARS, type FeedbackKind, type FeedbackRow, type ReportSource, reportSnapshot } from "../server/feedback";
 import { pickRandomTargets, type HumanTarget } from "../server/humanPool";
 import { hashPlayToken, randomPlayToken, type GameConfig, type GiveUpResult, type HumanTurnInput, type TurnErrorCode, type TurnResult } from "../server/runner";
-import type { GameMode, GameView } from "../server/events";
-import { CATEGORIES, type Category, type GameResult } from "../engine/types";
+import type { ComparedAi, GameMode, GameView } from "../server/events";
+import { CATEGORIES, type Category, type GameResult, type SourceGameSummary } from "../engine/types";
 import type { CapsStatus, ClaimGameOptions, RecentGame } from "./caps";
 
 type Awaitable<T> = T | Promise<T>;
@@ -63,10 +63,18 @@ export interface SiteStatsApi {
   stumped(before?: string): Promise<{ games: StumpedGame[]; more: boolean }>;
 }
 
+// 1:1 links from finished human games to comparison AI games.
+export interface GameLinksApi {
+  linkedAiGame(sourceGameId: string): Promise<ComparedAi | null>;
+  reserveLink(sourceGameId: string, aiGameId: string): Promise<string>;
+  removeLink(sourceGameId: string, aiGameId: string): Promise<void>;
+}
+
 export interface RelayDeps {
   caps: CapsApi;
   games: GamesApi;
   jev: JevClient;
+  links?: GameLinksApi;
   stats?: (title: string) => Promise<GameStats>;
   site?: SiteStatsApi;
   debug?: DebugApi;
@@ -168,7 +176,91 @@ async function startHumanGame(req: Request, body: any, visitor: string, d: Relay
   return json(200, { id }, { "Cache-Control": "no-store", "Set-Cookie": humanCookie(id, playToken, secure) });
 }
 
+const isComparableHuman = (r: GameResult) =>
+  r.guesser === "human" && (r.outcome === "won" || r.outcome === "lost" || (r.outcome === "forfeit" && r.reason === "gave up"));
+
+async function startComparisonGame(body: any, visitor: string, d: RelayDeps): Promise<Response> {
+  if (typeof body.fromGameId !== "string" || !UUID.test(body.fromGameId)) {
+    return gameError(400, "bad_game_id", "Invalid game.");
+  }
+  const fromGameId = body.fromGameId;
+  // Archive-only lookup: live human games are never readable via fromGameId.
+  const source = await d.games.finished(fromGameId);
+  if (!source) return gameError(404, "not_found", "Game not found.");
+  if (!isComparableHuman(source)) return gameError(400, "not_comparable", "Can't compare that game.");
+
+  const existing = d.links ? await d.links.linkedAiGame(fromGameId) : null;
+  if (existing) return json(200, { id: existing.id });
+
+  const status = await d.caps.status(visitor);
+  if (!status.available) return gameError(429, "daily_budget", CAPS_MESSAGES.daily_budget!);
+  if (status.gamesLeft <= 0) return gameError(429, "visitor_limit", CAPS_MESSAGES.visitor_limit!);
+  const resolved = await d.caps.pickAiModels();
+  if (!resolved) return gameError(429, "daily_budget", CAPS_MESSAGES.daily_budget!);
+  const { guesser, answerer } = resolved;
+
+  let article;
+  try {
+    article = await fetchArticle(source.target.title, d.fetch);
+  } catch (e) {
+    if (/^no Wikipedia article/.test((e as Error).message)) return gameError(404, "no_article", "Wikipedia has no article by that name.");
+    return gameError(502, "wikipedia", "Couldn't reach Wikipedia. Try again.");
+  }
+  if (article.markdown.length > MAX_ARTICLE_CHARS) return gameError(422, "unsupported", "That article is too long to play.");
+  const redirects = await fetchRedirects(article.title, d.fetch).catch(() => []);
+
+  const id = crypto.randomUUID();
+  if (d.links) {
+    const winnerId = await d.links.reserveLink(fromGameId, id);
+    if (winnerId !== id) return json(200, { id: winnerId });
+  }
+
+  let claim;
+  try {
+    claim = await d.caps.claimGame(visitor, id, {
+      models: [guesser, answerer],
+      recent: { mode: "ai", category: source.target.category, guesser, answerer },
+    });
+  } catch (e) {
+    await d.links?.removeLink(fromGameId, id).catch(() => {});
+    throw e;
+  }
+  if ("error" in claim) {
+    await d.links?.removeLink(fromGameId, id).catch(() => {});
+    return gameError(429, claim.error, CAPS_MESSAGES[claim.error] ?? "No free games right now.");
+  }
+
+  const sourceGame: SourceGameSummary = {
+    id: source.id,
+    outcome: source.outcome,
+    turnsUsed: source.turnsUsed,
+    ...(source.reason ? { reason: source.reason } : {}),
+  };
+  const config: GameConfig = {
+    id,
+    title: source.target.title,
+    revid: article.revid,
+    category: source.target.category,
+    redirects,
+    article: article.markdown,
+    revealCategory: true,
+    guesser,
+    answerer,
+    guesserAuto: true,
+    answererAuto: true,
+    sourceGame,
+  };
+  try {
+    await d.games.start(config);
+  } catch (e) {
+    await d.links?.removeLink(fromGameId, id).catch(() => {});
+    throw e;
+  }
+  return json(200, { id });
+}
+
 async function startGame(req: Request, body: any, visitor: string, d: RelayDeps): Promise<Response> {
+  if (body.fromGameId !== undefined) return startComparisonGame(body, visitor, d);
   if (body.mode === "human") return startHumanGame(req, body, visitor, d);
   const title = String(body.title ?? "").trim().slice(0, 300);
   if (!title) return gameError(400, "bad_title", "Pick something first.");
@@ -226,7 +318,17 @@ async function viewGame(id: string, req: Request, d: RelayDeps): Promise<Respons
   const notFound = () => gameError(404, "not_found", "Game not found.");
   if (!UUID.test(id)) return notFound();
   const result = await d.games.finished(id);
-  if (result) return json(200, { status: "finished", result } satisfies GameView);
+  if (result) {
+    if (result.guesser === "human") {
+      const comparedAi = d.links ? await d.links.linkedAiGame(id) : null;
+      return json(
+        200,
+        { status: "finished", result, ...(comparedAi ? { comparedAi } : {}) } satisfies GameView,
+        { "Cache-Control": "no-store" },
+      );
+    }
+    return json(200, { status: "finished", result } satisfies GameView);
+  }
   const playToken = readCookie(req, HUMAN_COOKIE) ?? undefined;
   const a = await d.games.access(id, playToken);
   if (!a) return notFound();

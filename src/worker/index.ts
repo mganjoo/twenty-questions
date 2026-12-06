@@ -189,6 +189,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext): Promise<Respo
     return await handleApi(req, visitor, {
       caps,
       jev: jevFor(env),
+      links: archiveFor(env),
       stats: (title) => archiveFor(env).stats(title),
       site: { stats: () => archiveFor(env).siteStats(), stumped: (before) => archiveFor(env).stumped(before) },
       debug: archiveFor(env),

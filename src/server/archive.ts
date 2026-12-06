@@ -1,9 +1,10 @@
 import games from "../../migrations/0001_games.sql?raw";
 import transcripts from "../../migrations/0002_transcripts.sql?raw";
 import feedback from "../../migrations/0003_feedback.sql?raw";
+import gameLinks from "../../migrations/0004_game_links.sql?raw";
 import type { Message } from "../engine/openrouter";
 import type { Category, GameResult, Transcript } from "../engine/types";
-import type { GameMode } from "./events";
+import type { ComparedAi, GameMode } from "./events";
 import type { FeedbackKind, FeedbackRow, ReportSource } from "./feedback";
 import type { Archive, GameConfig, RunnerStatus } from "./runner";
 
@@ -20,7 +21,7 @@ export interface SqlStatement {
 }
 
 const statements = (sql: string) => sql.split(";").map((s) => s.replace(/^\s*--.*$/gm, "").trim()).filter(Boolean);
-const SCHEMA = [...statements(games), ...statements(transcripts), ...statements(feedback)];
+const SCHEMA = [...statements(games), ...statements(transcripts), ...statements(feedback), ...statements(gameLinks)];
 
 export interface GameStats {
   played: number;
@@ -351,6 +352,56 @@ export class D1Archive implements Archive {
       .bind(...(before ? [before] : []))
       .all<StumpedGame>();
     return { games: results.slice(0, STUMPED_PAGE), more: results.length > STUMPED_PAGE };
+  }
+
+  // Active 1:1 comparison AI game for a finished human game. Returns null when
+  // no link exists or the linked AI game archived with outcome = 'error'.
+  async linkedAiGame(sourceGameId: string): Promise<ComparedAi | null> {
+    await this.schema();
+    const row = await this.db
+      .prepare(
+        `SELECT l.ai_game_id AS id, g.outcome AS outcome, g.turns_used AS turns_used
+         FROM game_links l
+         LEFT JOIN games g ON g.id = l.ai_game_id
+         WHERE l.source_game_id = ?`,
+      )
+      .bind(sourceGameId)
+      .first<{ id: string; outcome: GameResult["outcome"] | null; turns_used: number | null }>();
+    if (!row || row.outcome === "error") return null;
+    if (row.outcome == null) return { id: row.id };
+    return { id: row.id, outcome: row.outcome, turnsUsed: Number(row.turns_used ?? 0) };
+  }
+
+  // Atomically claims the 1:1 link slot for `sourceGameId` (clearing any
+  // previously errored linked AI game first). Returns the winning AI game id.
+  async reserveLink(sourceGameId: string, aiGameId: string, now = new Date()): Promise<string> {
+    await this.schema();
+    await this.db.batch([
+      this.db
+        .prepare(
+          `DELETE FROM game_links
+           WHERE source_game_id = ?
+             AND EXISTS (SELECT 1 FROM games g WHERE g.id = game_links.ai_game_id AND g.outcome = 'error')`,
+        )
+        .bind(sourceGameId),
+      this.db
+        .prepare("INSERT OR IGNORE INTO game_links (source_game_id, ai_game_id, created_at) VALUES (?, ?, ?)")
+        .bind(sourceGameId, aiGameId, now.toISOString()),
+    ]);
+    const row = await this.db
+      .prepare("SELECT ai_game_id FROM game_links WHERE source_game_id = ?")
+      .bind(sourceGameId)
+      .first<{ ai_game_id: string }>();
+    return row?.ai_game_id ?? aiGameId;
+  }
+
+  // Rolls back a reserved link if cap claim or game start failed.
+  async removeLink(sourceGameId: string, aiGameId: string): Promise<void> {
+    await this.schema();
+    await this.db
+      .prepare("DELETE FROM game_links WHERE source_game_id = ? AND ai_game_id = ?")
+      .bind(sourceGameId, aiGameId)
+      .run();
   }
 }
 

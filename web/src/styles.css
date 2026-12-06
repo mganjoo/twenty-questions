@@ -600,6 +600,17 @@ select.chip option { color: #000; }
 }
 
 /* Watch: guesser on the left, answerer on the right, a sticky header over both. */
+.watch-back {
+  margin-top: -6px;
+  margin-bottom: 10px;
+  padding: 6px 2px;
+  font-size: 14px;
+  color: rgba(208, 210, 238, 0.84);
+  border-radius: 8px;
+  transition: color 0.15s;
+}
+.watch-back:hover { color: var(--text); }
+.watch-back:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
 .wh {
   position: sticky; top: 8px; z-index: 10; margin-bottom: 8px; padding: 12px 14px 10px;
   border-radius: 18px; border: 1px solid var(--line); background: rgba(20, 21, 50, 0.82); backdrop-filter: blur(14px);
@@ -713,10 +724,13 @@ select.chip option { color: #000; }
 .end-card .big { font-size: clamp(40px, 8vw, 64px); letter-spacing: -0.03em; }
 .it-was { color: rgba(208, 210, 238, 0.88); font-size: 15px; }
 .it-was a { color: var(--text); font-weight: 600; border-bottom: 1px solid rgba(255, 139, 208, 0.6); }
+.end-sub { color: rgba(208, 210, 238, 0.86); font-size: 14px; font-weight: 500; }
 .recap { margin: 8px 0 6px; max-width: 560px; text-align: left; padding: 14px 16px; border-radius: 18px 18px 18px 6px; background: rgba(14, 18, 44, 0.68); border: 1px solid var(--line); }
 .recap .wh-role { margin-bottom: 6px; color: rgba(214, 216, 242, 0.9); }
 .recap p { margin: 0; font-size: 15px; line-height: 1.55; }
 .end-card .btn { margin-top: 4px; }
+.end-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 4px; max-width: 100%; }
+.end-actions .btn { margin-top: 0; display: inline-flex; align-items: center; justify-content: center; line-height: 1.2; max-width: 100%; }
 
 /* Human guesser composer */
 .composer-wrap { margin-top: 22px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
@@ -825,6 +839,7 @@ select.chip option { color: #000; }
 .btn.small.danger:hover:not(:disabled) { background: rgba(96, 20, 48, 0.88); }
 
 @media (max-width: 640px) {
+  .watch-back { min-height: 44px; padding: 10px 4px; margin-top: -10px; margin-bottom: 6px; }
   .wh { top: 6px; padding: 10px 12px 8px; }
   .wh-model { font-size: 14px; }
   .strip { gap: 3px; margin: 8px 0 6px; }
@@ -851,6 +866,7 @@ select.chip option { color: #000; }
   .retry-note.right { grid-row: 3; }
   .turn.open .ans-note { grid-row: 4; }
   .end-card { padding: 24px 14px 22px; }
+  .end-actions .btn { font-size: 17px; padding: 13px 22px; min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .rise, .pop, .cell.c-now, .dots i, .send-lift .turn-num, .send-lift .q-bubble, .send-lift .ans.wait { animation: none; }

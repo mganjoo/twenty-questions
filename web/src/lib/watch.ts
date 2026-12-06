@@ -1,7 +1,7 @@
 import { AUTO_MODEL } from "../../../src/engine/models";
 import { stripCites } from "../../../src/engine/notes";
-import type { GameView, GiveUpResponse, HumanTurnResponse, PausedEvent, RetryingEvent, StartEvent, StartGameResponse, StreamEvent, ThinkingEvent } from "../../../src/server/events";
-import type { Category, GameEvent, GameResult, GuessEvent, QuestionEvent } from "../../../src/engine/types";
+import type { ComparedAi, GameView, GiveUpResponse, HumanTurnResponse, PausedEvent, RetryingEvent, StartEvent, StartGameResponse, StreamEvent, ThinkingEvent } from "../../../src/server/events";
+import type { Category, GameEvent, GameResult, GuessEvent, QuestionEvent, SourceGameSummary } from "../../../src/engine/types";
 import { MAX_TURNS, type Answer } from "../../../src/engine/rules";
 import { modelName } from "./clients";
 
@@ -188,6 +188,30 @@ export function endLabel(r: GameResult): { text: string; win: boolean } {
   return { text: "Game over", win: false };
 }
 
+export function isComparableHumanResult(r: GameResult | null | undefined): boolean {
+  return (
+    !!r &&
+    r.guesser === "human" &&
+    (r.outcome === "won" || r.outcome === "lost" || (r.outcome === "forfeit" && r.reason === "gave up"))
+  );
+}
+
+export function comparedAiLabel(c: ComparedAi): string {
+  if (!c.outcome) return "Watch AI game →";
+  if (c.outcome === "won" && c.turnsUsed !== undefined) return `AI got it in ${c.turnsUsed} →`;
+  if (c.outcome === "lost") return "AI was stumped →";
+  return "See AI game →";
+}
+
+export function sourceGameScoreLine(s: SourceGameSummary): string | null {
+  if (s.outcome === "won") return `You got it in ${s.turnsUsed}`;
+  if (s.outcome === "lost") return "You ran out of turns";
+  if (s.outcome === "forfeit" && s.reason === "gave up") {
+    return s.turnsUsed > 0 ? `You gave up after ${s.turnsUsed}` : "You gave up";
+  }
+  return null;
+}
+
 export interface WatchSide {
   /** Small uppercase role label above the primary label (omitted when models are hidden). */
   role?: string;
@@ -261,6 +285,7 @@ export function finishedWatch(r: GameResult): WatchState {
     guesser: r.guesserAuto ? AUTO_MODEL : r.guesser,
     answerer: r.answererAuto ? AUTO_MODEL : r.answerer,
     ...(r.guesser === "human" ? { mode: "human" as const } : {}),
+    ...(r.sourceGame ? { sourceGame: r.sourceGame } : {}),
   };
   return { ...emptyWatch(), start, events: r.events, result: r };
 }
@@ -289,6 +314,21 @@ export async function startGame(title: string, reveal: boolean): Promise<{ id: s
 export async function startHumanGame(category: Category): Promise<{ id: string } | { message: string }> {
   try {
     const r = await fetch("/api/games", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: "human", category }) });
+    const body = (await r.json().catch(() => null)) as StartGameResponse | null;
+    if (body && "id" in body) return body;
+    return { message: body && "message" in body && body.message ? body.message : "Couldn't start. Try again." };
+  } catch {
+    return { message: "Couldn't start. Try again." };
+  }
+}
+
+export async function startComparisonGame(fromGameId: string): Promise<{ id: string } | { message: string }> {
+  try {
+    const r = await fetch("/api/games", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fromGameId }),
+    });
     const body = (await r.json().catch(() => null)) as StartGameResponse | null;
     if (body && "id" in body) return body;
     return { message: body && "message" in body && body.message ? body.message : "Couldn't start. Try again." };
