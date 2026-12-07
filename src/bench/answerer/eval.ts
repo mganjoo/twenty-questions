@@ -2,11 +2,11 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ARTICLES_DIR as EVALS_ARTICLES_DIR, buildAnswererSnapshot } from "../../../evals/lib";
 import { LlmAnswerer } from "../../engine/answerer";
-import type { ChatClient } from "../../engine/chat";
+import type { ChatClient, ReasoningEffort } from "../../engine/chat";
 import type { Answer } from "../../engine/rules";
 import type { Usage } from "../../engine/types";
 import { paths } from "../config";
-import { ANSWERER_EVAL_ROOT, type AnswererEvalCase, type ArticleSource, answererEvalPaths } from "./types";
+import { ANSWERER_EVAL_ROOT, type AnswererEvalCase, type AnswererTier, type ArticleSource, answererEvalPaths } from "./types";
 
 export function loadCases(run: string, rootDir = ANSWERER_EVAL_ROOT): AnswererEvalCase[] {
   const file = answererEvalPaths(rootDir).cases(run);
@@ -73,11 +73,16 @@ export interface AnswererTurnEvaluation {
 export async function evaluateAnswererCase(opts: {
   chat: ChatClient;
   model: string;
+  effort?: ReasoningEffort;
+  tier?: AnswererTier;
   evalCase: Pick<AnswererEvalCase, "target" | "history" | "question">;
   article: string;
   signal?: AbortSignal;
 }): Promise<AnswererTurnEvaluation> {
-  const answerer = new LlmAnswerer(opts.chat, opts.model, opts.evalCase.target, opts.article, true, opts.signal);
+  const answerer = new LlmAnswerer(opts.chat, opts.model, opts.evalCase.target, opts.article, true, opts.signal, {
+    effort: opts.effort,
+    tier: opts.tier,
+  });
   if (opts.evalCase.history.length > 0) {
     // Strip to strict `{ q, a }` turns so no private reasoning can ever leak into restored history.
     const cleanHistory = opts.evalCase.history.map(({ q, a }) => ({ q, a }));

@@ -224,4 +224,102 @@ describe("bench answerer report command", () => {
     expect(text).toContain("bad: 1 hard flip");
     expect(text).toContain("good: 0 hard flips");
   });
+
+  it("reports legacy bare-model results side-by-side with @effort and --tier standard configs", async () => {
+    const root = mkdtempSync(join(tmpdir(), "tq-ans-report-effort-"));
+    dirs.push(root);
+    const p = answererEvalPaths(root);
+    mkdirSync(p.resultsDir("v1"), { recursive: true });
+    const g: GoldFile = {
+      run: "v1",
+      models: [],
+      generatedAt: "",
+      stats: { totalCases: 2, goldCases: 2, unanimous: 2, verified: 0, humanAdjudicated: 0, pendingReview: 0, incomplete: 0 },
+      cases: [gold("a", ["yes"]), gold("b", ["no"])],
+    };
+    writeFileSync(p.gold("v1"), JSON.stringify(g));
+
+    // Legacy bare-model file (no effort/tier fields, shaped like existing v1 results).
+    const bare: CandidateResultFile = {
+      run: "v1",
+      model: "google/gemini-3.8-flash",
+      modelSlug: "google-gemini-3.8-flash",
+      updatedAt: "2026-12-05T00:00:00.000Z",
+      cost: 0.02,
+      results: {
+        a: result("a", "yes", { ms: 24000, cost: 0.01 }),
+        b: result("b", "no", { ms: 26000, cost: 0.01 }),
+      },
+    };
+    // Same model at @low (faster, cheaper, 0 flips).
+    const low: CandidateResultFile = {
+      run: "v1",
+      model: "google/gemini-3.8-flash",
+      effort: "low",
+      modelSlug: "google-gemini-3.8-flash--low",
+      updatedAt: "2026-12-06T00:00:00.000Z",
+      cost: 0.004,
+      results: {
+        a: result("a", "yes", { ms: 2000, cost: 0.002 }),
+        b: result("b", "no", { ms: 2500, cost: 0.002 }),
+      },
+    };
+    // Same model at @low + standard tier (faster, 0 flips, slightly higher cost).
+    const lowStd: CandidateResultFile = {
+      run: "v1",
+      model: "google/gemini-3.8-flash",
+      effort: "low",
+      tier: "standard",
+      modelSlug: "google-gemini-3.8-flash--low--standard",
+      updatedAt: "2026-12-06T00:00:00.000Z",
+      cost: 0.006,
+      results: {
+        a: result("a", "yes", { ms: 1200, cost: 0.003 }),
+        b: result("b", "no", { ms: 1500, cost: 0.003 }),
+      },
+    };
+    // Same model at @none (1 hard flip on case a).
+    const none: CandidateResultFile = {
+      run: "v1",
+      model: "google/gemini-3.8-flash",
+      effort: "none",
+      modelSlug: "google-gemini-3.8-flash--none",
+      updatedAt: "2026-12-06T00:00:00.000Z",
+      cost: 0.002,
+      results: {
+        a: result("a", "no", { ms: 800, cost: 0.001 }),
+        b: result("b", "no", { ms: 900, cost: 0.001 }),
+      },
+    };
+
+    writeFileSync(p.resultFile("v1", bare.modelSlug), JSON.stringify(bare));
+    writeFileSync(p.resultFile("v1", low.modelSlug), JSON.stringify(low));
+    writeFileSync(p.resultFile("v1", lowStd.modelSlug), JSON.stringify(lowStd));
+    writeFileSync(p.resultFile("v1", none.modelSlug), JSON.stringify(none));
+
+    const lines: string[] = [];
+    const out = await runAnswerer(
+      { command: "report", run: "v1" },
+      { createBenchChat: () => { throw new Error("no chat"); }, rootDir: root, log: (m) => lines.push(m) },
+    );
+    expect("models" in out).toBe(true);
+    const text = lines.join("\n");
+    const overall = text.split("\n\n")[1]!;
+
+    // Sorted by flip rate asc, accuracy desc, cost asc -> @low ($0.002), @low [standard] ($0.003), bare ($0.01), @none (50% flip).
+    const idxLow = overall.indexOf("google/gemini-3.8-flash@low  ");
+    const idxLowStd = overall.indexOf("google/gemini-3.8-flash@low [standard]");
+    const idxBare = overall.indexOf("google/gemini-3.8-flash  ");
+    const idxNone = overall.indexOf("google/gemini-3.8-flash@none");
+    expect(idxLow).toBeGreaterThan(-1);
+    expect(idxLowStd).toBeGreaterThan(idxLow);
+    expect(idxBare).toBeGreaterThan(idxLowStd);
+    expect(idxNone).toBeGreaterThan(idxBare);
+
+    // Hard flips section prints distinct headings for each config without collapsing on bare model name.
+    expect(text).toContain("google/gemini-3.8-flash@low: 0 hard flips");
+    expect(text).toContain("google/gemini-3.8-flash@low [standard]: 0 hard flips");
+    expect(text).toContain("google/gemini-3.8-flash: 0 hard flips");
+    expect(text).toContain("google/gemini-3.8-flash@none: 1 hard flip");
+  });
 });

@@ -8,6 +8,7 @@ import {
   type CandidateResultFile,
   type EvalBucket,
   type GoldCase,
+  formatCandidateLabel,
 } from "./types";
 
 export const FLIP_EXAMPLE_CAP = 10;
@@ -188,15 +189,16 @@ export function flipExamples(pairs: ScoredPair[]): FlipExample[] {
 }
 
 export function buildModelReport(gold: GoldCase[], file: CandidateResultFile): ModelReport {
+  const label = formatCandidateLabel(file.model, file.effort, file.tier);
   const pairs = pairResults(gold, file);
   const buckets = {} as Record<EvalBucket, Scorecard>;
   for (const b of ALL_BUCKETS) {
     buckets[b] = scorecard(
-      file.model,
+      label,
       pairs.filter((p) => p.gold.bucket === b),
     );
   }
-  return { model: file.model, overall: scorecard(file.model, pairs), buckets, flips: flipExamples(pairs) };
+  return { model: label, overall: scorecard(label, pairs), buckets, flips: flipExamples(pairs) };
 }
 
 // --- formatting ---

@@ -1,6 +1,6 @@
 import { Bash } from "just-bash";
 import { type Answer, CORRECTION, MAX_ANSWER_TRIES, parseCitations, parseReply } from "./rules";
-import { type ChatClient, type Message, ModelError, type Tool } from "./chat";
+import { type ChatClient, type ChatRequest, type Message, ModelError, type ReasoningEffort, type Tool } from "./chat";
 import { addUsage, emptyUsage, type AnswerTurn, type Command, type Target, type Usage } from "./types";
 
 export { CORRECTION };
@@ -68,12 +68,19 @@ export interface AnswererSnapshot {
   turns?: AnswerTurn[];
 }
 
+export interface LlmAnswererOptions {
+  effort?: ReasoningEffort;
+  tier?: ChatRequest["tier"];
+}
+
 export class LlmAnswerer implements Answerer {
   usage = emptyUsage();
   messages: Message[] = [];
   // Every turn's messages, kept even when `messages` is reset between questions.
   turns: AnswerTurn[] = [];
   readonly system: string;
+  readonly effort?: ReasoningEffort;
+  readonly tier?: ChatRequest["tier"];
   private readonly lines: string[];
   private bash: Bash;
   private seenOutputs = "";
@@ -86,7 +93,10 @@ export class LlmAnswerer implements Answerer {
     private readonly article: string,
     private readonly keepHistory = true,
     private readonly signal?: AbortSignal,
+    options?: LlmAnswererOptions,
   ) {
+    this.effort = options?.effort;
+    this.tier = options?.tier;
     this.lines = article.split("\n");
     this.system = answererSystem(target, this.lines.length);
     this.bash = this.freshBash();
@@ -136,7 +146,13 @@ export class LlmAnswerer implements Answerer {
   private async reply(commands: Command[]): Promise<string> {
     for (;;) {
       const res = await this.client.chat(
-        { model: this.model, messages: [{ role: "system", content: this.system }, ...this.messages], tools: [BASH_TOOL] },
+        {
+          model: this.model,
+          messages: [{ role: "system", content: this.system }, ...this.messages],
+          tools: [BASH_TOOL],
+          ...(this.effort !== undefined ? { reasoningEffort: this.effort } : {}),
+          ...(this.tier !== undefined ? { tier: this.tier } : {}),
+        },
         this.signal,
       );
       addUsage(this.usage, res.usage);

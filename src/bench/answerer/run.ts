@@ -1,27 +1,33 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import type { ChatClient } from "../../engine/chat";
+import type { ChatClient, ReasoningEffort } from "../../engine/chat";
 import type { Provider } from "../../engine/models";
+import { formatGuesserKey, parseGuesserSpec } from "../../engine/scoring";
 import { writeJson } from "../store";
 import { AnswererBudgetExceededError, AnswererBudgetTracker, mapLimitSettled } from "./budget";
 import { evaluateAnswererCase, loadCaseArticle } from "./eval";
 import { loadGold, loadReview, mergeReviewIntoGold } from "./label";
 import {
   ANSWERER_EVAL_ROOT,
+  type AnswererTier,
   type CandidateCaseResult,
   type CandidateResultFile,
   type GoldCase,
   type GoldFile,
   answererEvalPaths,
+  formatCandidateLabel,
   modelSlug,
+  validateAnswererTier,
 } from "./types";
 
 export function loadCandidateResult(
   run: string,
-  model: string,
+  modelSpec: string,
   rootDir = ANSWERER_EVAL_ROOT,
+  tier?: AnswererTier,
 ): CandidateResultFile | null {
-  const slug = modelSlug(model);
+  const { model, effort } = parseGuesserSpec(modelSpec);
+  const slug = modelSlug(model, effort, tier);
   const file = answererEvalPaths(rootDir).resultFile(run, slug);
   if (!existsSync(file)) return null;
   return JSON.parse(readFileSync(file, "utf8")) as CandidateResultFile;
@@ -74,6 +80,7 @@ export interface AnswererRunArgs {
   command: "run";
   run: string;
   models: string[];
+  tier?: AnswererTier;
   budget: number;
   concurrency: number;
   route?: string;
@@ -97,6 +104,9 @@ export interface AnswererRunDeps {
 
 export interface ModelRunSummary {
   model: string;
+  effort?: ReasoningEffort;
+  tier?: AnswererTier;
+  label: string;
   modelSlug: string;
   completed: number;
   totalGold: number;
@@ -109,6 +119,7 @@ export interface ModelRunSummary {
 export interface AnswererRunOutcome {
   run: string;
   models: string[];
+  tier?: AnswererTier;
   stoppedForBudget: boolean;
   spent: number;
   totalGoldCases: number;
@@ -133,18 +144,24 @@ function loadOrInitCandidateFile(
   run: string,
   model: string,
   slug: string,
+  effort?: ReasoningEffort,
+  tier?: AnswererTier,
 ): CandidateResultFile {
   if (existsSync(filePath)) {
     const prev = JSON.parse(readFileSync(filePath, "utf8")) as Partial<CandidateResultFile>;
-    if (prev.model && prev.model !== model) {
+    const prevLabel = prev.model ? formatCandidateLabel(prev.model, prev.effort, prev.tier) : undefined;
+    const nextLabel = formatCandidateLabel(model, effort, tier);
+    if (prevLabel && prevLabel !== nextLabel) {
       throw new Error(
-        `result file slug collision at ${filePath}: existing file is for "${prev.model}", cannot overwrite with "${model}"`,
+        `result file slug collision at ${filePath}: existing file is for "${prevLabel}", cannot overwrite with "${nextLabel}"`,
       );
     }
     const results = prev.results ?? {};
     return {
       run,
       model,
+      ...(effort !== undefined ? { effort } : {}),
+      ...(tier !== undefined ? { tier } : {}),
       modelSlug: slug,
       updatedAt: prev.updatedAt ?? new Date().toISOString(),
       cost: prev.cost ?? sumResultCost(results),
@@ -154,11 +171,22 @@ function loadOrInitCandidateFile(
   return {
     run,
     model,
+    ...(effort !== undefined ? { effort } : {}),
+    ...(tier !== undefined ? { tier } : {}),
     modelSlug: slug,
     updatedAt: new Date().toISOString(),
     cost: 0,
     results: {},
   };
+}
+
+interface ResolvedCandidate {
+  model: string;
+  effort?: ReasoningEffort;
+  tier?: AnswererTier;
+  spec: string;
+  label: string;
+  slug: string;
 }
 
 export async function runAnswererEval(
@@ -170,19 +198,32 @@ export async function runAnswererEval(
   const rootDir = deps.rootDir ?? ANSWERER_EVAL_ROOT;
   const p = answererEvalPaths(rootDir);
   const goldPath = p.gold(args.run);
+  const tier = validateAnswererTier(args.tier);
 
-  // Deduplicate models and guard against slug collisions upfront.
-  const models: string[] = [];
+  // Parse, validate, and deduplicate candidate specs and guard against slug collisions upfront.
+  const candidates: ResolvedCandidate[] = [];
+  const seenSpecs = new Set<string>();
   const slugOwner = new Map<string, string>();
-  for (const m of args.models) {
-    if (models.includes(m)) continue;
-    const slug = modelSlug(m);
+  for (const raw of args.models) {
+    const parsed = parseGuesserSpec(raw);
+    const spec = formatGuesserKey(parsed.model, parsed.effort);
+    if (seenSpecs.has(spec)) continue;
+    const label = formatCandidateLabel(parsed.model, parsed.effort, tier);
+    const slug = modelSlug(parsed.model, parsed.effort, tier);
     const owner = slugOwner.get(slug);
-    if (owner && owner !== m) {
-      throw new Error(`candidate models "${owner}" and "${m}" collide on result slug "${slug}"`);
+    if (owner && owner !== label) {
+      throw new Error(`candidate models "${owner}" and "${label}" collide on result slug "${slug}"`);
     }
-    slugOwner.set(slug, m);
-    models.push(m);
+    seenSpecs.add(spec);
+    slugOwner.set(slug, label);
+    candidates.push({
+      model: parsed.model,
+      ...(parsed.effort !== undefined ? { effort: parsed.effort } : {}),
+      ...(tier !== undefined ? { tier } : {}),
+      spec,
+      label,
+      slug,
+    });
   }
 
   // Load gold.json and sync any human-adjudicated splits from review.json.
@@ -192,26 +233,25 @@ export async function runAnswererEval(
   const pendingReviewSkipped = gold.stats?.pendingReview ?? 0;
 
   // Load or initialize per-candidate result files.
-  const filesByModel = new Map<string, { file: CandidateResultFile; path: string; newlyEvaluated: number; skipped: number }>();
+  const filesBySlug = new Map<string, { file: CandidateResultFile; path: string; newlyEvaluated: number; skipped: number }>();
   interface CandidateJob {
-    model: string;
+    candidate: ResolvedCandidate;
     goldCase: GoldCase;
   }
   const pendingJobs: CandidateJob[] = [];
 
-  for (const model of models) {
-    const slug = modelSlug(model);
-    const resultPath = p.resultFile(args.run, slug);
-    const file = loadOrInitCandidateFile(resultPath, args.run, model, slug);
+  for (const candidate of candidates) {
+    const resultPath = p.resultFile(args.run, candidate.slug);
+    const file = loadOrInitCandidateFile(resultPath, args.run, candidate.model, candidate.slug, candidate.effort, candidate.tier);
     let skipped = 0;
     for (const goldCase of goldCases) {
       if (file.results[goldCase.id]) {
         skipped++;
       } else {
-        pendingJobs.push({ model, goldCase });
+        pendingJobs.push({ candidate, goldCase });
       }
     }
-    filesByModel.set(model, { file, path: resultPath, newlyEvaluated: 0, skipped });
+    filesBySlug.set(candidate.slug, { file, path: resultPath, newlyEvaluated: 0, skipped });
   }
 
   const budget = new AnswererBudgetTracker(args.budget);
@@ -228,7 +268,7 @@ export async function runAnswererEval(
 
   let baseChat: ChatClient | undefined = deps.chat;
   if (!baseChat && pendingJobs.length > 0) {
-    const neededModels = [...new Set(pendingJobs.map((j) => j.model))];
+    const neededModels = [...new Set(pendingJobs.map((j) => j.candidate.model))];
     const created = deps.createBenchChat({
       models: neededModels,
       route: args.route,
@@ -239,14 +279,14 @@ export async function runAnswererEval(
     log(`routes: ${created.summary}`);
   }
 
-  const totalSkipped = [...filesByModel.values()].reduce((s, e) => s + e.skipped, 0);
+  const totalSkipped = [...filesBySlug.values()].reduce((s, e) => s + e.skipped, 0);
   log(
-    `evaluating ${models.length} model(s) across ${goldCases.length} gold cases (${pendingJobs.length} pending, ${totalSkipped} cached${pendingReviewSkipped > 0 ? `, ${pendingReviewSkipped} unadjudicated splits skipped` : ""}); budget $${args.budget.toFixed(2)}`,
+    `evaluating ${candidates.length} model(s)${tier ? ` (tier: ${tier})` : ""} across ${goldCases.length} gold cases (${pendingJobs.length} pending, ${totalSkipped} cached${pendingReviewSkipped > 0 ? `, ${pendingReviewSkipped} unadjudicated splits skipped` : ""}); budget $${args.budget.toFixed(2)}`,
   );
 
   let stoppedForBudget = false;
-  const persistModelFile = (model: string) => {
-    const entry = filesByModel.get(model)!;
+  const persistCandidateFile = (slug: string) => {
+    const entry = filesBySlug.get(slug)!;
     entry.file.cost = sumResultCost(entry.file.results);
     entry.file.updatedAt = new Date().toISOString();
     writeJson(entry.path, entry.file);
@@ -263,22 +303,24 @@ export async function runAnswererEval(
         });
         const evaluated = await evaluateAnswererCase({
           chat: runChat,
-          model: job.model,
+          model: job.candidate.model,
+          effort: job.candidate.effort,
+          tier: job.candidate.tier,
           evalCase: job.goldCase,
           article,
         });
-        const entry = filesByModel.get(job.model)!;
+        const entry = filesBySlug.get(job.candidate.slug)!;
         entry.file.results[job.goldCase.id] = {
           caseId: job.goldCase.id,
           ...evaluated,
         };
         entry.newlyEvaluated++;
-        persistModelFile(job.model);
+        persistCandidateFile(job.candidate.slug);
       });
     } catch (err) {
-      for (const model of models) {
-        const entry = filesByModel.get(model)!;
-        if (entry.newlyEvaluated > 0) persistModelFile(model);
+      for (const candidate of candidates) {
+        const entry = filesBySlug.get(candidate.slug)!;
+        if (entry.newlyEvaluated > 0) persistCandidateFile(candidate.slug);
       }
       if (err instanceof AnswererBudgetExceededError) {
         stoppedForBudget = true;
@@ -288,11 +330,14 @@ export async function runAnswererEval(
     }
   }
 
-  const summaries: ModelRunSummary[] = models.map((model) => {
-    const entry = filesByModel.get(model)!;
+  const summaries: ModelRunSummary[] = candidates.map((candidate) => {
+    const entry = filesBySlug.get(candidate.slug)!;
     const completed = goldCases.filter((gc) => entry.file.results[gc.id] !== undefined).length;
     return {
-      model,
+      model: candidate.model,
+      ...(candidate.effort !== undefined ? { effort: candidate.effort } : {}),
+      ...(candidate.tier !== undefined ? { tier: candidate.tier } : {}),
+      label: candidate.label,
       modelSlug: entry.file.modelSlug,
       completed,
       totalGold: goldCases.length,
@@ -304,14 +349,14 @@ export async function runAnswererEval(
   });
 
   if (stoppedForBudget) {
-    const progress = summaries.map((s) => `${s.model}=${s.completed}/${s.totalGold}`).join(", ");
+    const progress = summaries.map((s) => `${s.label}=${s.completed}/${s.totalGold}`).join(", ");
     log(
       `stopped for budget during evaluation ($${budget.totalSpent().toFixed(4)} / $${args.budget.toFixed(2)}); ${progress}`,
     );
   } else {
     for (const s of summaries) {
       log(
-        `  ${s.model}: ${s.completed}/${s.totalGold} cases (${s.newlyEvaluated} new, ${s.skipped} cached), total $${s.cost.toFixed(4)} -> ${s.resultPath}`,
+        `  ${s.label}: ${s.completed}/${s.totalGold} cases (${s.newlyEvaluated} new, ${s.skipped} cached), total $${s.cost.toFixed(4)} -> ${s.resultPath}`,
       );
     }
     log(`spent $${budget.totalSpent().toFixed(4)} in this run`);
@@ -319,7 +364,8 @@ export async function runAnswererEval(
 
   return {
     run: args.run,
-    models,
+    models: candidates.map((c) => c.spec),
+    ...(tier !== undefined ? { tier } : {}),
     stoppedForBudget,
     spent: budget.totalSpent(),
     totalGoldCases: goldCases.length,

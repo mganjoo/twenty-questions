@@ -1,5 +1,7 @@
 import { join } from "node:path";
+import type { ChatRequest, ReasoningEffort } from "../../engine/chat";
 import type { Answer } from "../../engine/rules";
+import { formatGuesserKey } from "../../engine/scoring";
 import type { Category, Usage } from "../../engine/types";
 import { ANSWERER, ROOT } from "../config";
 
@@ -285,9 +287,13 @@ export interface CandidateCaseResult {
   usage: Usage;
 }
 
+export type AnswererTier = NonNullable<ChatRequest["tier"]>;
+
 export interface CandidateResultFile {
   run: string;
   model: string;
+  effort?: ReasoningEffort;
+  tier?: AnswererTier;
   modelSlug: string;
   updatedAt: string;
   cost: number;
@@ -309,14 +315,33 @@ export function slugify(s: string): string {
   return slug || "item";
 }
 
-/** Filesystem-safe slug for model IDs (preserves dots so e.g. 5.5 stays readable and distinct). */
-export function modelSlug(model: string): string {
-  const slug = model
+/**
+ * Filesystem-safe slug for candidate answerer configs (preserves dots so e.g. 5.5
+ * stays readable and distinct, and joins optional effort / tier with `--` so they
+ * never collide with bare-model slugs).
+ */
+export function modelSlug(model: string, effort?: ReasoningEffort, tier?: AnswererTier): string {
+  const base = model
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9.]+/g, "-")
     .replace(/^-+|-+$/g, "");
-  return slug || "model";
+  const parts = [base || "model"];
+  if (effort) parts.push(effort);
+  if (tier) parts.push(tier);
+  return parts.join("--");
+}
+
+/** Display label for a candidate answerer config (bare model, `model@effort`, with optional `[tier]`). */
+export function formatCandidateLabel(model: string, effort?: ReasoningEffort, tier?: AnswererTier): string {
+  const base = formatGuesserKey(model, effort);
+  return tier ? `${base} [${tier}]` : base;
+}
+
+export function validateAnswererTier(raw: string | undefined): AnswererTier | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === "standard") return "standard";
+  throw new Error(`invalid --tier "${raw}" (expected "standard")`);
 }
 
 export function validateRunName(run: string): string {

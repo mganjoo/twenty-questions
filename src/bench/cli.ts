@@ -147,7 +147,8 @@ export async function runBench(
 ) {
   const log = deps.log ?? console.log;
   const envMap = deps.env ?? process.env;
-  const answerer = args.answerer ?? ANSWERER;
+  const answererSpec = parseGuesserSpec(args.answerer ?? ANSWERER);
+  const answerer = formatGuesserKey(answererSpec.model, answererSpec.effort);
   if (answerer !== ANSWERER && args.run === "main") fail("--answerer needs its own --run name, or it would reuse main's results");
   const all = (deps.loadTargets ?? loadTargets)();
   const listed = args.targets ? args.targets.split(",").map((id) => all.find((t) => t.id === id) ?? fail(`unknown target ${id}`)) : all;
@@ -155,7 +156,7 @@ export async function runBench(
   if (args.stratify !== undefined) for (const line of describeSample(targets)) log(line);
   const guesserSpecs = (args.guessers ? args.guessers.split(",") : [...GUESSERS]).map(parseGuesserSpec);
   const { chat, summary } = createBenchChat({
-    models: [...guesserSpecs.map((g) => g.model), answerer],
+    models: [...guesserSpecs.map((g) => g.model), answererSpec.model],
     route: args.route,
     env: envMap,
     factories: deps.factories,

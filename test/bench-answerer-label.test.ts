@@ -16,6 +16,7 @@ import {
   answererEvalPaths,
   buildGoldAndReview,
   evaluateAnswererCase,
+  formatCandidateLabel,
   loadAllCandidateResults,
   loadCandidateResult,
   loadCaseArticle,
@@ -149,7 +150,9 @@ describe("parseAnswererArgs (label and run)", () => {
       "--run",
       "v1",
       "--models",
-      "m/a,m/a,m/b",
+      "m/a@low,m/a@low,m/b@none,m/c",
+      "--tier",
+      "standard",
       "--budget",
       "2.25",
       "--concurrency",
@@ -160,7 +163,8 @@ describe("parseAnswererArgs (label and run)", () => {
     expect(custom).toEqual({
       command: "run",
       run: "v1",
-      models: ["m/a", "m/b"],
+      models: ["m/a@low", "m/b@none", "m/c"],
+      tier: "standard",
       budget: 2.25,
       concurrency: 4,
       route: "anthropic=anthropic",
@@ -178,6 +182,9 @@ describe("parseAnswererArgs (label and run)", () => {
     expect(() => parseAnswererArgs(["run", "--models", "a/b"])).toThrow(/--run is required/);
     expect(() => parseAnswererArgs(["run", "--run", "v1"])).toThrow(/--models is required/);
     expect(() => parseAnswererArgs(["run", "--run", "v1", "--models", " , "])).toThrow(/--models is required/);
+    expect(() => parseAnswererArgs(["run", "--run", "v1", "--models", "a/b@turbo"])).toThrow(/invalid reasoning effort "turbo"/);
+    expect(() => parseAnswererArgs(["run", "--run", "v1", "--models", "@low"])).toThrow(/missing model before "@"/);
+    expect(() => parseAnswererArgs(["run", "--run", "v1", "--models", "a/b", "--tier", "flex"])).toThrow(/invalid --tier "flex"/);
     expect(() => parseAnswererArgs(["run", "--run", "v1", "--models", "a/b", "--budget", "0"])).toThrow(/--budget must be a positive number/);
   });
 });
@@ -278,6 +285,8 @@ describe("article loading and Turn-N LlmAnswerer evaluation", () => {
     const res2 = await evaluateAnswererCase({
       chat: noTool.client,
       model: "google/gemini-4-hydrogen",
+      effort: "low",
+      tier: "standard",
       evalCase,
       article,
     });
@@ -285,6 +294,8 @@ describe("article loading and Turn-N LlmAnswerer evaluation", () => {
     expect(res2.commands).toBe(0);
     expect(res2.cited).toEqual([2]);
     expect(res2.citedUnseen).toEqual([2]);
+    expect(noTool.requests[0]!.reasoningEffort).toBe("low");
+    expect(noTool.requests[0]!.tier).toBe("standard");
   });
 });
 
@@ -752,7 +763,174 @@ describe("runAnswererLabel and runAnswererEval end-to-end (resumability, budget,
     ).rejects.toThrow(/collide on result slug/);
 
     expect(modelSlug("anthropic/claude-haiku-5.5")).toBe("anthropic-claude-haiku-5.5");
+    expect(modelSlug("google/gemini-3.8-flash", "low")).toBe("google-gemini-3.8-flash--low");
+    expect(modelSlug("google/gemini-3.8-flash", "none")).toBe("google-gemini-3.8-flash--none");
+    expect(modelSlug("google/gemini-3.8-flash", "low", "standard")).toBe("google-gemini-3.8-flash--low--standard");
+    expect(modelSlug("google/gemini-3.8-flash", undefined, "standard")).toBe("google-gemini-3.8-flash--standard");
+    expect(formatCandidateLabel("google/gemini-3.8-flash")).toBe("google/gemini-3.8-flash");
+    expect(formatCandidateLabel("google/gemini-3.8-flash", "low")).toBe("google/gemini-3.8-flash@low");
+    expect(formatCandidateLabel("google/gemini-3.8-flash", "low", "standard")).toBe("google/gemini-3.8-flash@low [standard]");
+    expect(formatCandidateLabel("google/gemini-3.8-flash", undefined, "standard")).toBe("google/gemini-3.8-flash [standard]");
     expect(existsSync(answererEvalPaths(rootDir).gold("v1"))).toBe(false);
+  });
+
+  it("supports model@effort and --tier standard in runAnswererEval without colliding with legacy bare-model results", async () => {
+    const { rootDir, privateArticlesDir, evalsArticlesDir, p } = setupRunFixture("v1");
+    const gold: GoldFile = {
+      run: "v1",
+      models: ["judge/a", "judge/b", "judge/c"],
+      generatedAt: "2026-12-06T00:00:00.000Z",
+      stats: { totalCases: 1, goldCases: 1, unanimous: 1, verified: 0, humanAdjudicated: 0, pendingReview: 0, incomplete: 0 },
+      cases: [
+        {
+          ...makeCase({ id: "c1", article: "curie.md", articleSource: "private", question: "Was she born in Poland?" }),
+          expect: ["yes"],
+          adjudication: "unanimous",
+        },
+      ],
+    };
+    writeFileSync(p.gold("v1"), JSON.stringify(gold, null, 2));
+
+    // Pre-seed a legacy bare-model result file (no effort/tier fields, matching pre-0124 output).
+    mkdirSync(p.resultsDir("v1"), { recursive: true });
+    const legacyBareFile: CandidateResultFile = {
+      run: "v1",
+      model: "google/gemini-3.8-flash",
+      modelSlug: "google-gemini-3.8-flash",
+      updatedAt: "2026-12-05T00:00:00.000Z",
+      cost: 0.01,
+      results: {
+        c1: {
+          caseId: "c1",
+          answer: "yes",
+          reason: "Born in Poland [L2].",
+          cited: [2],
+          citedUnseen: [],
+          commands: 1,
+          durationMs: 25000,
+          usage: { ...emptyUsage(), calls: 1, cost: 0.01 },
+        },
+      },
+    };
+    writeFileSync(p.resultFile("v1", "google-gemini-3.8-flash"), JSON.stringify(legacyBareFile, null, 2));
+
+    // Invalid effort fails upfront before touching createBenchChat.
+    await expect(
+      runAnswererEval(
+        { command: "run", run: "v1", models: ["google/gemini-3.8-flash@turbo"], budget: 1, concurrency: 1 },
+        { createBenchChat: failingCreateBenchChat(), rootDir, privateArticlesDir, evalsArticlesDir, log: () => {} },
+      ),
+    ).rejects.toThrow(/invalid reasoning effort "turbo"/);
+
+    // Run bare (cached), @low, and @none together -> createBenchChat receives stripped bare model once.
+    const routedModels: string[][] = [];
+    const fake1 = makeFakeChat(() => "Yes\nBorn in Poland [L2].", 0.002);
+    const out1 = await runAnswererEval(
+      {
+        command: "run",
+        run: "v1",
+        models: [
+          "google/gemini-3.8-flash",
+          "google/gemini-3.8-flash@low",
+          "google/gemini-3.8-flash@none",
+          "anthropic/claude-haiku-5.5@low",
+        ],
+        budget: 1,
+        concurrency: 2,
+      },
+      {
+        createBenchChat: (opts) => {
+          routedModels.push(opts.models);
+          return { chat: fake1.client, summary: "google=openrouter, anthropic=openrouter" };
+        },
+        rootDir,
+        privateArticlesDir,
+        evalsArticlesDir,
+        log: () => {},
+      },
+    );
+
+    expect(routedModels).toEqual([["google/gemini-3.8-flash", "anthropic/claude-haiku-5.5"]]);
+    expect(out1.models).toEqual([
+      "google/gemini-3.8-flash",
+      "google/gemini-3.8-flash@low",
+      "google/gemini-3.8-flash@none",
+      "anthropic/claude-haiku-5.5@low",
+    ]);
+    expect(out1.results.map((r) => ({ label: r.label, slug: r.modelSlug, newlyEvaluated: r.newlyEvaluated, skipped: r.skipped }))).toEqual([
+      { label: "google/gemini-3.8-flash", slug: "google-gemini-3.8-flash", newlyEvaluated: 0, skipped: 1 },
+      { label: "google/gemini-3.8-flash@low", slug: "google-gemini-3.8-flash--low", newlyEvaluated: 1, skipped: 0 },
+      { label: "google/gemini-3.8-flash@none", slug: "google-gemini-3.8-flash--none", newlyEvaluated: 1, skipped: 0 },
+      { label: "anthropic/claude-haiku-5.5@low", slug: "anthropic-claude-haiku-5.5--low", newlyEvaluated: 1, skipped: 0 },
+    ]);
+
+    // Bare model was cached, so only the 3 @effort candidates hit the chat client with bare req.model and effort set.
+    expect(fake1.requests).toHaveLength(3);
+    expect(fake1.requests.map((r) => ({ model: r.model, effort: r.reasoningEffort, tier: r.tier }))).toEqual([
+      { model: "google/gemini-3.8-flash", effort: "low", tier: undefined },
+      { model: "google/gemini-3.8-flash", effort: "none", tier: undefined },
+      { model: "anthropic/claude-haiku-5.5", effort: "low", tier: undefined },
+    ]);
+
+    // Verify persisted metadata and that legacy bare file stayed untouched.
+    const bareLoaded = loadCandidateResult("v1", "google/gemini-3.8-flash", rootDir)!;
+    expect(bareLoaded.model).toBe("google/gemini-3.8-flash");
+    expect("effort" in bareLoaded).toBe(false);
+    expect("tier" in bareLoaded).toBe(false);
+    expect(bareLoaded.results.c1!.durationMs).toBe(25000);
+
+    const lowLoaded = loadCandidateResult("v1", "google/gemini-3.8-flash@low", rootDir)!;
+    expect(lowLoaded.model).toBe("google/gemini-3.8-flash");
+    expect(lowLoaded.effort).toBe("low");
+    expect("tier" in lowLoaded).toBe(false);
+    expect(lowLoaded.modelSlug).toBe("google-gemini-3.8-flash--low");
+
+    // Run with --tier standard -> saves separate --standard files and forwards tier: "standard".
+    const fake2 = makeFakeChat(() => "Yes\nBorn in Poland [L2].", 0.003);
+    const out2 = await runAnswererEval(
+      {
+        command: "run",
+        run: "v1",
+        models: ["google/gemini-3.8-flash", "google/gemini-3.8-flash@low"],
+        tier: "standard",
+        budget: 1,
+        concurrency: 2,
+      },
+      {
+        createBenchChat: failingCreateBenchChat(),
+        chat: fake2.client,
+        rootDir,
+        privateArticlesDir,
+        evalsArticlesDir,
+        log: () => {},
+      },
+    );
+
+    expect(out2.tier).toBe("standard");
+    expect(out2.results.map((r) => ({ label: r.label, slug: r.modelSlug, effort: r.effort, tier: r.tier }))).toEqual([
+      { label: "google/gemini-3.8-flash [standard]", slug: "google-gemini-3.8-flash--standard", effort: undefined, tier: "standard" },
+      { label: "google/gemini-3.8-flash@low [standard]", slug: "google-gemini-3.8-flash--low--standard", effort: "low", tier: "standard" },
+    ]);
+    expect(fake2.requests.map((r) => ({ model: r.model, effort: r.reasoningEffort, tier: r.tier }))).toEqual([
+      { model: "google/gemini-3.8-flash", effort: undefined, tier: "standard" },
+      { model: "google/gemini-3.8-flash", effort: "low", tier: "standard" },
+    ]);
+
+    const lowStdLoaded = loadCandidateResult("v1", "google/gemini-3.8-flash@low", rootDir, "standard")!;
+    expect(lowStdLoaded.model).toBe("google/gemini-3.8-flash");
+    expect(lowStdLoaded.effort).toBe("low");
+    expect(lowStdLoaded.tier).toBe("standard");
+    expect(lowStdLoaded.modelSlug).toBe("google-gemini-3.8-flash--low--standard");
+
+    // All 6 distinct result files coexist cleanly.
+    expect(loadAllCandidateResults("v1", rootDir).map((f) => f.modelSlug).sort()).toEqual([
+      "anthropic-claude-haiku-5.5--low",
+      "google-gemini-3.8-flash",
+      "google-gemini-3.8-flash--low",
+      "google-gemini-3.8-flash--low--standard",
+      "google-gemini-3.8-flash--none",
+      "google-gemini-3.8-flash--standard",
+    ]);
   });
 
   it("supports --apply-review when only gold.json and review.json exist (no labels.json)", async () => {

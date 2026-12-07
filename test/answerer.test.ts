@@ -124,5 +124,43 @@ Format every reply like this:
     await answerer.answer("Traveler");
     expect(answerer.system).toBe(expected);
     expect(client.requests[0]!.messages[0]).toEqual({ role: "system", content: expected });
+    expect("reasoningEffort" in client.requests[0]!).toBe(false);
+    expect("tier" in client.requests[0]!).toBe(false);
+  });
+
+  it("forwards optional reasoningEffort and tier across tool calls and retries", async () => {
+    const client = new ScriptedClient([
+      reply(null, [toolCall("bash", { command: "grep -n China /article.md" })]),
+      reply("Not a valid first line"),
+      reply("Yes\nVisited China [L4]."),
+    ]);
+    const answerer = new LlmAnswerer(client, "google/gemini-3.8-flash", target, article, true, undefined, {
+      effort: "low",
+      tier: "standard",
+    });
+    const res = await answerer.answer("Did he visit China?");
+    expect(res.answer).toBe("yes");
+    expect(answerer.effort).toBe("low");
+    expect(answerer.tier).toBe("standard");
+    expect(client.requests).toHaveLength(3);
+    for (const req of client.requests) {
+      expect(req.model).toBe("google/gemini-3.8-flash");
+      expect(req.reasoningEffort).toBe("low");
+      expect(req.tier).toBe("standard");
+    }
+
+    const effortOnly = new ScriptedClient([reply("No")]);
+    await new LlmAnswerer(effortOnly, "google/gemini-3.8-flash", target, article, true, undefined, {
+      effort: "none",
+    }).answer("Was he from Paris?");
+    expect(effortOnly.requests[0]!.reasoningEffort).toBe("none");
+    expect("tier" in effortOnly.requests[0]!).toBe(false);
+
+    const tierOnly = new ScriptedClient([reply("No")]);
+    await new LlmAnswerer(tierOnly, "anthropic/claude-haiku-5.5", target, article, true, undefined, {
+      tier: "standard",
+    }).answer("Was he from Paris?");
+    expect("reasoningEffort" in tierOnly.requests[0]!).toBe(false);
+    expect(tierOnly.requests[0]!.tier).toBe("standard");
   });
 });

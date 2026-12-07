@@ -5,7 +5,7 @@ import { play } from "../engine/game";
 import { LlmGuesser } from "../engine/guesser";
 import type { JevClient } from "../engine/jev";
 import { JevJudge } from "../engine/judge";
-import { formatGuesserKey, gameCost } from "../engine/scoring";
+import { formatGuesserKey, gameCost, parseGuesserSpec } from "../engine/scoring";
 import { firstParagraph } from "../engine/wiki";
 import type { GameResult } from "../engine/types";
 import { ANSWERER } from "./config";
@@ -49,13 +49,24 @@ export async function runJobs(o: RunOptions): Promise<{ spent: number; results: 
   let spent = 0;
   let stoppedForBudget = false;
   const abort = new AbortController();
-  const answererModel = o.answerer ?? ANSWERER;
+  const answererSpec = parseGuesserSpec(o.answerer ?? ANSWERER);
+  const answererModel = answererSpec.model;
+  const answererEffort = answererSpec.effort;
+  const answererLabel = formatGuesserKey(answererModel, answererEffort);
 
   async function one(job: Job) {
     const id = gameId(job.guesser, job.target.id, job.trial, job.effort);
     const article = load(job.target);
     const guesser = new LlmGuesser(o.chat, job.guesser, abort.signal, job.effort);
-    const answerer = new LlmAnswerer(o.chat, answererModel, job.target, article, true, abort.signal);
+    const answerer = new LlmAnswerer(
+      o.chat,
+      answererModel,
+      job.target,
+      article,
+      true,
+      abort.signal,
+      answererEffort !== undefined ? { effort: answererEffort } : undefined,
+    );
     const judge = new JevJudge(o.jev, job.target, firstParagraph(article));
     const result = await play({
       id,
@@ -65,7 +76,7 @@ export async function runJobs(o: RunOptions): Promise<{ spent: number; results: 
       judge,
       guesserModel: job.guesser,
       guesserEffort: job.effort,
-      answererModel,
+      answererModel: answererLabel,
       revealCategory: true,
       usage: () => ({ guesser: guesser.usage, answerer: answerer.usage, judge: judge.usage }),
     });

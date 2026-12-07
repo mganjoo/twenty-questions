@@ -4,6 +4,7 @@ import type { ChatClient } from "../../engine/chat";
 import { type JevClient, TypeSafeJev } from "../../engine/jev";
 import type { Provider } from "../../engine/models";
 import type { RouteTable } from "../../engine/router";
+import { parseGuesserSpec } from "../../engine/scoring";
 import { SEASON } from "../config";
 import { writeJson } from "../store";
 import {
@@ -50,6 +51,7 @@ import {
   type InspectableCluster,
   type SemanticCluster,
   answererEvalPaths,
+  validateAnswererTier,
   validateRunName,
 } from "./types";
 
@@ -57,7 +59,7 @@ export const ANSWERER_USAGE = [
   "usage:",
   "  bench answerer cluster --run <name> --sources <run1,run2> [--count 250] [--budget <usd>] [--cluster-model <id>] [--human-export <path>] [--concurrency 6] [--route <spec>] [--seed 20]",
   "  bench answerer label --run <name> [--models m1,m2,m3] [--budget <usd>] [--concurrency 6] [--route <spec>] [--apply-review]",
-  "  bench answerer run --run <name> --models <m1,m2,...> [--budget <usd>] [--concurrency 8] [--route <spec>]",
+  "  bench answerer run --run <name> --models <m1[@effort],m2,...> [--tier standard] [--budget <usd>] [--concurrency 8] [--route <spec>]",
   "  bench answerer report --run <name>",
 ].join("\n");
 
@@ -205,6 +207,7 @@ export function parseAnswererArgs(argv: string[]): AnswererArgs {
         options: {
           run: { type: "string" },
           models: { type: "string" },
+          tier: { type: "string" },
           budget: { type: "string" },
           concurrency: { type: "string" },
           route: { type: "string" },
@@ -221,10 +224,13 @@ export function parseAnswererArgs(argv: string[]): AnswererArgs {
       if (models.length === 0) {
         throw new Error(`--models is required (comma-separated candidate model IDs)\n${ANSWERER_USAGE}`);
       }
+      for (const m of models) parseGuesserSpec(m);
+      const tier = validateAnswererTier(values.tier);
       return {
         command: "run",
         run,
         models,
+        ...(tier !== undefined ? { tier } : {}),
         budget: parsePositiveBudget(values.budget, DEFAULT_RUN_BUDGET),
         concurrency: parsePositiveInt(values.concurrency, "concurrency", DEFAULT_RUN_CONCURRENCY),
         route: values.route,

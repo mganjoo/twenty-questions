@@ -94,11 +94,11 @@ pnpm bench upload --run full-1           # upload private/results/<season>/full-
 pnpm bench answerer cluster --run v1 --sources full-1,full-2 --budget 5   # cluster past questions, sample cases.json across 6 buckets
 pnpm bench answerer label --run v1 --budget 15                           # 3 judge models label each case; splits go to review.json
 pnpm bench answerer label --run v1 --apply-review                        # fold hand-filled review.json answers into gold.json
-pnpm bench answerer run --run v1 --models a/x,b/y --budget 15            # each candidate answers every gold case: results/<model>.json
+pnpm bench answerer run --run v1 --models a/x,b/y@low --tier standard --budget 15  # each candidate answers every gold case: results/<slug>.json
 pnpm bench answerer report --run v1                                      # scorecard per model, overall and per bucket (free)
 ```
 
-`report` sorts models by hard flip rate (a plain yes/no case answered the opposite way), then accuracy, then cost, and lists each model's first 10 hard flips. A `-` means the metric had no cases to count.
+`run` accepts `model@effort` (`none|low|medium|high|xhigh`) and optional `--tier standard` (to bypass `/flex` queueing); each distinct `(model, effort, tier)` saves its own result file. `report` sorts models by hard flip rate (a plain yes/no case answered the opposite way), then accuracy, then cost, and lists each model's first 10 hard flips. A `-` means the metric had no cases to count.
 
 By default (`BENCH_ROUTES` in `src/bench/config.ts`), `run` sends every model through OpenRouter (`OPENROUTER_API_KEY`). With OpenRouter BYOK, OpenRouter bills your own OpenAI/Anthropic/Google accounts; the benchmark counts the upstream charge (`cost_details.upstream_inference_cost`) plus OpenRouter's fee toward `--budget`. To call a provider directly instead, use `--route`:
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildReplaySummaries, createBenchChat, formatLeaderboardLine, formatRouteSummary, parseBenchArgs, runBench } from "../src/bench/cli";
 import { ANSWERER, BENCH_ROUTES, GUESSERS } from "../src/bench/config";
-import type { Job } from "../src/bench/runner";
+import { type Job, runJobs } from "../src/bench/runner";
 import type { StoredTarget } from "../src/bench/store";
 import { AnthropicClient } from "../src/engine/anthropic";
 import type { ChatClient, ChatRequest, ChatResponse } from "../src/engine/chat";
@@ -456,5 +456,93 @@ describe("BENCH_ROUTES and CLI routing", () => {
     expect(bareLine).toContain("win 100%");
     expect(bareLine).toContain("turns 16.0");
     expect(bareLine).not.toContain("±");
+  });
+
+  it("supports --answerer model@effort in runBench and forwards effort to LlmAnswerer in runJobs", async () => {
+    const target: StoredTarget = { id: "paris", title: "Paris", category: "place", redirects: [], private: false };
+    const logs: string[] = [];
+    let capturedAnswerer: string | undefined;
+    const { created, factories } = makeFactories();
+
+    await runBench(
+      {
+        run: "ans-effort",
+        guessers: "openai/gpt-5.6-sol",
+        targets: "paris",
+        trials: 1,
+        budget: 3,
+        concurrency: 1,
+        route: "google=google",
+        answerer: "google/gemini-3.8-flash@low",
+      },
+      {
+        loadTargets: () => [target],
+        env: { OPENROUTER_API_KEY: "or-key", GEMINI_API_KEY: "gg-key", JEV_API_KEY: "jev-key" },
+        factories,
+        jev: new TypeSafeJev("jev-key"),
+        log: (m) => logs.push(m),
+        runJobs: async (o) => {
+          capturedAnswerer = o.answerer;
+          return { spent: 0, results: [], stoppedForBudget: false };
+        },
+      },
+    );
+    expect(created.map((c) => c.provider)).toEqual(["openrouter", "google"]);
+    expect(logs).toContain("routes: openai=openrouter, google=google");
+    expect(logs).toContain("answerer: google/gemini-3.8-flash@low");
+    expect(capturedAnswerer).toBe("google/gemini-3.8-flash@low");
+
+    await expect(
+      runBench(
+        { run: "ans-bad", guessers: "openai/gpt-5.6-sol", targets: "paris", trials: 1, budget: 3, concurrency: 1, answerer: "google/gemini-3.8-flash@turbo" },
+        { loadTargets: () => [target], env: { OPENROUTER_API_KEY: "or-key", JEV_API_KEY: "jev-key" }, jev: new TypeSafeJev("jev-key"), log: () => {} },
+      ),
+    ).rejects.toThrow(/invalid reasoning effort "turbo"/);
+
+    // End-to-end check that runJobs strips @effort for LlmAnswerer model and forwards reasoningEffort.
+    const seenReqs: ChatRequest[] = [];
+    let guesserTurn = 0;
+    const chat: ChatClient = {
+      async chat(req: ChatRequest): Promise<ChatResponse> {
+        seenReqs.push(req);
+        if (req.model === "openai/gpt-5.6-sol") {
+          guesserTurn++;
+          const call =
+            guesserTurn === 1
+              ? { id: "c1", type: "function" as const, function: { name: "ask_question", arguments: JSON.stringify({ question: "Is it in Europe?" }) } }
+              : { id: "c2", type: "function" as const, function: { name: "make_guess", arguments: JSON.stringify({ guess: "Paris" }) } };
+          return {
+            message: { role: "assistant", content: null, tool_calls: [call] },
+            finishReason: "tool_calls",
+            usage: { ...emptyUsage(), calls: 1, cost: 0.001 },
+          };
+        }
+        return {
+          message: { role: "assistant", content: "Yes\nParis is in Europe [L1]." },
+          finishReason: "stop",
+          usage: { ...emptyUsage(), calls: 1, cost: 0.001 },
+        };
+      },
+    };
+    const saved: GameResult[] = [];
+    const out = await runJobs({
+      run: "ans-effort",
+      jobs: [{ target, guesser: "openai/gpt-5.6-sol", trial: 1 }],
+      budget: 1,
+      concurrency: 1,
+      chat,
+      jev: new TypeSafeJev("jev-key"),
+      answerer: "google/gemini-3.8-flash@low",
+      log: () => {},
+      loadArticle: () => "Paris is the capital of France in Europe.\n",
+      resultPath: () => "/nonexistent/path/game.json",
+      writeJson: (_path, data) => saved.push(data as GameResult),
+    });
+    expect(out.results).toHaveLength(1);
+    expect(saved[0]!.outcome).toBe("won");
+    expect(saved[0]!.answerer).toBe("google/gemini-3.8-flash@low");
+    const ansReqs = seenReqs.filter((r) => r.model === "google/gemini-3.8-flash");
+    expect(ansReqs).toHaveLength(1);
+    expect(ansReqs[0]!.reasoningEffort).toBe("low");
   });
 });
