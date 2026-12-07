@@ -176,6 +176,19 @@ describe("stats for a thing", () => {
     expect(await archive.stats("Nowhere")).toEqual(none);
   });
 
+  it("excludes human-guesser games from per-title stats", async () => {
+    const db = new LocalD1();
+    const archive = new D1Archive(db, "v");
+    await archive.stats("warm-up");
+    const insert = db.sqlite.prepare(
+      "INSERT INTO games VALUES (?, ?, ?, 1, 'place', ?, 'a', 0, ?, 20, 0, 1, 'v', '{}')",
+    );
+    insert.run("h1", "2026-11-29T00:00:00Z", "Eiffel Tower", "human", "won");
+    insert.run("h2", "2026-11-29T00:00:01Z", "Eiffel Tower", "human", "lost");
+    insert.run("a1", "2026-11-29T00:00:02Z", "Eiffel Tower", "g/one", "won");
+    expect(await archive.stats("Eiffel Tower")).toEqual({ played: 1, stumped: 0, lastId: "a1", lastStumpedId: null });
+  });
+
   it("serves them at /api/stats, counted under the title a redirect lands on", async () => {
     const archive = await seeded([
       ["Eiffel Tower", "won"],

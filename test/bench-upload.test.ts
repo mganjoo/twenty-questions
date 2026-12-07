@@ -435,11 +435,9 @@ describe("D1Archive bench queries, isolation, and /api/debug/bench/* API", () =>
     return { db, archive, s3Games, s1Game };
   }
 
-  it("keeps bench_games completely isolated from public/site stats and debug site-game queries", async () => {
+  it("keeps bench_games completely isolated from public stats and debug site-game queries", async () => {
     const { archive, s3Games } = await seedBench();
     expect(await archive.stats("Paris")).toEqual({ played: 0, stumped: 0, lastId: null, lastStumpedId: null });
-    expect(await archive.siteStats()).toEqual({ played: 0, stumped: 0, avgTurnsOnWins: null, guessers: [], answerers: [] });
-    expect(await archive.stumped()).toEqual({ games: [], more: false });
     expect(await archive.findGames()).toEqual([]);
     expect(await archive.things()).toEqual([]);
     expect(await archive.result(s3Games[0]!.id)).toBeNull();

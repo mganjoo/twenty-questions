@@ -11,8 +11,6 @@ import type {
   GameListing,
   GameStats,
   LiveGameListing,
-  SiteStats,
-  StumpedGame,
   ThingListing,
 } from "../server/archive";
 import { MAX_REPORT_CHARS, type FeedbackKind, type FeedbackRow, type ReportSource, reportSnapshot } from "../server/feedback";
@@ -72,12 +70,6 @@ export interface FeedbackApi {
   add(r: { gameId: string; turn: number | null; kind: FeedbackKind; text: string; snapshot: unknown }): Promise<unknown>;
 }
 
-// The public /stats page: games played on the site, nothing about who played them.
-export interface SiteStatsApi {
-  stats(): Promise<SiteStats>;
-  stumped(before?: string): Promise<{ games: StumpedGame[]; more: boolean }>;
-}
-
 // 1:1 links from finished human games to comparison AI games.
 export interface GameLinksApi {
   linkedAiGame(sourceGameId: string): Promise<ComparedAi | null>;
@@ -91,7 +83,6 @@ export interface RelayDeps {
   jev: JevClient;
   links?: GameLinksApi;
   stats?: (title: string) => Promise<GameStats>;
-  site?: SiteStatsApi;
   debug?: DebugApi;
   feedback?: FeedbackApi;
   // Cloudflare Access JWT verifier for /api/debug/*. Unset locks it to everyone (403).
@@ -421,22 +412,6 @@ async function gameStats(title: string, visitor: string, d: RelayDeps): Promise<
   });
 }
 
-const cached = (data: unknown) =>
-  new Response(JSON.stringify(data), { headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=60" } });
-
-async function siteStats(url: URL, visitor: string, d: RelayDeps): Promise<Response | null> {
-  if (url.pathname === "/api/stats/site") {
-    if (d.caps.useStats && !(await d.caps.useStats(visitor))) return json(429, { error: "limit" });
-    return cached(d.site ? await d.site.stats() : { played: 0, stumped: 0, avgTurnsOnWins: null, guessers: [], answerers: [] });
-  }
-  if (url.pathname === "/api/stats/stumped") {
-    if (d.caps.useStats && !(await d.caps.useStats(visitor))) return json(429, { error: "limit" });
-    const before = url.searchParams.get("before")?.slice(0, 40) || undefined;
-    return cached(d.site ? await d.site.stumped(before) : { games: [], more: false });
-  }
-  return null;
-}
-
 const MAX_BODY_BYTES = 300_000;
 
 // Read a request body with a hard streaming byte cap so chunked bodies without
@@ -614,7 +589,6 @@ export async function handleApi(req: Request, visitor: string, d: RelayDeps): Pr
   if (req.method === "POST" && !sameOrigin(req)) return json(403, { error: "origin" });
   if (req.method === "GET" && path === "/api/free/status") return json(200, await d.caps.status(visitor));
   if (req.method === "GET" && path === "/api/stats") return gameStats(new URL(req.url).searchParams.get("title") ?? "", visitor, d);
-  if (req.method === "GET" && path.startsWith("/api/stats/")) return (await siteStats(new URL(req.url), visitor, d)) ?? json(404, { error: "not_found" });
   if (path === "/api/debug" || path.startsWith("/api/debug/")) {
     const res = (await debugGate(req, d)) ?? (req.method !== "GET" ? json(405, { error: "method" }) : d.debug && (await debugApi(new URL(req.url), d.debug, d))) ?? json(404, { error: "not_found" });
     res.headers.set("Cache-Control", "no-store");

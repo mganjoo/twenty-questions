@@ -823,7 +823,6 @@ describe("You vs AI backend", () => {
 
     // Public stats remain unaffected (exclude human & forfeit games).
     expect(await h.archive.stats("Eiffel Tower")).toEqual({ played: 0, stumped: 0, lastId: null, lastStumpedId: null });
-    expect((await h.archive.siteStats()).played).toBe(0);
   });
 });
 

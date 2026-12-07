@@ -191,7 +191,6 @@ async function api(req: Request, env: Env, ctx: ExecutionContext): Promise<Respo
       jev: jevFor(env),
       links: archiveFor(env),
       stats: (title) => archiveFor(env).stats(title),
-      site: { stats: () => archiveFor(env).siteStats(), stumped: (before) => archiveFor(env).stumped(before) },
       debug: archiveFor(env),
       feedback: {
         source: async (id) => (await games.getByName(id).reportSource()) ?? (await archiveFor(env).reportSource(id)),
@@ -231,20 +230,12 @@ function withSecurityHeaders(res: Response, url: URL): Response {
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 
-// Normalize cache key for stats routes so arbitrary query params can't bust the edge cache.
+// Normalize cache key for /api/stats so arbitrary query params can't bust the edge cache.
 function statsCacheKey(url: URL): Request | null {
-  const clean = new URL(url.origin + url.pathname);
   if (url.pathname === "/api/stats") {
+    const clean = new URL(url.origin + url.pathname);
     const title = url.searchParams.get("title")?.trim();
     if (title) clean.searchParams.set("title", title.slice(0, 300));
-    return new Request(clean.toString(), { method: "GET" });
-  }
-  if (url.pathname === "/api/stats/site") {
-    return new Request(clean.toString(), { method: "GET" });
-  }
-  if (url.pathname === "/api/stats/stumped") {
-    const before = url.searchParams.get("before");
-    if (before) clean.searchParams.set("before", before.slice(0, 40));
     return new Request(clean.toString(), { method: "GET" });
   }
   return null;

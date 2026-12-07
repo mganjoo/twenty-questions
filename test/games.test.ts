@@ -173,8 +173,10 @@ describe("POST /api/games", () => {
     expect(chunked.status).toBe(413);
 
     expect((await handleApi(new Request("https://x/api/stats?title=Eiffel%20Tower"), "1.2.3.4", deps)).status).toBe(200);
-    expect((await handleApi(new Request("https://x/api/stats/site"), "1.2.3.4", deps)).status).toBe(200);
-    expect((await handleApi(new Request("https://x/api/stats/site"), "1.2.3.4", deps)).status).toBe(429);
+    expect((await handleApi(new Request("https://x/api/stats?title=Paris"), "1.2.3.4", deps)).status).toBe(200);
+    expect((await handleApi(new Request("https://x/api/stats?title=London"), "1.2.3.4", deps)).status).toBe(429);
+    expect((await handleApi(new Request("https://x/api/stats/site"), "1.2.3.4", deps)).status).toBe(405);
+    expect((await handleApi(new Request("https://x/api/stats/stumped"), "1.2.3.4", deps)).status).toBe(405);
   });
 });
 

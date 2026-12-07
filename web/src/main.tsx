@@ -8,7 +8,6 @@ import { Leaderboard } from "./screens/Leaderboard";
 import { Replay } from "./screens/Replay";
 import { Game, Play } from "./screens/Play";
 import { Debug } from "./screens/Debug";
-import { Stats } from "./screens/Stats";
 
 function useRoute() {
   const [route, setRoute] = useState(here);
@@ -29,7 +28,6 @@ function App() {
   let screen = <Play route={route} />;
   if (path.startsWith("/game/")) screen = <Game id={path.slice("/game/".length)} />;
   else if (path === "/leaderboard") screen = <Leaderboard />;
-  else if (path === "/stats") screen = <Stats />;
   else if (path === "/debug" || path.startsWith("/debug/")) screen = <Debug path={route.slice("/debug/".length)} />;
   else if (path.startsWith("/replay/")) screen = <Replay path={route.slice("/replay/".length)} />;
 
@@ -41,14 +39,6 @@ function App() {
           <Link className="wordmark" href="/">
             20<span className="q">?</span>
           </Link>
-          <div className="top-links">
-            <Link className="quiet" href="/leaderboard">
-              Leaderboard
-            </Link>
-            <Link className="quiet" href="/stats">
-              Stats
-            </Link>
-          </div>
         </div>
         <AnimatePresence mode="wait">
           <motion.div

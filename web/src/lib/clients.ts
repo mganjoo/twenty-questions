@@ -1,10 +1,8 @@
 import { useSyncExternalStore } from "react";
 import { AUTO_MODEL, BENCH_MODEL_NAMES, MODELS } from "../../../src/engine/models";
 import type { Category } from "../../../src/engine/types";
-import type { SiteStats, StumpedGame } from "../../../src/server/archive";
 import type { FreeStatus } from "./picker";
 
-export type { ModelStats, SiteStats, StumpedGame } from "../../../src/server/archive";
 export { AUTO_MODEL, MODELS } from "../../../src/engine/models";
 
 export const modelName = (id: string) =>
@@ -89,24 +87,4 @@ export function statsLine(s: Stats | null): StatsPart[] | null {
   }
   if (s.lastId) parts.push({ text: "last game", href: `/game/${s.lastId}` });
   return parts;
-}
-
-/** Games played on the site, for /stats. Null on failure. */
-export async function fetchSiteStats(): Promise<SiteStats | null> {
-  try {
-    const r = await fetch("/api/stats/site");
-    return r.ok ? await r.json() : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Lost games, newest first, the page before `before` (a finished_at). Null on failure. */
-export async function fetchStumped(before?: string): Promise<{ games: StumpedGame[]; more: boolean } | null> {
-  try {
-    const r = await fetch(`/api/stats/stumped${before ? `?before=${encodeURIComponent(before)}` : ""}`);
-    return r.ok ? await r.json() : null;
-  } catch {
-    return null;
-  }
 }
