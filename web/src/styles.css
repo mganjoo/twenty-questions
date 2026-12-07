@@ -793,6 +793,16 @@ select.chip option { color: #000; }
 .end-actions .btn { margin-top: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 17px; padding: 12px 24px; line-height: 1.2; max-width: 100%; }
 
 /* Human guesser composer */
+.human-intro {
+  margin: 16px auto 2px;
+  padding: 0 8px;
+  text-align: center;
+  font-size: 15px;
+  line-height: 1.5;
+  color: rgba(214, 216, 244, 0.88);
+  text-wrap: balance;
+}
+.human-intro strong { font-weight: 700; }
 .composer-wrap { margin-top: 14px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .convo:empty + .play-controls .composer-wrap { margin-top: 10px; }
 .composer {
@@ -993,6 +1003,7 @@ select.chip option { color: #000; }
   .ans-invalid_question { white-space: normal; max-width: 94px; line-height: 1.15; padding-top: 4px; padding-bottom: 4px; }
   .info-btn { width: 24px; height: 24px; margin-top: 5px; font-size: 13px; }
   .ans-note { max-width: min(440px, 92%); }
+  .human-intro { margin: 10px auto 2px; padding: 0 6px; font-size: 14px; line-height: 1.45; }
   .composer-wrap { margin-top: 10px; gap: 6px; }
   .convo:empty + .play-controls .composer-wrap { margin-top: 8px; }
   .composer { padding: 4px 4px 4px 15px; gap: 6px; }

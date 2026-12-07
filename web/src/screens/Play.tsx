@@ -326,21 +326,52 @@ const SendArrow = () => (
   </svg>
 );
 
-function useNarrow(): boolean {
-  const [narrow, setNarrow] = useState(() => (typeof matchMedia === "function" ? matchMedia("(max-width: 640px)").matches : false));
-  useEffect(() => {
-    if (typeof matchMedia !== "function") return;
-    const mq = matchMedia("(max-width: 640px)");
-    const on = () => setNarrow(mq.matches);
-    on();
-    mq.addEventListener("change", on);
-    return () => mq.removeEventListener("change", on);
-  }, []);
-  return narrow;
+export const COMPOSER_PLACEHOLDER = "Ask a yes/no question or guess";
+export const SEEN_HUMAN_INTRO_KEY = "tq:seen-human-intro";
+
+type StorageLike = Pick<Storage, "getItem" | "setItem">;
+
+function defaultStorage(): StorageLike | undefined {
+  try {
+    return typeof localStorage !== "undefined" ? localStorage : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
-export const COMPOSER_PLACEHOLDER_DESKTOP = "Ask a yes/no question or make a guess…";
-export const COMPOSER_PLACEHOLDER_MOBILE = "Ask a question or guess…";
+export function hasSeenHumanIntro(storage: StorageLike | null | undefined = defaultStorage()): boolean {
+  if (!storage) return false;
+  try {
+    return storage.getItem(SEEN_HUMAN_INTRO_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function markSeenHumanIntro(storage: StorageLike | null | undefined = defaultStorage()): void {
+  if (!storage) return;
+  try {
+    storage.setItem(SEEN_HUMAN_INTRO_KEY, "1");
+  } catch {
+    // Ignore storage errors (private mode, quota, blocked storage).
+  }
+}
+
+export function humanIntroParts(category: Category): { article: "a" | "an"; category: Category; pronoun: "who" | "who or what" | "what" } {
+  const article = category === "animal" ? "an" : "a";
+  const pronoun = category === "person" ? "who" : category === "fictional character" ? "who or what" : "what";
+  return { article, category, pronoun };
+}
+
+export function HumanIntro({ category }: { category: Category }) {
+  const { article, pronoun } = humanIntroParts(category);
+  return (
+    <p className="human-intro">
+      The secret subject is {article}{" "}
+      <strong style={{ color: categoryColor(category) }}>{category}</strong>. Ask yes/no questions to narrow it down and guess {pronoun} it is!
+    </p>
+  );
+}
 
 export function restoreFailedDraft(current: string, failed: string): string {
   return current.trim() ? current : failed;
@@ -385,7 +416,6 @@ export function Composer({
   error: { code: string; message: string } | null;
   onSend: (text: string) => Promise<boolean>;
 }) {
-  const narrow = useNarrow();
   const [text, setText] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const submittingRef = useRef(false);
@@ -423,11 +453,11 @@ export function Composer({
           type="text"
           id="human-turn-input"
           name="question"
-          aria-label="Ask a yes/no question or make a guess"
+          aria-label={COMPOSER_PLACEHOLDER}
           className="composer-input"
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder={narrow ? COMPOSER_PLACEHOLDER_MOBILE : COMPOSER_PLACEHOLDER_DESKTOP}
+          placeholder={COMPOSER_PLACEHOLDER}
           maxLength={300}
           autoComplete="off"
           enterKeyHint="send"
@@ -467,6 +497,7 @@ function Watch({ id, view }: { id: string; view: GameView }) {
   const [turnError, setTurnError] = useState<{ code: string; message: string } | null>(null);
   const [comparing, setComparing] = useState(false);
   const [compareError, setCompareError] = useState<string | null>(null);
+  const [seenIntro, setSeenIntro] = useState(() => hasSeenHumanIntro());
   const comparingRef = useRef(false);
   const bottom = useRef<HTMLDivElement>(null);
   const convo = useRef<HTMLDivElement>(null);
@@ -492,9 +523,14 @@ function Watch({ id, view }: { id: string; view: GameView }) {
   const coaching = isHuman ? undefined : coachingView(s);
   const title = s.result?.target.title ?? s.start?.title;
   const canPlay = view.status === "live" && !!view.canPlay && !end && !!s.start;
+  const showIntro = canPlay && isHuman && turns.length === 0 && !seenIntro && !!s.start;
   const busy = !!pending || givingUp;
 
   async function onSend(text: string): Promise<boolean> {
+    if (!seenIntro) {
+      markSeenHumanIntro();
+      setSeenIntro(true);
+    }
     const turn = turnsShown(s.events) + 1;
     setConfirming(false);
     setTurnError(null);
@@ -578,6 +614,7 @@ function Watch({ id, view }: { id: string; view: GameView }) {
         }
       />
       <div className="convo" ref={convo}>
+        {showIntro && s.start && <HumanIntro category={s.start.category} />}
         {turns.map((t) => (
           <Turn key={t.turn} t={t} />
         ))}

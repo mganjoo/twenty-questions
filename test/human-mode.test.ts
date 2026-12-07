@@ -833,14 +833,19 @@ describe("You vs AI client invariants", () => {
     expect(modelName(AUTO_ANSWERER)).toBe("Auto");
   });
 
-  it("uses zero localStorage or sessionStorage in web/src/", () => {
+  it("uses sessionStorage nowhere and limits localStorage to the turn-0 human intro flag in Play.tsx", () => {
     const walk = (dir: string): string[] =>
       readdirSync(dir, { withFileTypes: true }).flatMap((d) =>
         d.isDirectory() ? walk(join(dir, d.name)) : /\.(ts|tsx)$/.test(d.name) ? [join(dir, d.name)] : [],
       );
     for (const file of walk("web/src")) {
       const src = readFileSync(file, "utf8");
-      expect(src, file).not.toMatch(/\blocalStorage\b|\bsessionStorage\b/);
+      expect(src, file).not.toMatch(/\bsessionStorage\b/);
+      if (file !== "web/src/screens/Play.tsx") {
+        expect(src, file).not.toMatch(/\blocalStorage\b/);
+      } else {
+        expect(src, file).toContain('SEEN_HUMAN_INTRO_KEY = "tq:seen-human-intro"');
+      }
     }
   });
 });

@@ -2,8 +2,19 @@ import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import { CATEGORIES, type Category } from "../src/engine/types";
 import { Turn } from "../web/src/convo";
-import { COMPOSER_PLACEHOLDER_DESKTOP, Composer, restoreFailedDraft, sendComposerDraft } from "../web/src/screens/Play";
+import {
+  COMPOSER_PLACEHOLDER,
+  Composer,
+  HumanIntro,
+  SEEN_HUMAN_INTRO_KEY,
+  hasSeenHumanIntro,
+  markSeenHumanIntro,
+  restoreFailedDraft,
+  sendComposerDraft,
+} from "../web/src/screens/Play";
+import { categoryColor } from "../web/src/ui";
 
 function deferred<T>() {
   let resolve!: (v: T) => void;
@@ -14,12 +25,14 @@ function deferred<T>() {
 }
 
 describe("Composer", () => {
-  it("gives the input an id, name and label", () => {
+  it("gives the input an id, name, placeholder and label", () => {
     const html = renderToStaticMarkup(createElement(Composer, { sending: false, error: null, onSend: async () => true }));
     const input = html.match(/<input\b[^>]*>/)?.[0] ?? "";
+    expect(COMPOSER_PLACEHOLDER).toBe("Ask a yes/no question or guess");
     expect(input).toContain('id="human-turn-input"');
     expect(input).toContain('name="question"');
-    expect(input).toContain('aria-label="Ask a yes/no question or make a guess"');
+    expect(input).toContain(`aria-label="${COMPOSER_PLACEHOLDER}"`);
+    expect(input).toContain(`placeholder="${COMPOSER_PLACEHOLDER}"`);
   });
 
   it("keeps the input enabled with the exact same placeholder while sending, and disables only the send button", () => {
@@ -34,7 +47,7 @@ describe("Composer", () => {
     const sendingInput = sendingHtml.match(/<input\b[^>]*>/)?.[0] ?? "";
     const sendingButton = sendingHtml.match(/<button\b[^>]*type="submit"[^>]*>/)?.[0] ?? "";
 
-    expect(idleInput).toContain(`placeholder="${COMPOSER_PLACEHOLDER_DESKTOP}"`);
+    expect(idleInput).toContain(`placeholder="${COMPOSER_PLACEHOLDER}"`);
     expect(sendingInput).toBe(idleInput);
     expect(sendingInput).not.toContain("disabled");
     expect(sendingHtml).not.toContain("composer busy");
@@ -139,5 +152,58 @@ describe("Turn send animation", () => {
     expect(css).toContain(".play-secondary");
     expect(css).toMatch(/\.composer-input\s*\{[^}]*font-size:\s*16px/);
     expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)[\s\S]*\.send-lift \.q-bubble/);
+  });
+});
+
+describe("HumanIntro", () => {
+  const EXPECTED_COPY: Record<Category, string> = {
+    person: "The secret subject is a person. Ask yes/no questions to narrow it down and guess who it is!",
+    "fictional character": "The secret subject is a fictional character. Ask yes/no questions to narrow it down and guess who or what it is!",
+    animal: "The secret subject is an animal. Ask yes/no questions to narrow it down and guess what it is!",
+    "creative work": "The secret subject is a creative work. Ask yes/no questions to narrow it down and guess what it is!",
+    food: "The secret subject is a food. Ask yes/no questions to narrow it down and guess what it is!",
+    place: "The secret subject is a place. Ask yes/no questions to narrow it down and guess what it is!",
+  };
+
+  it("renders the exact category-conditional rule copy and tinted strong category for all 6 categories", () => {
+    for (const category of CATEGORIES) {
+      const html = renderToStaticMarkup(createElement(HumanIntro, { category }));
+      const plain = html.replace(/<[^>]+>/g, "");
+      expect(plain).toBe(EXPECTED_COPY[category]);
+      expect(html).toContain(`<strong style="color:${categoryColor(category)}">${category}</strong>`);
+    }
+  });
+
+  it("persists seen state via storage and falls back safely when storage is missing or throws", () => {
+    const map = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        map.set(k, v);
+      },
+    };
+
+    expect(hasSeenHumanIntro(storage)).toBe(false);
+    markSeenHumanIntro(storage);
+    expect(map.get(SEEN_HUMAN_INTRO_KEY)).toBe("1");
+    expect(hasSeenHumanIntro(storage)).toBe(true);
+
+    // Missing / SSR storage: defaults to unseen (first-time behavior) without throwing.
+    expect(hasSeenHumanIntro(undefined)).toBe(false);
+    expect(hasSeenHumanIntro(null)).toBe(false);
+    expect(() => markSeenHumanIntro(undefined)).not.toThrow();
+    expect(() => markSeenHumanIntro(null)).not.toThrow();
+
+    // Throwing storage (private browsing / blocked storage): never crashes.
+    const broken = {
+      getItem: () => {
+        throw new Error("SecurityError");
+      },
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+    };
+    expect(hasSeenHumanIntro(broken)).toBe(false);
+    expect(() => markSeenHumanIntro(broken)).not.toThrow();
   });
 });
