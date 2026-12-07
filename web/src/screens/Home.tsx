@@ -73,6 +73,7 @@ export function Home({
   picked,
   onPick,
   searching,
+  resume,
   children,
 }: {
   mode?: HomeMode;
@@ -80,6 +81,8 @@ export function Home({
   picked: Category | null;
   onPick: (c: Category | null) => void;
   searching: boolean;
+  /** A link back to an unfinished game, shown above the logo. */
+  resume?: ReactNode;
   children: ReactNode;
 }) {
   // A tile coming down from the top spot starts upright and tilts on the way.
@@ -104,6 +107,7 @@ export function Home({
               exit={{ opacity: 0, height: 0 }}
               transition={{ duration: 0.3 }}
             >
+              {resume}
               <motion.div
                 className="logo"
                 initial={{ scale: 0.6, opacity: 0, rotate: -6 }}

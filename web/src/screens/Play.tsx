@@ -66,6 +66,7 @@ function Pick({
   onQ,
   onPick,
   onStartHuman,
+  resume,
   free,
 }: {
   mode: HomeMode;
@@ -76,6 +77,7 @@ function Pick({
   onQ: (q: string) => void;
   onPick: (s: Secret) => void;
   onStartHuman: (id: string) => void;
+  resume?: ActiveHumanGame | null;
   free: FreeStatus | null;
 }) {
   const { beside, locked } = pickerState(free, mode);
@@ -151,7 +153,10 @@ function Pick({
     setStartError(null);
     const r = await startHumanGame(category);
     setStarting(false);
-    if ("id" in r) onStartHuman(r.id);
+    if ("id" in r) {
+      saveActiveHumanGame({ id: r.id, category });
+      onStartHuman(r.id);
+    }
     else setStartError(r.message);
   }
 
@@ -195,7 +200,14 @@ function Pick({
     ) : null;
 
   return (
-    <Home mode={mode} onMode={onMode} picked={category} onPick={onCategory} searching={mode === "ai" && !!q.trim() && !locked}>
+    <Home
+      mode={mode}
+      onMode={onMode}
+      picked={category}
+      onPick={onCategory}
+      searching={mode === "ai" && !!q.trim() && !locked}
+      resume={resume ? <ContinueGame game={resume} /> : null}
+    >
       {category && mode === "ai" && (
         <>
           <input
@@ -329,9 +341,12 @@ const SendArrow = () => (
 export const COMPOSER_PLACEHOLDER = "Ask a yes/no question or guess";
 export const SEEN_HUMAN_INTRO_KEY = "tq:seen-human-intro";
 
-type StorageLike = Pick<Storage, "getItem" | "setItem">;
+export const ACTIVE_HUMAN_GAME_KEY = "tq:active-human-game";
 
-function defaultStorage(): StorageLike | undefined {
+type StorageLike = Pick<Storage, "getItem" | "setItem">;
+type ClearableStorage = StorageLike & Pick<Storage, "removeItem">;
+
+function defaultStorage(): ClearableStorage | undefined {
   try {
     return typeof localStorage !== "undefined" ? localStorage : undefined;
   } catch {
@@ -355,6 +370,71 @@ export function markSeenHumanIntro(storage: StorageLike | null | undefined = def
   } catch {
     // Ignore storage errors (private mode, quota, blocked storage).
   }
+}
+
+// The human game this browser last started and can still play, so Home can offer a way back to it.
+export type ActiveHumanGame = { id: string; category: Category };
+
+export function readActiveHumanGame(storage: StorageLike | null | undefined = defaultStorage()): ActiveHumanGame | null {
+  if (!storage) return null;
+  try {
+    const v = JSON.parse(storage.getItem(ACTIVE_HUMAN_GAME_KEY) ?? "null") as Partial<ActiveHumanGame> | null;
+    return v && typeof v.id === "string" && v.id && typeof v.category === "string" ? { id: v.id, category: v.category } : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveActiveHumanGame(game: ActiveHumanGame, storage: StorageLike | null | undefined = defaultStorage()): void {
+  if (!storage) return;
+  try {
+    storage.setItem(ACTIVE_HUMAN_GAME_KEY, JSON.stringify({ id: game.id, category: game.category }));
+  } catch {
+    // Ignore storage errors (private mode, quota, blocked storage).
+  }
+}
+
+/** Forgets the stored game, but only if it's `id`: an old game's page mustn't clear a newer one. */
+export function clearActiveHumanGame(id: string, storage: ClearableStorage | null | undefined = defaultStorage()): void {
+  if (!storage) return;
+  try {
+    if (readActiveHumanGame(storage)?.id === id) storage.removeItem(ACTIVE_HUMAN_GAME_KEY);
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+/** What Home does with a stored game once the server says where it stands. A failed check keeps it for next time. */
+export function activeGameCheck(view: GameView | null | { message: string }): "show" | "clear" | "keep" {
+  if (view === null) return "clear";
+  if ("message" in view) return "keep";
+  return view.status === "live" && view.mode === "human" && view.canPlay ? "show" : "clear";
+}
+
+function useActiveHumanGame(): ActiveHumanGame | null {
+  const [shown, setShown] = useState<ActiveHumanGame | null>(null);
+  useEffect(() => {
+    const stored = readActiveHumanGame();
+    if (!stored) return;
+    let live = true;
+    fetchGame(stored.id).then((view) => {
+      const next = activeGameCheck(view);
+      if (next === "clear") clearActiveHumanGame(stored.id);
+      if (live && next === "show") setShown(stored);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  return shown;
+}
+
+export function ContinueGame({ game }: { game: ActiveHumanGame }) {
+  return (
+    <Link className="continue-game" href={`/game/${game.id}`} style={{ color: categoryColor(game.category) }}>
+      Continue your {game.category} game →
+    </Link>
+  );
 }
 
 export function humanIntroParts(category: Category): { article: "a" | "an"; category: Category; pronoun: "who" | "who or what" | "what" } {
@@ -525,6 +605,11 @@ function Watch({ id, view }: { id: string; view: GameView }) {
   const canPlay = view.status === "live" && !!view.canPlay && !end && !!s.start;
   const showIntro = canPlay && isHuman && turns.length === 0 && !seenIntro && !!s.start;
   const busy = !!pending || givingUp;
+  const startCategory = s.start?.category;
+  useEffect(() => {
+    if (finished || s.result) clearActiveHumanGame(id);
+    else if (canPlay && isHuman && startCategory) saveActiveHumanGame({ id, category: startCategory });
+  }, [id, finished, s.result, canPlay, isHuman, startCategory]);
 
   async function onSend(text: string): Promise<boolean> {
     if (!seenIntro) {
@@ -695,7 +780,10 @@ export function Game({ id }: { id: string }) {
     if (prevId.current !== null && prevId.current !== id) scrollTo(0, 0);
     prevId.current = id;
     let live = true;
-    fetchGame(id).then((view) => live && setLoaded({ id, view }));
+    fetchGame(id).then((view) => {
+      if (view === null || (!("message" in view) && view.status === "live" && !view.canPlay)) clearActiveHumanGame(id);
+      if (live) setLoaded({ id, view });
+    });
     return () => {
       live = false;
     };
@@ -724,6 +812,7 @@ export function Play({ route }: { route: string }) {
   const thumbs = useRef(new Map<string, string>());
   const secret: Secret | null = home.mode === "ai" && home.category && home.title ? { title: home.title, category: home.category, thumbnail: thumbs.current.get(home.title) } : null;
   const free = useFreeStatus();
+  const resume = useActiveHumanGame();
   const busy = !!secret;
   // Refresh on mount and on the way back to Home so the count reflects the round just played.
   useEffect(() => {
@@ -745,6 +834,7 @@ export function Play({ route }: { route: string }) {
             to({ title: s.title }, true);
           }}
           onStartHuman={(id) => navigate(`/game/${id}`)}
+          resume={resume}
           free={free}
         />
       )}

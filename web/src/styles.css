@@ -441,6 +441,19 @@ select.chip option { color: #000; }
 .home { gap: 0; justify-content: center; }
 .home.searching { justify-content: flex-start; }
 .intro { display: flex; flex-direction: column; align-items: center; overflow: hidden; padding: 36px 56px 8px; margin-top: -36px; } /* room for the ? glow and mode toggle shadow, which the height animation's clip would cut */
+.continue-game {
+  position: relative; /* above the logo, whose transform puts it on top */
+  z-index: 1;
+  margin-bottom: 14px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.continue-game:hover { background: rgba(255, 255, 255, 0.1); }
 .premise { font-family: var(--display); font-weight: 700; font-size: clamp(20px, 3.2vw, 28px); line-height: 1.2; letter-spacing: -0.02em; margin: 14px 0 6px; text-wrap: balance; }
 .howto {
   margin: 0 0 16px;
