@@ -570,7 +570,8 @@ function Watch({ id, view }: { id: string; view: GameView }) {
   // A finished game shows whole, as the end of a live one leaves it.
   const finished = view.status === "finished" ? view.result : null;
   const [s, dispatch] = useReducer(watchReducer, finished, (r) => (r ? finishedWatch(r) : emptyWatch()));
-  const [lost, setLost] = useState(false);
+  // The server no longer has this game (404 after the stream dropped).
+  const [gone, setGone] = useState(false);
   const [pending, setPending] = useState<Asked | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [givingUp, setGivingUp] = useState(false);
@@ -581,7 +582,7 @@ function Watch({ id, view }: { id: string; view: GameView }) {
   const comparingRef = useRef(false);
   const bottom = useRef<HTMLDivElement>(null);
   const convo = useRef<HTMLDivElement>(null);
-  useEffect(() => (finished ? undefined : watchGame(id, dispatch, () => setLost(true))), [id, finished]);
+  useEffect(() => (finished ? undefined : watchGame(id, dispatch, () => setGone(true))), [id, finished]);
   useEffect(() => {
     if (!finished) {
       const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -596,7 +597,7 @@ function Watch({ id, view }: { id: string; view: GameView }) {
   }, [s.events.length, s.thinking, s.asked, pending, s.result, s.paused, finished]);
 
   const isHuman = (view.status === "live" && view.mode === "human") || s.start?.mode === "human" || s.start?.guesser === "human";
-  const end = s.result ? endLabel(s.result) : lost ? { text: "Game over", win: false } : null;
+  const end = s.result ? endLabel(s.result) : gone ? { text: "Game over", win: false } : null;
   const won = s.result?.outcome === "won";
   const turns = liveTurns(s, !!end, pending);
   const recap = isHuman ? undefined : recapView(s);

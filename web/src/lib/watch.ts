@@ -397,17 +397,108 @@ export async function giveUpGame(id: string): Promise<{ result: GameResult } | {
 
 // Calls back with each event; closes itself after the last one (the result,
 // or the recap that follows it), since EventSource would otherwise reconnect forever.
-export function watchGame(id: string, on: (e: StreamEvent) => void, onLost: () => void): () => void {
-  const src = new EventSource(`/api/games/${id}/events`);
-  src.onmessage = (m) => {
-    const e = JSON.parse(m.data) as StreamEvent;
-    on(e);
-    if ((e.type === "result" && !e.recap && !e.coaching) || e.type === "recap") src.close();
+// What watchGame needs from the browser, injectable for tests.
+export interface WatchDeps {
+  open: (url: string) => EventSource;
+  fetchGame: typeof fetchGame;
+  setTimeout: (f: () => void, ms: number) => unknown;
+  clearTimeout: (t: unknown) => void;
+  // Calls `f` when the tab comes back into view or the network comes back; returns an unsubscribe.
+  onWake: (f: () => void) => () => void;
+}
+
+const browserDeps = (): WatchDeps => ({
+  open: (url) => new EventSource(url),
+  fetchGame,
+  setTimeout: (f, ms) => setTimeout(f, ms),
+  clearTimeout: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
+  onWake: (f) => {
+    const vis = () => {
+      if (document.visibilityState === "visible") f();
+    };
+    document.addEventListener("visibilitychange", vis);
+    addEventListener("online", f);
+    return () => {
+      document.removeEventListener("visibilitychange", vis);
+      removeEventListener("online", f);
+    };
+  },
+});
+
+// Reconnect delays after the stream closes on a game that's still live: doubling from 1s, capped at 30s.
+export const RECONNECT_MIN_MS = 1_000;
+export const RECONNECT_MAX_MS = 30_000;
+
+// Follows a game's stream. A dropped stream isn't the end of the game: the
+// server decides. Finished there, the result comes through `on`; gone (404),
+// `onGone` fires; still live, the stream reopens with backoff, or at once when
+// the tab or network wakes. A reopened stream replays from the start, which
+// the reducer takes without duplicating turns.
+export function watchGame(id: string, on: (e: StreamEvent) => void, onGone: () => void, deps: WatchDeps = browserDeps()): () => void {
+  let src: EventSource | null = null;
+  let stopped = false;
+  let checking = false;
+  let timer: unknown = null;
+  let delay = RECONNECT_MIN_MS;
+
+  const connect = () => {
+    timer = null;
+    if (stopped) return;
+    const es = deps.open(`/api/games/${id}/events`);
+    src = es;
+    es.onopen = () => {
+      delay = RECONNECT_MIN_MS;
+    };
+    es.onmessage = (m) => {
+      const e = JSON.parse(m.data) as StreamEvent;
+      on(e);
+      if ((e.type === "result" && !e.recap && !e.coaching) || e.type === "recap") stop();
+    };
+    es.onerror = () => {
+      if (es.readyState === 2 /* CLOSED */ && src === es) void lost();
+    };
   };
-  src.onerror = () => {
-    if (src.readyState === EventSource.CLOSED) onLost();
+
+  const retryLater = () => {
+    if (stopped || timer !== null) return;
+    timer = deps.setTimeout(connect, delay);
+    delay = Math.min(delay * 2, RECONNECT_MAX_MS);
   };
-  return () => src.close();
+
+  const lost = async () => {
+    src = null;
+    if (stopped || checking) return;
+    checking = true;
+    const view = await deps.fetchGame(id);
+    checking = false;
+    if (stopped) return;
+    if (view === null) {
+      stop();
+      onGone();
+    } else if (!("message" in view) && view.status === "finished") {
+      stop();
+      on({ type: "result", result: view.result });
+    } else retryLater();
+  };
+
+  const wake = () => {
+    if (stopped || timer === null) return;
+    deps.clearTimeout(timer);
+    connect();
+  };
+  const unwake = deps.onWake(wake);
+
+  function stop() {
+    stopped = true;
+    src?.close();
+    src = null;
+    if (timer !== null) deps.clearTimeout(timer);
+    timer = null;
+    unwake();
+  }
+
+  connect();
+  return stop;
 }
 
 // Carries on a paused game after a model outage. The stream then says
