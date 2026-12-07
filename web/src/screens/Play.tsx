@@ -4,7 +4,7 @@ import { fetchArticle, searchArticles, type SearchHit } from "../../../src/engin
 import { AUTO_MODEL, classify, classifyHits, fetchStats, refreshFreeStatus, statsLine, useFreeStatus, type StatsPart } from "../lib/clients";
 import { EXHAUSTED_MESSAGE, freeGamesLabel, pickerState, roundsLeft, type FreeStatus, type PickerBeside } from "../lib/picker";
 import { coachingView, comparedAiLabel, emptyWatch, endLabel, fetchGame, finishedWatch, giveUpGame, isComparableHumanResult, liveTurns, recapView, resumeGame, sourceGameScoreLine, startComparisonGame, startGame, startHumanGame, submitHumanTurn, turnsShown, watchGame, watchLabels, watchReducer, type Asked } from "../lib/watch";
-import { Confetti, Link, Thinking, categoryColor } from "../ui";
+import { Confetti, Link, Thinking, categoryColor, useLeaveGuard } from "../ui";
 import { EndCard, MysteryPill, ReportError, SecretPill, Turn, WatchHeader } from "../convo";
 import type { Category } from "../../../src/engine/types";
 import type { GameView } from "../../../src/server/events";
@@ -566,6 +566,10 @@ export function Composer({
   );
 }
 
+export function shouldGuardLeave({ canPlay, isHuman, turnsCount }: { canPlay: boolean; isHuman: boolean; turnsCount: number }): boolean {
+  return canPlay && isHuman && turnsCount > 0;
+}
+
 function Watch({ id, view }: { id: string; view: GameView }) {
   // A finished game shows whole, as the end of a live one leaves it.
   const finished = view.status === "finished" ? view.result : null;
@@ -604,6 +608,7 @@ function Watch({ id, view }: { id: string; view: GameView }) {
   const coaching = isHuman ? undefined : coachingView(s);
   const title = s.result?.target.title ?? s.start?.title;
   const canPlay = view.status === "live" && !!view.canPlay && !end && !!s.start;
+  useLeaveGuard(shouldGuardLeave({ canPlay, isHuman, turnsCount: turns.length }));
   const showIntro = canPlay && isHuman && turns.length === 0 && !seenIntro && !!s.start;
   const busy = !!pending || givingUp;
   const startCategory = s.start?.category;

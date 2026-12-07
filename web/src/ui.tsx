@@ -1,6 +1,6 @@
 import { motion } from "motion/react";
-import { useMemo, type AnchorHTMLAttributes } from "react";
-import { follow } from "./lib/nav";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type AnchorHTMLAttributes, type MouseEvent } from "react";
+import { follow, isPlainClick, navigate } from "./lib/nav";
 import { CATEGORIES, type Category } from "../../src/engine/types";
 
 export const CATEGORY_COLORS: Record<Category, string> = {
@@ -113,6 +113,124 @@ export const Back = ({ to = "/" }: { to?: string }) => (
     ← Back
   </Link>
 );
+
+type RegisterLeaveGuard = () => () => void;
+const noopRegister: RegisterLeaveGuard = () => () => {};
+export const LeaveGuardContext = createContext<RegisterLeaveGuard>(noopRegister);
+
+/** Tracks whether any mounted screen wants confirmation before leaving via the topbar wordmark. */
+export function useLeaveGuardController(): { guarded: boolean; register: RegisterLeaveGuard } {
+  const [count, setCount] = useState(0);
+  const register = useCallback<RegisterLeaveGuard>(() => {
+    setCount((n) => n + 1);
+    return () => setCount((n) => Math.max(0, n - 1));
+  }, []);
+  return { guarded: count > 0, register };
+}
+
+/** Registers a leave guard while `active` is true (clears on false or unmount). */
+export function useLeaveGuard(active: boolean): void {
+  const register = useContext(LeaveGuardContext);
+  useEffect(() => (active ? register() : undefined), [active, register]);
+}
+
+export function handleWordmarkClick(
+  e: Pick<MouseEvent<HTMLAnchorElement>, "defaultPrevented" | "button" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "preventDefault">,
+  {
+    guarded,
+    onPrompt,
+    onNavigate,
+  }: {
+    guarded: boolean;
+    onPrompt: () => void;
+    onNavigate: (to: string) => void;
+  },
+): "prompt" | "navigate" | "ignore" {
+  if (!isPlainClick(e)) return "ignore";
+  e.preventDefault();
+  if (guarded) {
+    onPrompt();
+    return "prompt";
+  }
+  onNavigate("/");
+  return "navigate";
+}
+
+export function Topbar({
+  guarded = false,
+  route,
+  initialConfirming = false,
+  onNavigate = navigate,
+}: {
+  guarded?: boolean;
+  route?: string;
+  initialConfirming?: boolean;
+  onNavigate?: (to: string) => void;
+}) {
+  const activeGuard = guarded && route !== "/";
+  const [confirming, setConfirming] = useState(initialConfirming && activeGuard);
+  const barRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setConfirming(false);
+  }, [route]);
+
+  useEffect(() => {
+    if (!activeGuard) setConfirming(false);
+  }, [activeGuard]);
+
+  useEffect(() => {
+    if (!confirming) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setConfirming(false);
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (barRef.current && e.target instanceof Node && !barRef.current.contains(e.target)) {
+        setConfirming(false);
+      }
+    };
+    addEventListener("keydown", onKey);
+    addEventListener("pointerdown", onPointerDown);
+    return () => {
+      removeEventListener("keydown", onKey);
+      removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [confirming]);
+
+  const showConfirm = activeGuard && confirming;
+
+  function onWordmarkClick(e: MouseEvent<HTMLAnchorElement>) {
+    handleWordmarkClick(e, {
+      guarded: activeGuard,
+      onPrompt: () => setConfirming((open) => !open),
+      onNavigate,
+    });
+  }
+
+  function onConfirmLeave() {
+    setConfirming(false);
+    onNavigate("/");
+  }
+
+  return (
+    <div className="topbar" ref={barRef}>
+      <a className="wordmark" href="/" aria-expanded={activeGuard ? showConfirm : undefined} onClick={onWordmarkClick}>
+        20<span className="q">?</span>
+      </a>
+      {showConfirm && (
+        <div className="leave-confirm rise" role="group" aria-label="Confirm leaving game">
+          <span>Leave game?</span>
+          <button type="button" className="btn small" onClick={() => setConfirming(false)}>
+            Cancel
+          </button>
+          <button type="button" className="btn small danger" onClick={onConfirmLeave}>
+            Leave
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export const GITHUB_REPO_URL = "https://github.com/mganjoo/twenty-questions";
 

@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { AnimatePresence, motion } from "motion/react";
 import "./styles.css";
 import { here } from "./lib/nav";
-import { Link, SiteFooter, Sky } from "./ui";
+import { LeaveGuardContext, SiteFooter, Sky, Topbar, useLeaveGuardController } from "./ui";
 import { Leaderboard } from "./screens/Leaderboard";
 import { Replay } from "./screens/Replay";
 import { Game, Play } from "./screens/Play";
@@ -22,6 +22,7 @@ function useRoute() {
 
 function App() {
   const route = useRoute();
+  const { guarded, register } = useLeaveGuardController();
 
   // Home keeps its picks in the query string ("/?c=place&q=…").
   const path = route.split("?")[0]!;
@@ -32,14 +33,10 @@ function App() {
   else if (path.startsWith("/replay/")) screen = <Replay path={route.slice("/replay/".length)} />;
 
   return (
-    <>
+    <LeaveGuardContext.Provider value={register}>
       <Sky />
       <div className="shell">
-        <div className="topbar">
-          <Link className="wordmark" href="/">
-            20<span className="q">?</span>
-          </Link>
-        </div>
+        <Topbar guarded={guarded} route={route} />
         <AnimatePresence mode="wait">
           <motion.div
             key={path.split("/")[1]}
@@ -54,7 +51,7 @@ function App() {
         </AnimatePresence>
         <SiteFooter />
       </div>
-    </>
+    </LeaveGuardContext.Provider>
   );
 }
 
