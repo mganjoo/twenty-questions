@@ -122,8 +122,8 @@ export function Home({
               <p className="premise">{mode === "human" ? "Can you guess it?" : "Can AI guess it?"}</p>
               <p className="howto">
                 {mode === "human"
-                  ? "AI picks a secret thing, and you get 20 yes/no questions."
-                  : "You pick a secret thing, and AI gets 20 yes/no questions."}
+                  ? "AI picks a secret thing, and you get 20 yes/no questions to narrow it down."
+                  : "You pick a secret thing, and AI gets 20 yes/no questions to narrow it down."}
               </p>
               {onMode && (
                 <div className="mode-row">
