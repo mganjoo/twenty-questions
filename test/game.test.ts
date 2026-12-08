@@ -21,8 +21,10 @@ class FakeGuesser implements Guesser {
 
 class FakeAnswerer implements Answerer {
   readonly wrongGuesses: string[] = [];
+  readonly questions: string[] = [];
   constructor(private readonly answers: Array<Answer | Error> = []) {}
-  async answer(): Promise<AnswerResult> {
+  async answer(question: string): Promise<AnswerResult> {
+    this.questions.push(question);
     const a = this.answers.shift() ?? "no";
     if (a instanceof Error) throw a;
     return { answer: a, reason: "", rejectedReplies: [], commands: [], cited: [], citedUnseen: [] };
@@ -123,5 +125,87 @@ describe("play", () => {
       revealCategory: true,
     });
     expect(withEffort.guesserEffort).toBe("high");
+  });
+
+  it("short-circuits a winning ask_question when checkQuestionWin returns a win, without calling answerer", async () => {
+    const answerer = new FakeAnswerer(["yes"]);
+    const seen: Array<{ question: string; priorLen: number }> = [];
+    const r = await play({
+      id: "g-sc",
+      target,
+      guesser: new FakeGuesser([
+        { kind: "question", text: "Was it an explorer?", reasoning: "Narrow by profession" },
+        { kind: "question", text: "Is it Ibn Battuta?", reasoning: "Must be Ibn Battuta" },
+      ]),
+      answerer,
+      judge: judge(() => false),
+      guesserModel: "a/guesser",
+      answererModel: "a/answerer",
+      revealCategory: true,
+      checkQuestionWin: async (question, events) => {
+        seen.push({ question, priorLen: events.length });
+        if (question === "Is it Ibn Battuta?") return { guess: "Ibn Battuta", method: "jev", probability: 0.96 };
+        return null;
+      },
+    });
+
+    expect(r.outcome).toBe("won");
+    expect(r.turnsUsed).toBe(2);
+    expect(seen).toEqual([
+      { question: "Was it an explorer?", priorLen: 0 },
+      { question: "Is it Ibn Battuta?", priorLen: 1 },
+    ]);
+    expect(answerer.questions).toEqual(["Was it an explorer?"]);
+    expect(r.events).toHaveLength(2);
+    expect(r.events[0]).toMatchObject({ type: "question", turn: 1, question: "Was it an explorer?", answer: "yes", guesserReasoning: "Narrow by profession" });
+    expect(r.events[1]).toEqual({
+      type: "guess",
+      turn: 2,
+      guess: "Ibn Battuta",
+      correct: true,
+      method: "jev",
+      probability: 0.96,
+      guesserReasoning: "Must be Ibn Battuta",
+    });
+  });
+
+  it("routes ask_question to answerer when checkQuestionWin returns null or is omitted, and treats checkQuestionWin errors as judge errors", async () => {
+    const a1 = new FakeAnswerer(["yes"]);
+    const withNull = await play({
+      id: "g-null",
+      target,
+      guesser: new FakeGuesser([q("Is it Ibn Battuta?"), g("Ibn Battuta")]),
+      answerer: a1,
+      judge: judge((x) => x === "Ibn Battuta"),
+      guesserModel: "a/guesser",
+      answererModel: "a/answerer",
+      revealCategory: true,
+      checkQuestionWin: async () => null,
+    });
+    expect(withNull.outcome).toBe("won");
+    expect(withNull.turnsUsed).toBe(2);
+    expect(a1.questions).toEqual(["Is it Ibn Battuta?"]);
+
+    const a2 = new FakeAnswerer(["yes"]);
+    const omitted = await run(new FakeGuesser([q("Is it Ibn Battuta?"), g("Ibn Battuta")]), a2);
+    expect(omitted.outcome).toBe("won");
+    expect(omitted.turnsUsed).toBe(2);
+    expect(a2.questions).toEqual(["Is it Ibn Battuta?"]);
+
+    const checkFailed = await play({
+      id: "g-err",
+      target,
+      guesser: new FakeGuesser([q("Is it Ibn Battuta?")]),
+      answerer: new FakeAnswerer(),
+      judge: judge(() => false),
+      guesserModel: "a/guesser",
+      answererModel: "a/answerer",
+      revealCategory: true,
+      checkQuestionWin: async () => {
+        throw new ModelError("jev 400");
+      },
+    });
+    expect(checkFailed.outcome).toBe("error");
+    expect(checkFailed.forfeitBy).toBeUndefined();
   });
 });

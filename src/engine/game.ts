@@ -19,6 +19,10 @@ export interface PlayOptions {
   onEvent?: (e: GameEvent) => void;
   usage?: () => Partial<Record<Side | "judge", Usage>>;
   now?: () => number;
+  // Optional win-check run on ask_question turns before the answerer (live site
+  // games only; omitted by benchmarks). Returning a win emits a winning
+  // GuessEvent immediately without calling answerer.answer().
+  checkQuestionWin?: (question: string, events: readonly GameEvent[]) => Promise<{ guess: string; method: "alias" | "jev"; probability?: number } | null>;
   // Resumable games: an error `pauseOn` accepts (a key problem, a model that
   // stayed unavailable) ends play() by throwing instead of ending the game, and
   // `onCheckpoint` gets the loop state before each model's move, so play() can
@@ -66,6 +70,23 @@ export async function play(o: PlayOptions): Promise<GameResult> {
       }
       checkpoint();
       if (action.kind === "question") {
+        if (o.checkQuestionWin) {
+          side = "judge";
+          const win = await o.checkQuestionWin(action.text, events);
+          if (win) {
+            emit({
+              type: "guess",
+              turn,
+              guess: win.guess,
+              correct: true,
+              method: win.method,
+              ...(win.probability !== undefined ? { probability: win.probability } : {}),
+              guesserReasoning: action.reasoning,
+            });
+            outcome = "won";
+            break;
+          }
+        }
         side = "answerer";
         const a = await o.answerer.answer(action.text);
         emit({ type: "question", turn, question: action.text, ...a, guesserReasoning: action.reasoning });

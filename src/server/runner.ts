@@ -486,7 +486,15 @@ export class GameRun {
   private session(config: GameConfig, deps: RunDeps, from?: Paused) {
     const signal = AbortSignal.timeout(deps.timeoutMs ?? GAME_TIMEOUT_MS);
     const article = config.article;
-    const target = { id: config.title, title: config.title, category: config.category, revid: config.revid, redirects: config.redirects };
+    const summary = firstParagraph(article);
+    const target = {
+      id: config.title,
+      title: config.title,
+      category: config.category,
+      revid: config.revid,
+      redirects: config.redirects,
+      ...(config.themes ? { themes: config.themes } : {}),
+    };
     const turn = () => this.events.filter(isMove).length + 1;
     const hooks: CallHooks = {
       retrying: (side, r) => {
@@ -506,7 +514,8 @@ export class GameRun {
     const answererClient = metered("answerer", from?.answerer.usage.calls);
     const guesser = new LlmGuesser(guesserClient, from?.guesserModel ?? config.guesser, signal);
     const answerer = new LlmAnswerer(answererClient, from?.answererModel ?? config.answerer, target, article, true, signal);
-    const judge = new JevJudge(meteredJev(deps.jev, deps.budget), target, firstParagraph(article));
+    const jev = meteredJev(deps.jev, deps.budget);
+    const judge = new JevJudge(jev, target, summary);
     if (from) {
       guesser.restore(from.guesser);
       answerer.restore(from.answerer);
@@ -614,12 +623,24 @@ export class GameRun {
                 guesserClient.withPatience(hasFallback ? FAILOVER_PATIENCE_MS : undefined, () => g.next(fresh ? brief() : input, onNudge)),
               )),
           },
+          checkQuestionWin: async (question, events) => {
+            thinking("answerer", question);
+            const evaluated = await evaluateHumanTurn(jev, target, summary, events, question);
+            if (evaluated.usage) addUsage(judge.usage, evaluated.usage);
+            if (evaluated.kind === "guess" && evaluated.correct) {
+              return {
+                guess: evaluated.guess,
+                method: evaluated.method,
+                ...(evaluated.probability !== undefined ? { probability: evaluated.probability } : {}),
+              };
+            }
+            return null;
+          },
           answerer: {
             answer: (q) =>
-              (thinking("answerer", q),
               af.run((a, _fresh, hasFallback) =>
                 answererClient.withPatience(hasFallback ? FAILOVER_PATIENCE_MS : undefined, () => a.answer(q)),
-              )),
+              ),
             noteWrongGuess: (g) => af.current.noteWrongGuess(g),
           },
           judge: { judge: (g) => (thinking("judge", g), judge.judge(g)) },

@@ -13,7 +13,7 @@ import { OpenRouterClient } from "../src/engine/openrouter";
 import { RECAP_SYSTEM } from "../src/engine/recap";
 import { emptyUsage, type GameEvent, type GameResult } from "../src/engine/types";
 import { Caps } from "../src/relay/caps";
-import { gameRow } from "../src/server/archive";
+import { debugTranscript, gameRow } from "../src/server/archive";
 import type { StreamEvent } from "../src/server/events";
 import { FAILOVER_PATIENCE_MS } from "../src/server/failover";
 import { type GameConfig, GameRun, HUMAN_MAX_MS, type RunDeps, hashPlayToken } from "../src/server/runner";
@@ -1624,5 +1624,224 @@ describe("post-game strategy coaching", () => {
     expect(events.at(-1)).toEqual({ type: "recap", text: RECAP_TEXT });
     expect(saved[0]!.recap).toBe(RECAP_TEXT);
     expect(saved[0]!.coaching).toBeUndefined();
+  });
+});
+
+describe("live AI ask_question short-circuit", () => {
+  it("wins immediately on an alias-matching ask_question ('Is it a penguin?'), aligns debugTranscript, bills Jev, and writes clean recap/coaching", async () => {
+    const penguinConfig: GameConfig = {
+      ...config,
+      id: "ai-penguin-sc",
+      title: "Penguin",
+      category: "animal",
+      redirects: ["Penguins"],
+      article: "# Penguin\n\nPenguins are a group of aquatic flightless birds.\n",
+      sourceGame: { id: "human-penguin", outcome: "won", turnsUsed: 4 },
+      sourceEvents: [
+        { type: "question", turn: 1, question: "Is it a bird?", answer: "yes", reason: "", rejectedReplies: [], commands: [], cited: [], citedUnseen: [] },
+        { type: "guess", turn: 2, guess: "Is it a penguin?", correct: true, method: "alias" },
+      ],
+    };
+
+    const askWithReasoning = (q: string, reasoning: string) => {
+      const r = ask(q);
+      return { ...r, message: { ...r.message, reasoning } };
+    };
+    const script = [
+      askWithReasoning("Is it a bird?", "Check broad animal class"),
+      yes(),
+      askWithReasoning("Is it a penguin?", "Must be penguin"),
+    ];
+    let recapPrompt = "";
+    let coachingPrompt = "";
+    let answererCalls = 0;
+    const chat: ChatClient = {
+      async chat(req) {
+        const sys = req.messages[0]?.content;
+        if (sys === RECAP_SYSTEM) {
+          recapPrompt = String(req.messages[1]?.content ?? "");
+          return reply("Starting with birds led straight to penguin.", undefined, 0.002);
+        }
+        if (sys === COACHING_SYSTEM) {
+          coachingPrompt = String(req.messages[1]?.content ?? "");
+          return reply("You both spotted bird right away and landed on penguin quickly.", undefined, 0.002);
+        }
+        if (!req.tools?.some((t) => t.function.name === "ask_question")) answererCalls++;
+        return script.shift()!;
+      },
+    };
+
+    const jevCalls: Array<Record<string, unknown>> = [];
+    const countingJev: JevClient = {
+      async decide(state, questions) {
+        jevCalls.push(structuredClone(state) as Record<string, unknown>);
+        const answers = Object.fromEntries(Object.keys(questions).map((k) => [k, { type: "noul" as const, noul: 0.05 }]));
+        return { answers, usage: { ...emptyUsage(), calls: 1, promptTokens: 40, completionTokens: 2, cost: 0.0001 } };
+      },
+    };
+
+    let savedTranscript: Transcript | undefined;
+    const store = new MemoryStore();
+    const run = new GameRun(store, {
+      async save(_c, _r, t) {
+        savedTranscript = t;
+      },
+    });
+    const caps = new Caps();
+    await run.init(penguinConfig);
+    await run.run(() => ({ chat, jev: countingJev, budget: caps, callsPerSide: 45, recap: true }));
+
+    const result = (await run.result())!;
+    expect(result.outcome).toBe("won");
+    expect(result.turnsUsed).toBe(2);
+    expect(answererCalls).toBe(1);
+    expect(jevCalls).toHaveLength(1);
+    expect(result.usage.judge).toMatchObject({ calls: 1, cost: 0.0001 });
+    expect(result.events).toHaveLength(2);
+    expect(result.events[0]).toMatchObject({ type: "question", turn: 1, question: "Is it a bird?", answer: "yes" });
+    expect(result.events[1]).toEqual({
+      type: "guess",
+      turn: 2,
+      guess: "a penguin",
+      correct: true,
+      method: "alias",
+      guesserReasoning: "Must be penguin",
+    });
+
+    // Clean SSE stream with no duplicate thinking:answerer bubbles.
+    const sseEvents = (await readSse((await run.stream(-1))!)).map((m) => m.event);
+    expect(sseEvents.map((e) => (e.type === "thinking" ? `thinking:${e.side}:${e.turn}` : e.type))).toEqual([
+      "start",
+      "thinking:guesser:1",
+      "thinking:answerer:1",
+      "question",
+      "thinking:guesser:2",
+      "thinking:answerer:2",
+      "guess",
+      "result",
+      "recap",
+    ]);
+
+    // Answerer transcript stays 1-to-1 aligned with question events.
+    expect(savedTranscript).toBeDefined();
+    const dbg = debugTranscript(savedTranscript!, result);
+    expect(dbg.answerer.turns).toHaveLength(1);
+    expect(dbg.answerer.turns[0]).toMatchObject({ turn: 1, question: "Is it a bird?", answer: "yes" });
+
+    // Recap and coaching see the shorter turn count and clean normalized guess without double-wrapping.
+    expect(recapPrompt).toContain("2. You guessed: a penguin. Correct.");
+    expect(recapPrompt).toContain("You got it in 2.");
+    expect(recapPrompt).not.toContain("Is it a penguin");
+    expect(coachingPrompt).toContain("AI's game: Won in 2 turns.");
+    expect(coachingPrompt).toContain("2. Guessed: a penguin. Correct.");
+    expect(coachingPrompt).not.toContain("Is it Is it");
+  });
+
+  it("wins on context-disambiguated shorthand via Jev and records judge usage + budget", async () => {
+    const alexConfig: GameConfig = {
+      ...config,
+      id: "ai-alex-sc",
+      title: "Alexander the Great",
+      category: "person",
+      redirects: [],
+      themes: ["ancient Greece / Macedon", "king / military conqueror"],
+      article: "# Alexander the Great\n\nAlexander III of Macedon was a king of the ancient Greek kingdom of Macedon.\n",
+    };
+
+    const chat = new ScriptedClient([ask("Was it an ancient Macedonian conqueror?"), yes(), ask("Is it Alexander?")]);
+    const jevStates: Array<Record<string, unknown>> = [];
+    const alexJev: JevClient = {
+      async decide(state) {
+        const s = state as Record<string, unknown>;
+        jevStates.push(structuredClone(s));
+        const input = String(s.player_input ?? "");
+        const history = Array.isArray(s.history) ? s.history : [];
+        const isWin = input === "Is it Alexander?" && history.length === 1;
+        return {
+          answers: {
+            is_guess: { type: "noul", noul: isWin ? 0.96 : 0.04 },
+            same: { type: "noul", noul: isWin ? 0.93 : 0.02 },
+          },
+          usage: { ...emptyUsage(), calls: 1, promptTokens: 60, completionTokens: 2, cost: 0.0001 },
+        };
+      },
+    };
+
+    let savedTranscript: Transcript | undefined;
+    const caps = new Caps();
+    const run = new GameRun(new MemoryStore(), {
+      async save(_c, _r, t) {
+        savedTranscript = t;
+      },
+    });
+    await run.init(alexConfig);
+    await run.run(() => ({ chat, jev: alexJev, budget: caps, callsPerSide: 45 }));
+
+    const result = (await run.result())!;
+    expect(result.outcome).toBe("won");
+    expect(result.turnsUsed).toBe(2);
+    expect(chat.requests).toHaveLength(3); // G1, A1, G2 (no A2)
+    expect(result.usage.judge).toMatchObject({ calls: 2, cost: 0.0002 });
+    expect(result.events[1]).toEqual({
+      type: "guess",
+      turn: 2,
+      guess: "Alexander",
+      correct: true,
+      method: "jev",
+      probability: 0.93,
+      guesserReasoning: undefined,
+    });
+    expect(jevStates).toHaveLength(2);
+    expect(jevStates[1]).toMatchObject({
+      player_input: "Is it Alexander?",
+      candidate_guess: "Alexander",
+      themes: ["ancient Greece / Macedon", "king / military conqueror"],
+      history: [{ turn: 1, question: "Was it an ancient Macedonian conqueror?", answer: "Yes" }],
+    });
+    expect(debugTranscript(savedTranscript!, result).answerer.turns).toHaveLength(1);
+    expect(caps.snapshot().spent).toBeCloseTo(0.0032, 6);
+  });
+
+  it("does not short-circuit relational 'Is it in Paris?' for target Paris and routes it to LlmAnswerer", async () => {
+    const parisConfig: GameConfig = {
+      ...config,
+      id: "ai-paris-rel",
+      title: "Paris",
+      category: "place",
+      redirects: [],
+      article: "# Paris\n\nParis is the capital and largest city of France.\n",
+    };
+
+    const chat = new ScriptedClient([ask("Is it in Paris?"), yes(), ask("Is it Paris?")]);
+    const parisJev: JevClient = {
+      async decide() {
+        return {
+          answers: {
+            is_guess: { type: "noul", noul: 0.04 },
+            same: { type: "noul", noul: 0.95 },
+          },
+          usage: { ...emptyUsage(), calls: 1, cost: 0.0001 },
+        };
+      },
+    };
+
+    let savedTranscript: Transcript | undefined;
+    const run = new GameRun(new MemoryStore(), {
+      async save(_c, _r, t) {
+        savedTranscript = t;
+      },
+    });
+    await run.init(parisConfig);
+    await run.run(() => ({ chat, jev: parisJev, callsPerSide: 45 }));
+
+    const result = (await run.result())!;
+    expect(result.outcome).toBe("won");
+    expect(result.turnsUsed).toBe(2);
+    expect(chat.requests).toHaveLength(3); // G1, A1 ("Is it in Paris?"), G2 ("Is it Paris?" -> alias win)
+    expect(result.events[0]).toMatchObject({ type: "question", turn: 1, question: "Is it in Paris?", answer: "yes" });
+    expect(result.events[1]).toMatchObject({ type: "guess", turn: 2, guess: "Paris", correct: true, method: "alias" });
+    expect(debugTranscript(savedTranscript!, result).answerer.turns).toEqual([
+      expect.objectContaining({ turn: 1, question: "Is it in Paris?", answer: "yes" }),
+    ]);
   });
 });
