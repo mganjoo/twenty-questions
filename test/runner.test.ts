@@ -403,6 +403,7 @@ describe("mid-game model failover", () => {
     expect(transcript()!.answerer.turns.map((t) => t.question)).toEqual(["Is it in Europe?", "Is it tall?", "Is it tall?", "Is it metal?"]);
 
     // New games skip Haiku for the rest of the day.
+    expect(caps.modelUsable(HAIKU)).toBe(false);
     expect(caps.pickAnswererModel()).toBe(HYDROGEN);
   });
 
@@ -417,7 +418,7 @@ describe("mid-game model failover", () => {
     await run.run(() => freeDeps(chat, caps));
 
     expect(await run.result()).toMatchObject({ outcome: "won", answerer: HYDROGEN });
-    expect(caps.pickAnswererModel()).toBe(HAIKU);
+    expect(caps.modelUsable(HAIKU)).toBe(true);
   });
 
   it("hands the guesser over with a plain-text recap: no other vendor's reasoning or tool-call ids", async () => {

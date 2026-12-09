@@ -82,11 +82,11 @@ describe("POST /api/games", () => {
     const caps = new Caps({ ...DEFAULT_LIMITS, gamesPerVisitor: 10 });
     const { post, started } = setup(caps);
 
-    // 1. Default: guesser=Hydrogen, answerer=Haiku
+    // 1. Default: guesser=Hydrogen, answerer=Hydrogen
     expect((await post({ title: "Eiffel Tower", reveal: true })).status).toBe(200);
-    expect(started.at(-1)).toMatchObject({ guesser: "google/gemini-4-hydrogen", answerer: "anthropic/claude-haiku-5.5", guesserAuto: true, answererAuto: true });
+    expect(started.at(-1)).toMatchObject({ guesser: "google/gemini-4-hydrogen", answerer: "google/gemini-4-hydrogen", guesserAuto: true, answererAuto: true });
 
-    // 2. Exhaust Hydrogen ($2) -> guesser rolls to Opus, answerer stays Haiku
+    // 2. Exhaust Hydrogen ($2) -> guesser rolls to Opus, answerer rolls to Haiku
     caps.addCost(2, "google/gemini-4-hydrogen");
     expect((await post({ title: "Eiffel Tower", reveal: true })).status).toBe(200);
     expect(started.at(-1)).toMatchObject({ guesser: "anthropic/claude-opus-5.5", answerer: "anthropic/claude-haiku-5.5", guesserAuto: true, answererAuto: true });

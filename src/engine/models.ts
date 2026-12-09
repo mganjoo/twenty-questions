@@ -154,8 +154,8 @@ export const MODEL_DAILY_BUDGETS: Readonly<Record<string, number>> = {
 };
 
 export const ANSWERER_TIERS = [
-  "anthropic/claude-haiku-5.5",
   "google/gemini-4-hydrogen",
+  "anthropic/claude-haiku-5.5",
 ] as const;
 
 export const GUESSER_TIERS = [

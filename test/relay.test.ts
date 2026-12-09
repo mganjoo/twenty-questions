@@ -88,16 +88,16 @@ describe("Caps", () => {
     let now = Date.UTC(2026, 10, 27, 23);
     const caps = new Caps(undefined, () => now);
 
-    // Initially: guesser=Hydrogen ($2), answerer=Haiku ($3) for both AI and Me modes.
+    // Initially: guesser=Hydrogen ($2), answerer=Hydrogen ($2) for both AI and Me modes.
     expect(caps.pickGuesserModel()).toBe("google/gemini-4-hydrogen");
-    expect(caps.pickAnswererModel()).toBe("anthropic/claude-haiku-5.5");
-    expect(caps.pickAiModels()).toEqual({ guesser: "google/gemini-4-hydrogen", answerer: "anthropic/claude-haiku-5.5" });
+    expect(caps.pickAnswererModel()).toBe("google/gemini-4-hydrogen");
+    expect(caps.pickAiModels()).toEqual({ guesser: "google/gemini-4-hydrogen", answerer: "google/gemini-4-hydrogen" });
     expect(caps.modelBudgetLeft("anthropic/claude-haiku-5.5")).toBe(true);
     expect(caps.modelBudgetLeft("google/gemini-4-hydrogen")).toBe(true);
     expect(caps.modelBudgetLeft("anthropic/claude-opus-5.5")).toBe(true);
     expect(caps.status("ip1")).toEqual({ available: true, gamesLeft: 20, humanAvailable: true, humanGamesLeft: 20 });
 
-    // Exhausting Hydrogen ($2) rolls AI guesser to Opus ($2) while answerer stays on Haiku ($3).
+    // Exhausting Hydrogen ($2) rolls AI guesser to Opus ($2) and answerer to Haiku ($3).
     caps.addCost(2.0, "google/gemini-4-hydrogen");
     expect(caps.modelBudgetLeft("google/gemini-4-hydrogen")).toBe(false);
     expect(caps.pickGuesserModel()).toBe("anthropic/claude-opus-5.5");
@@ -133,7 +133,7 @@ describe("Caps", () => {
 
     // UTC midnight resets spentByModel alongside spent and visitor counters.
     now += 2 * 3600_000;
-    expect(caps.pickAiModels()).toEqual({ guesser: "google/gemini-4-hydrogen", answerer: "anthropic/claude-haiku-5.5" });
+    expect(caps.pickAiModels()).toEqual({ guesser: "google/gemini-4-hydrogen", answerer: "google/gemini-4-hydrogen" });
     expect(caps.status("ip1")).toEqual({ available: true, gamesLeft: 20, humanAvailable: true, humanGamesLeft: 20 });
   });
 
@@ -319,8 +319,8 @@ describe("SplitCaps", () => {
     const kv = new MemoryKV();
     const caps = new SplitCaps(kv, undefined, () => now);
 
-    expect(await caps.pickAnswererModel()).toBe("anthropic/claude-haiku-5.5");
-    expect(await caps.pickAiModels()).toEqual({ guesser: "google/gemini-4-hydrogen", answerer: "anthropic/claude-haiku-5.5" });
+    expect(await caps.pickAnswererModel()).toBe("google/gemini-4-hydrogen");
+    expect(await caps.pickAiModels()).toEqual({ guesser: "google/gemini-4-hydrogen", answerer: "google/gemini-4-hydrogen" });
     await caps.addCost(2.0, "google/gemini-4-hydrogen");
 
     // Simulate Durable Object cold restart: new SplitCaps over same KV preserves spentByModel.
@@ -345,8 +345,8 @@ describe("SplitCaps", () => {
 
     // Day rollover resets spentByModel along with spent.
     now += 2 * 3600_000;
-    expect(await restarted2.pickAnswererModel()).toBe("anthropic/claude-haiku-5.5");
-    expect(await restarted2.pickAiModels()).toEqual({ guesser: "google/gemini-4-hydrogen", answerer: "anthropic/claude-haiku-5.5" });
+    expect(await restarted2.pickAnswererModel()).toBe("google/gemini-4-hydrogen");
+    expect(await restarted2.pickAiModels()).toEqual({ guesser: "google/gemini-4-hydrogen", answerer: "google/gemini-4-hydrogen" });
     expect(await restarted2.status("1.2.3.4")).toEqual({ available: true, gamesLeft: 20, humanAvailable: true, humanGamesLeft: 20 });
   });
 
@@ -374,7 +374,8 @@ describe("SplitCaps", () => {
     expect(await restarted.modelUsable("anthropic/claude-haiku-5.5")).toBe(false);
 
     now = Date.UTC(2026, 10, 28, 0, 0, 1);
-    expect(await restarted.pickAnswererModel()).toBe("anthropic/claude-haiku-5.5");
+    expect(await restarted.pickAnswererModel()).toBe("google/gemini-4-hydrogen");
+    expect(await restarted.modelUsable("anthropic/claude-haiku-5.5")).toBe(true);
   });
 
   it("in-memory Caps trips and recovers the same way", () => {

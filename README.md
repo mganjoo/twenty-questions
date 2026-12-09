@@ -116,8 +116,8 @@ Public targets live in `benchmark/`. Private targets, their articles and their t
 `pnpm eval` runs the turn-N regression suite (`evals/snapshots.json` against frozen Wikipedia articles in `evals/articles/*.md`, zero Wikipedia network calls) through `evaluateHumanTurn` and `LlmAnswerer`:
 
 ```sh
-pnpm eval                                       # defaults to anthropic/claude-haiku-5.5
-pnpm eval --model google/gemini-4-hydrogen      # test another answerer model
+pnpm eval                                       # defaults to google/gemini-4-hydrogen
+pnpm eval --model anthropic/claude-haiku-5.5    # test another answerer model
 pnpm eval --filter hobbit --no-retry            # run matching cases without 2/3 majority retry
 ```
 

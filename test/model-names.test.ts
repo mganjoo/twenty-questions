@@ -61,7 +61,7 @@ describe("Season 3 models and display names", () => {
       "google/gemini-4-hydrogen": 2,
       "anthropic/claude-opus-5.5": 2,
     });
-    expect(ANSWERER_TIERS).toEqual(["anthropic/claude-haiku-5.5", "google/gemini-4-hydrogen"]);
+    expect(ANSWERER_TIERS).toEqual(["google/gemini-4-hydrogen", "anthropic/claude-haiku-5.5"]);
     expect(GUESSER_TIERS).toEqual(["google/gemini-4-hydrogen", "anthropic/claude-opus-5.5", "anthropic/claude-haiku-5.5"]);
     expect(FREE_ROUTES).toEqual({ "*": "openrouter" });
     expect(modelName("vendor/unknown-model")).toBe("unknown-model");
