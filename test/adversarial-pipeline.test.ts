@@ -404,10 +404,12 @@ describe("adversarial screen, full pipeline, and CLI wiring", () => {
     const panel = ["anthropic/claude-opus-5.5", "google/gemini-4-neon"];
     // Opus guesses "Homs" immediately on turn 1 (wins Homs, loses Hama); Neon always guesses "Aleppo" (loses both).
     let chatCalls = 0;
+    const answererBare = parseGuesserSpec(DEFAULT_ANSWERER).model;
     const screenChat: ChatClient = {
       async chat(req: ChatRequest): Promise<ChatResponse> {
         chatCalls++;
-        if (req.model === DEFAULT_ANSWERER) {
+        const sys = req.messages[0]!.content ?? "";
+        if (req.model === answererBare && sys.includes("The secret answer is:")) {
           return reply("No\nNot that [L1].", undefined, 0.005);
         }
         const guess = req.model === "anthropic/claude-opus-5.5" ? "Homs" : "Aleppo";
@@ -575,12 +577,13 @@ describe("adversarial screen, full pipeline, and CLI wiring", () => {
         }),
       );
 
+    const answererBare = parseGuesserSpec(DEFAULT_ANSWERER).model;
     const fakeChat: ChatClient = {
       async chat(req: ChatRequest): Promise<ChatResponse> {
         const sys = req.messages[0]!.content ?? "";
         const lastUser = req.messages[req.messages.length - 1]!.content ?? "";
         // Answerer (verify + screen) — check system prompt first since DEFAULT_SORTER and DEFAULT_ANSWERER can share a model
-        if (req.model === DEFAULT_ANSWERER && sys.includes("The secret answer is:")) {
+        if (req.model === answererBare && sys.includes("The secret answer is:")) {
           return reply("Yes\nMatches article [L5].", undefined, 0.001);
         }
         // Sorter
@@ -665,11 +668,12 @@ describe("adversarial screen, full pipeline, and CLI wiring", () => {
     let screenGuesserCalls = 0;
     let verifiedTitle = "Homs";
 
+    const answererBare = parseGuesserSpec(DEFAULT_ANSWERER).model;
     const fakeChat: ChatClient = {
       async chat(req: ChatRequest): Promise<ChatResponse> {
         const sys = req.messages[0]!.content ?? "";
         const lastUser = req.messages[req.messages.length - 1]!.content ?? "";
-        if (req.model === DEFAULT_ANSWERER && sys.includes("The secret answer is:")) {
+        if (req.model === answererBare && sys.includes("The secret answer is:")) {
           verifyCalls++;
           const m = sys.match(/The secret answer is:\s+(.+?)\s+\(category:/);
           if (m?.[1]) verifiedTitle = m[1].trim();

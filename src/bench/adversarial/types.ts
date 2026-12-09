@@ -127,7 +127,7 @@ export interface TurnLog {
   turn: number;
   kind: "question" | "guess";
   text: string;
-  answer?: "yes" | "no";
+  answer?: Answer;
   yes?: number;
   no?: number;
   dropped?: number;

@@ -2,27 +2,19 @@ import { join } from "node:path";
 import type { RouteTable } from "../engine/router";
 
 export const ROOT = join(import.meta.dirname, "../..");
-export const SEASON = "season-3";
+export const SEASON = "season-4";
 
-export const ANSWERER = "anthropic/claude-haiku-5.5";
+export const ANSWERER = "anthropic/claude-opus-5.5@low";
 
 export const GUESSERS = [
   "anthropic/claude-fable-5.2@medium",
-  "anthropic/claude-opus-5.5@low",
-  "anthropic/claude-opus-5.5@medium",
   "anthropic/claude-opus-5.5@high",
-  "anthropic/claude-opus-5.5@xhigh",
   "anthropic/claude-sonnet-5.5@high",
   "anthropic/claude-haiku-5.5@low",
   "openai/gpt-6.2-astra@medium",
-  "openai/gpt-6.2-sol@low",
-  "openai/gpt-6.2-sol@medium",
   "openai/gpt-6.2-sol@high",
-  "openai/gpt-6.2-sol@xhigh",
   "openai/gpt-6.1-terra@high",
   "openai/gpt-6-luna@high",
-  "google/gemini-4-neon@low",
-  "google/gemini-4-neon@medium",
   "google/gemini-4-neon@high",
   "google/gemini-4-hydrogen@high",
   "x-ai/grok-4.7@high",

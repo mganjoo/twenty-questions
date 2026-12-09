@@ -1413,13 +1413,13 @@ describe("bench runner & gameId", () => {
       });
 
       expect(results).toHaveLength(3);
-      // Guesser calls carry reasoningEffort; answerer calls never carry guesser's effort; bare job omits it.
+      // Guesser calls carry reasoningEffort; answerer uses its own configured effort (never guesser's); bare job omits it.
       expect(seenRequests).toEqual([
         { model: "openai/gpt-5.6-sol", reasoningEffort: "low" },
-        { model: "anthropic/claude-haiku-5.5", reasoningEffort: undefined },
+        { model: "anthropic/claude-opus-5.5", reasoningEffort: "low" },
         { model: "openai/gpt-5.6-sol", reasoningEffort: "low" },
         { model: "openai/gpt-5.6-sol", reasoningEffort: "high" },
-        { model: "anthropic/claude-haiku-5.5", reasoningEffort: undefined },
+        { model: "anthropic/claude-opus-5.5", reasoningEffort: "low" },
         { model: "openai/gpt-5.6-sol", reasoningEffort: "high" },
         { model: "openai/gpt-5.6-sol", reasoningEffort: undefined },
       ]);

@@ -4,6 +4,7 @@ import type { ChatClient } from "../../engine/chat";
 import { type JevClient, TypeSafeJev } from "../../engine/jev";
 import type { Provider } from "../../engine/models";
 import type { RouteTable } from "../../engine/router";
+import { parseGuesserSpec } from "../../engine/scoring";
 import { CATEGORIES, type Category } from "../../engine/types";
 import type { Article } from "../../engine/wiki";
 import { writeJson } from "../store";
@@ -236,7 +237,7 @@ export async function runAdversarial(args: AdversarialArgs, deps: AdversarialDep
     chat = deps.chat;
   } else {
     const created = deps.createBenchChat({
-      models: activeModels,
+      models: activeModels.map((m) => parseGuesserSpec(m).model),
       route: args.route,
       env: envMap,
       factories: deps.factories,

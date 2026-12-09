@@ -312,4 +312,79 @@ describe("adversarial search budget stop and resume", () => {
     expect(samplePool(items, 20, 5)).toHaveLength(5);
     expect(samplePool(items, 20)).toHaveLength(items.length);
   });
+
+  it("rejects lexicographic questions with invalid_question without shrinking the pool or calling the sorter", async () => {
+    let sorterCalls = 0;
+    const sorterClient: ChatClient = {
+      async chat(): Promise<ChatResponse> {
+        sorterCalls++;
+        return {
+          message: { role: "assistant", content: "1 Y\n2 N" },
+          finishReason: "stop",
+          usage: { ...emptyUsage(), calls: 1, cost: 0.01 },
+        };
+      },
+    };
+    const adv = new SchrodingerAnswerer({
+      category: "creative work",
+      pool: ["Euthyphro", "Meno", "Phaedo"],
+      sorterClient,
+      sorterModel: "anthropic/claude-haiku-5.5",
+    });
+
+    const res = await adv.answer("Does the title start with a letter between A and L?");
+    expect(res.answer).toBe("invalid_question");
+    expect(sorterCalls).toBe(0);
+    expect(adv.pool).toEqual(["Euthyphro", "Meno", "Phaedo"]);
+    expect(adv.log).toHaveLength(1);
+    expect(adv.log[0]).toMatchObject({
+      turn: 1,
+      kind: "question",
+      answer: "invalid_question",
+      poolAfter: 3,
+    });
+  });
+
+  it("forwards model@effort on guesserModel in runSearch", async () => {
+    const rootDir = makeTempDir();
+    const seen: Array<{ model: string; effort?: string }> = [];
+    const fakeChat: ChatClient = {
+      async chat(req: ChatRequest): Promise<ChatResponse> {
+        if (req.model === "google/gemini-4-neon") {
+          seen.push({ model: req.model, effort: req.reasoningEffort });
+          return {
+            message: {
+              role: "assistant",
+              content: null,
+              tool_calls: [{ id: "g1", type: "function", function: { name: "make_guess", arguments: JSON.stringify({ guess: "Homs" }) } }],
+            },
+            finishReason: "tool_calls",
+            usage: { ...emptyUsage(), calls: 1, cost: 0.01 },
+          };
+        }
+        return {
+          message: { role: "assistant", content: "1 Y" },
+          finishReason: "stop",
+          usage: { ...emptyUsage(), calls: 1, cost: 0.01 },
+        };
+      },
+    };
+
+    const res = await runSearch({
+      run: "effort-test",
+      category: "place",
+      guesserModel: "google/gemini-4-neon@high",
+      sorterModel: "anthropic/claude-haiku-5.5",
+      pool: ["Homs"],
+      chat: fakeChat,
+      budget: new BudgetTracker(1),
+      rootDir,
+      resolveTitleFn: async (t) => t,
+      log: () => {},
+    });
+
+    expect(res.state.status).toBe("done");
+    expect(res.state.guesser).toBe("google/gemini-4-neon@high");
+    expect(seen).toEqual([{ model: "google/gemini-4-neon", effort: "high" }]);
+  });
 });

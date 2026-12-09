@@ -64,3 +64,33 @@ export function parseCitations(reason: string): number[] {
   }
   return [...lines].sort((a, b) => a - b);
 }
+
+const LEXICOGRAPHIC_PATTERNS: readonly RegExp[] = [
+  // Alphabetical order or alphabet halves/ranges
+  /\balphabet(?:ical(?:ly)?)?\b/i,
+  // Letter ranges like "from A to M", "between A and L", "A-M", "A–L"
+  /\b(?:between|from)\s+['"`]?[A-Za-z]['"`]?\s+(?:and|to|through)\s+['"`]?[A-Za-z]['"`]?(?=[\s,?.!)]|$)/i,
+  /\b(?:letters?|starts?|begins?|comes?|falls?)\b[^?.!]{0,50}\b['"`]?[A-Z]['"`]?\s*[-–—]\s*['"`]?[A-Z]['"`]?(?=[\s,?.!)]|$)/,
+  /\b(?:comes?|falls?|appears?|ranks?)\s+(?:before|after)\s+['"`]?[A-Z]['"`]?(?=[\s,?.!)]|$)/,
+  // Starting, ending, containing, or counting letters, vowels, or consonants
+  /\b(?:first|last|initial|starting|ending|second|third|silent)\s+letter\b/i,
+  /\b(?:starts?|begins?|ends?)\s+with\s+(?:the\s+letter|a\s+letter|one\s+of\s+the\s+letters|a\s+vowel|a\s+consonant)\b/i,
+  /\b(?:starts?|begins?|ends?)\s+with\s+(?:['"`][A-Za-z]['"`]|[A-Z](?=[,?.!)]|\s+or\b|$))/,
+  /\b(?:contains?|includes?|has|have|with)\s+(?:the\s+letter|a\s+letter|double\s+letters?|(?:more|fewer|less)\s+than\s+\w+\s+letters?|\d+\s+(?:or\s+(?:more|fewer|less)\s+)?letters?)\b/i,
+  /\b(?:number\s+of\s+letters|letter\s+count|how\s+many\s+letters)\b/i,
+  // Syllables
+  /\bsyllables?\b/i,
+  // Word count of the subject's name or title
+  /\b(?:word\s+count|number\s+of\s+words|how\s+many\s+words|(?:one|two|three|four|single|multiple|\d+)[-\s]word\s+(?:name|title|subject|term|answer)|(?:consist|made\s+up|composed)\s+of\s+(?:one|two|three|four|a\s+single|more\s+than\s+\w+|\d+)\s+words?|(?:more|fewer|less)\s+than\s+(?:one|two|three|four|\d+)\s+words?)\b/i,
+  /\b(?:name|title|subject|it)\b[^?.!]{0,30}\b(?:a\s+single\s+word|one\s+word|two\s+words|multiple\s+words)\b/i,
+  // Spelling
+  /\b(?:spelled|spelling)\s+with\b/i,
+];
+
+/**
+ * Flags questions about the lexicographic properties of the subject's name
+ * (letters, syllables, word count, or alphabetical order).
+ */
+export function isLexicographicQuestion(question: string): boolean {
+  return LEXICOGRAPHIC_PATTERNS.some((re) => re.test(question));
+}

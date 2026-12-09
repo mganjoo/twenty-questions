@@ -6,7 +6,7 @@ import { play } from "../../engine/game";
 import { LlmGuesser } from "../../engine/guesser";
 import type { JevClient } from "../../engine/jev";
 import { JevJudge } from "../../engine/judge";
-import { gameCost } from "../../engine/scoring";
+import { gameCost, parseGuesserSpec } from "../../engine/scoring";
 import type { GameResult, Target } from "../../engine/types";
 import { type Article, fetchArticle, fetchRedirects, firstParagraph } from "../../engine/wiki";
 import { gameId, writeJson } from "../store";
@@ -277,6 +277,7 @@ export async function runScreen(opts: RunScreenOptions): Promise<RunScreenResult
 
   const screenChat = opts.budget.chatFor("screen", opts.chat);
   const screenJev = opts.budget.jevFor("screen", opts.jev);
+  const answererSpec = parseGuesserSpec(answererModel);
   let stoppedForBudget = false;
 
   const workers = Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
@@ -287,8 +288,17 @@ export async function runScreen(opts: RunScreenOptions): Promise<RunScreenResult
       }
       const job = queue.shift();
       if (!job) return;
-      const guesser = new LlmGuesser(screenChat, job.guesser);
-      const answerer = new LlmAnswerer(screenChat, answererModel, job.target, job.article, true);
+      const guesserSpec = parseGuesserSpec(job.guesser);
+      const guesser = new LlmGuesser(screenChat, guesserSpec.model, undefined, guesserSpec.effort);
+      const answerer = new LlmAnswerer(
+        screenChat,
+        answererSpec.model,
+        job.target,
+        job.article,
+        true,
+        undefined,
+        answererSpec.effort !== undefined ? { effort: answererSpec.effort } : undefined,
+      );
       const judge = new JevJudge(screenJev, job.target, firstParagraph(job.article));
       try {
         const result = await play({

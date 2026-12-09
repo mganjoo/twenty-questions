@@ -3,11 +3,11 @@ import type { ChatRequest, ReasoningEffort } from "../../engine/chat";
 import type { Answer } from "../../engine/rules";
 import { formatGuesserKey } from "../../engine/scoring";
 import type { Category, Usage } from "../../engine/types";
-import { ANSWERER, ROOT } from "../config";
+import { ROOT } from "../config";
 
 export const ANSWERER_EVAL_ROOT = join(ROOT, "private/answerer-eval");
 
-export const DEFAULT_CLUSTER_MODEL: string = ANSWERER;
+export const DEFAULT_CLUSTER_MODEL = "anthropic/claude-haiku-5.5";
 export const DEFAULT_CLUSTER_COUNT = 250;
 export const DEFAULT_CLUSTER_CONCURRENCY = 6;
 export const DEFAULT_CLUSTER_BUDGET = 5;

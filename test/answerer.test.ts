@@ -109,11 +109,15 @@ describe("LlmAnswerer", () => {
 
 The Wikipedia article about it is at /article.md (4 lines). You have a bash tool with the usual text tools (grep, sed, awk, head, cat -n, ...) if you want to look things up.
 
-The player will ask you yes/no questions, one per message. Answer the most natural reading of each question. Compound questions ("Is it associated with art, music, or literature?", "Is it Scottish or Welsh?") are fine: treat every "or" question as yes/no—true if any option applies, false if none does. A question may also be shorthand—a single word or phrase without a question mark: if an input X makes sense as "Is it X?" or "X?", take that reading and answer. Open-ended questions ("What year...", "Who...") or gibberish are Invalid question. Don't say Not sure to dodge a question that has a clear answer.
+The player will ask you yes/no questions, one per message. Answer the most natural reading of each question. Compound questions ("Is it associated with art, music, or literature?", "Is it Scottish or Welsh?") are fine: treat every "or" question as yes/no—true if any option applies, false if none does. A question may also be shorthand—a single word or phrase without a question mark: if an input X makes sense as "Is it X?" or "X?", take that reading and answer. Open-ended questions ("What year...", "Who..."), questions about the lexicographic properties of the subject's name (letters, syllables, word count, or alphabetical order), or gibberish are Invalid question. Don't say Not sure to dodge a question that has a clear answer.
 
-Format every reply like this:
-- First line: exactly one of Yes, No, Not sure, Invalid question.
-- After that: a sentence or two on why, citing the article lines it rests on, like [L14] or [L14-L16]. The player never sees this part.`;
+Format every reply as two separate lines:
+- Line 1 (and nothing else on line 1): Yes, No, Not sure, or Invalid question
+- Line 2: a sentence or two on why, citing the article lines it rests on, like [L14] or [L14-L16]. The player never sees this part.
+
+Example:
+No
+The article states he was born in 1856, not the 20th century [L5].`;
 
     const prompt = answererSystem(target, 4);
     expect(prompt).toBe(expected);

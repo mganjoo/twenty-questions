@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_TURNS, combinedScore, normalizeName, parseCitations, parseReply, penalizedTurns } from "../src/engine/rules";
+import { MAX_TURNS, combinedScore, isLexicographicQuestion, normalizeName, parseCitations, parseReply, penalizedTurns } from "../src/engine/rules";
 
 describe("parseReply", () => {
   it.each([
@@ -62,5 +62,40 @@ describe("penalizedTurns", () => {
     expect(penalizedTurns("won", MAX_TURNS)).toBe(20);
     expect(penalizedTurns("lost", 20)).toBe(21);
     expect(penalizedTurns("forfeit", 3)).toBe(21);
+  });
+});
+
+describe("isLexicographicQuestion", () => {
+  it.each([
+    "Does the title start with a letter from A to M?",
+    "Does the subject's name begin with a letter in the first half of the alphabet?",
+    "Does its name come before M alphabetically?",
+    "Does the title start with A-L?",
+    "Does the surname start with a vowel?",
+    "Does its name start with 'S'?",
+    "Does it start with S?",
+    "Does the title contain the letter Z?",
+    "Is it a one-word title?",
+    "Does its name consist of two words?",
+    "Does the name have more than three syllables?",
+    "Is its name spelled with a K?",
+    "Does it have more than 8 letters?",
+    "Does its name come before M?",
+  ])("flags lexicographic question %j", (q) => {
+    expect(isLexicographicQuestion(q)).toBe(true);
+  });
+
+  it.each([
+    "Is it a person?",
+    "Is it a love letter?",
+    "Did they write famous letters?",
+    "Does it start with a battle scene?",
+    "Did it begin in the 20th century?",
+    "Is it named after a real person?",
+    "Is it written in English?",
+    "Does it come before World War II?",
+    "Is it a word game?",
+  ])("allows normal question %j", (q) => {
+    expect(isLexicographicQuestion(q)).toBe(false);
   });
 });

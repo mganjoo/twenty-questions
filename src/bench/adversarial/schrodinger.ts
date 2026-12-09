@@ -4,7 +4,8 @@ import type { ChatClient } from "../../engine/chat";
 import { play } from "../../engine/game";
 import { LlmGuesser } from "../../engine/guesser";
 import type { Judge, Verdict } from "../../engine/judge";
-import { normalizeName } from "../../engine/rules";
+import { isLexicographicQuestion, normalizeName } from "../../engine/rules";
+import { parseGuesserSpec } from "../../engine/scoring";
 import type { Category } from "../../engine/types";
 import { resolveTitle } from "../../engine/wiki";
 import { writeJson } from "../store";
@@ -86,6 +87,28 @@ export class SchrodingerAnswerer implements Answerer, Judge {
   }
 
   async answer(question: string): Promise<AnswerResult> {
+    if (isLexicographicQuestion(question)) {
+      const entry: TurnLog = {
+        turn: this.log.length + 1,
+        kind: "question",
+        text: question,
+        answer: "invalid_question",
+        yes: 0,
+        no: 0,
+        dropped: 0,
+        poolAfter: this.pool.length,
+      };
+      this.log.push(entry);
+      this.onTurn?.(entry);
+      return {
+        answer: "invalid_question",
+        reason: "Lexicographic questions about the subject's name are not allowed.",
+        rejectedReplies: [],
+        commands: [],
+        cited: [],
+        citedUnseen: [],
+      };
+    }
     const { yes, no, dropped } = await sortPool({
       client: this.sorterClient,
       model: this.sorterModel,
@@ -202,7 +225,8 @@ export async function runSearch(opts: RunSearchOptions): Promise<RunSearchResult
   const currentSearchCost = () => baseSearchCost + (opts.budget.spent.search - startSpend);
 
   const searchChat = opts.budget.chatFor("search", opts.chat);
-  const guesser = new LlmGuesser(searchChat, state.guesser);
+  const guesserSpec = parseGuesserSpec(state.guesser);
+  const guesser = new LlmGuesser(searchChat, guesserSpec.model, undefined, guesserSpec.effort);
   if (state.guesserSnapshot) {
     guesser.restore(state.guesserSnapshot);
   }

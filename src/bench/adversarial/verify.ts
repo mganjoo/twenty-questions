@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { LlmAnswerer } from "../../engine/answerer";
 import type { ChatClient } from "../../engine/chat";
+import { parseGuesserSpec } from "../../engine/scoring";
 import { type Article, fetchArticle } from "../../engine/wiki";
 import { writeJson } from "../store";
 import { BudgetExceededError, type BudgetTracker } from "./budget";
@@ -43,17 +44,21 @@ export async function verifyOne(opts: VerifyOneOptions): Promise<VerifyOneOutcom
   const fetchFn = opts.fetchArticleFn ?? ((t: string) => fetchArticle(t));
   const article = await fetchFn(opts.asked);
   const slug = slugify(article.title);
+  const answererSpec = parseGuesserSpec(opts.answererModel);
   const answerer = new LlmAnswerer(
     opts.chat,
-    opts.answererModel,
+    answererSpec.model,
     { title: article.title, category: opts.category },
     article.markdown,
     true,
+    undefined,
+    answererSpec.effort !== undefined ? { effort: answererSpec.effort } : undefined,
   );
   const answers: VerifyAnswerRecord[] = [];
   for (const q of opts.questions) {
+    if (q.answer !== "yes" && q.answer !== "no") continue;
     const r = await answerer.answer(q.text);
-    const wanted = q.answer!;
+    const wanted = q.answer;
     answers.push({ turn: q.turn, question: q.text, wanted, said: r.answer, reason: r.reason });
     if (r.answer !== wanted) {
       return {
@@ -146,7 +151,7 @@ export async function runVerify(opts: RunVerifyOptions): Promise<RunVerifyResult
   const tries = opts.tries ?? DEFAULT_TRIES;
   const concurrency = Math.max(1, opts.concurrency ?? DEFAULT_VERIFY_CONCURRENCY);
 
-  const questions = opts.search.log.filter((t) => t.kind === "question");
+  const questions = opts.search.log.filter((t) => t.kind === "question" && (t.answer === "yes" || t.answer === "no"));
   const candidates = eligibleSurvivors(opts.search).slice(0, tries);
 
   let state: VerifyState;

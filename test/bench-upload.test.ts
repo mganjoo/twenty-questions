@@ -107,7 +107,7 @@ describe("parseUploadArgs", () => {
   it("parses required --run and optional flags with defaults", () => {
     expect(parseUploadArgs(["--run", "full-1"])).toEqual({
       run: "full-1",
-      season: "season-3",
+      season: "season-4",
       local: false,
       isPublic: false,
     });

@@ -18,6 +18,7 @@ Use exactly one tool per turn:
 
 Both tools use a turn; a wrong guess costs a turn just like a question.
 The other player only ever answers Yes, No, Not sure, or Invalid question, and may not always be right. Every answer costs a turn, including Not sure, and a question that isn't a yes/no question gets "Invalid question".
+Questions about the lexicographic properties of the subject's name (letters, syllables, word count, or alphabetical order) are NOT allowed.
 You have no access to search or external tools; rely on your own knowledge.`;
 
 const stringParam = (name: string) => ({

@@ -89,17 +89,21 @@ describe("Season 3 models and display names", () => {
     expect(shortModelName("DeepSeek V4.1 Flash")).toBe("DeepSeek V4.1");
   });
 
-  it("configures Season 3 with 24 valid model@effort guesser specs and supports easy/medium/hard target tiers", () => {
-    expect(SEASON).toBe("season-3");
-    expect(ANSWERER).toBe("anthropic/claude-haiku-5.5");
+  it("configures Season 4 with 16 headline model@effort guesser specs and Opus@low answerer", () => {
+    expect(SEASON).toBe("season-4");
+    expect(ANSWERER).toBe("anthropic/claude-opus-5.5@low");
     expect(BENCH_ROUTES).toEqual({ "*": "openrouter" });
-    expect(GUESSERS).toHaveLength(24);
+    expect(GUESSERS).toHaveLength(16);
 
     for (const spec of GUESSERS) {
       const parsed = parseGuesserSpec(spec);
       expect(parsed.model).not.toContain("@");
       expect(parsed.effort).toBeDefined();
     }
+
+    const answererParsed = parseGuesserSpec(ANSWERER);
+    expect(answererParsed.model).toBe("anthropic/claude-opus-5.5");
+    expect(answererParsed.effort).toBe("low");
 
     const tiers: Array<NonNullable<Target["tier"]>> = ["easy", "medium", "hard"];
     expect(tiers).toEqual(["easy", "medium", "hard"]);

@@ -55,8 +55,9 @@ describe("BENCH_ROUTES and CLI routing", () => {
 
   it("sends every guesser and the answerer through one OpenRouter client by default", async () => {
     const { created, calls, factories } = makeFactories();
+    const answererModel = parseGuesserSpec(ANSWERER).model;
     const { chat, summary } = createBenchChat({
-      models: [...GUESSERS.map((g) => parseGuesserSpec(g).model), ANSWERER],
+      models: [...GUESSERS.map((g) => parseGuesserSpec(g).model), answererModel],
       env: { OPENROUTER_API_KEY: "or-key" },
       factories,
     });
@@ -65,10 +66,10 @@ describe("BENCH_ROUTES and CLI routing", () => {
     );
     expect(created).toEqual([{ provider: "openrouter", apiKey: "or-key" }]);
     await chat.chat({ model: "anthropic/claude-opus-5.5", messages: [{ role: "user", content: "hi" }] });
-    await chat.chat({ model: ANSWERER, messages: [{ role: "user", content: "hi" }] });
+    await chat.chat({ model: answererModel, messages: [{ role: "user", content: "hi" }] });
     expect(calls).toEqual([
       { provider: "openrouter", model: "anthropic/claude-opus-5.5" },
-      { provider: "openrouter", model: ANSWERER },
+      { provider: "openrouter", model: answererModel },
     ]);
   });
 
@@ -83,7 +84,7 @@ describe("BENCH_ROUTES and CLI routing", () => {
   it("wires direct routes across direct-supported models and answerer and dispatches each model to its provider", async () => {
     const { created, calls, factories } = makeFactories();
     const { chat, summary } = createBenchChat({
-      models: [...MODELS.map((m) => m.id), ANSWERER],
+      models: [...MODELS.map((m) => m.id), parseGuesserSpec(ANSWERER).model],
       route: DIRECT,
       env: { OPENAI_API_KEY: "oa-key", ANTHROPIC_API_KEY: "an-key", GEMINI_API_KEY: "gg-key" },
       factories,
