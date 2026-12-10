@@ -215,7 +215,12 @@ class MeteredClient implements ChatClient {
       retried = true;
       this.hooks.retrying?.(this.side, r);
     };
-    const callReq = this.patienceMs !== undefined && req.patienceMs === undefined ? { ...req, patienceMs: this.patienceMs } : req;
+    // Live site games opt out of slower flex tiers unless a call overrides `tier`.
+    const callReq: ChatRequest = {
+      ...req,
+      ...(req.tier === undefined ? { tier: "standard" } : {}),
+      ...(this.patienceMs !== undefined && req.patienceMs === undefined ? { patienceMs: this.patienceMs } : {}),
+    };
     try {
       const res = await this.inner.chat(callReq, signal, onRetry);
       if (retried) this.hooks.recovered?.(this.side);

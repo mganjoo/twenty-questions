@@ -3,7 +3,7 @@ import { RoutingChatClient } from "../src/engine/router";
 import { gameCost } from "../src/engine/scoring";
 import { Caps } from "../src/relay/caps";
 import { type WorkerDepsEnv, depsFor } from "../src/server/deps";
-import { type GameConfig, GameRun } from "../src/server/runner";
+import { type GameConfig, GameRun, hashPlayToken } from "../src/server/runner";
 import { FakeUpstream } from "./fake-upstream";
 import { MemoryStore } from "./helpers";
 
@@ -56,18 +56,24 @@ describe("Worker depsFor routing", () => {
 
     const result = (await run.result())!;
     expect(result).toMatchObject({ outcome: "won", turnsUsed: 4 });
-    // 4 guesser turns + 1 recap go to OpenAI direct.
+    // 4 guesser turns + 1 recap go to OpenAI direct on the standard ("auto") tier (never "flex").
     expect(fake.openaiKeys).toEqual(["site-oa-key", "site-oa-key", "site-oa-key", "site-oa-key", "site-oa-key"]);
-    // Answerer (3 turns) goes to OpenRouter with site key (zero note-model calls).
+    expect(fake.openaiServiceTiers).toEqual(["auto", "auto", "auto", "auto", "auto"]);
+    // Answerer (3 turns) goes to OpenRouter with site key on standard Google AI Studio (no /flex).
     expect(fake.chatKeys).toHaveLength(3);
     expect(fake.chatKeys.every((k) => k === "site-or-key")).toBe(true);
+    expect(fake.chatProviders).toEqual([
+      { order: ["google-ai-studio"], allow_fallbacks: false },
+      { order: ["google-ai-studio"], allow_fallbacks: false },
+      { order: ["google-ai-studio"], allow_fallbacks: false },
+    ]);
     expect(fake.anthropicKeys).toEqual([]);
     expect(result.usage.notes).toBeUndefined();
 
-    // CapsStore (budget) is billed via usage.cost across guesser, answerer, judge, and recap.
+    // CapsStore (budget) is billed via usage.cost across guesser, answerer, judge, and recap (standard pricing).
     const billed = gameCost(result) + (result.usage.recap?.cost ?? 0);
-    expect(result.usage.guesser.cost).toBeCloseTo(0.012, 8);
-    expect(result.usage.recap?.cost).toBeCloseTo(0.003, 8);
+    expect(result.usage.guesser.cost).toBeCloseTo(0.024, 8);
+    expect(result.usage.recap?.cost).toBeCloseTo(0.006, 8);
     expect(caps.snapshot().spent).toBeCloseTo(billed, 8);
   });
 
@@ -170,6 +176,9 @@ describe("Worker depsFor routing", () => {
     expect(await run.result()).toMatchObject({ outcome: "won", turnsUsed: 4 });
     expect(fake.chatKeys.length).toBeGreaterThan(0);
     expect(fake.chatKeys.every((k) => k === "site-or-key")).toBe(true);
+    // Live site games always bypass /flex on OpenRouter.
+    expect(fake.chatProviders.every((p) => p?.order?.every((s) => !s.endsWith("/flex")))).toBe(true);
+    expect(fake.chatProviders).toEqual(Array(fake.chatKeys.length).fill({ order: ["google-ai-studio"], allow_fallbacks: false }));
     expect(fake.openaiKeys).toEqual([]);
     expect(fake.anthropicKeys).toEqual([]);
     expect(fake.googleKeys).toEqual([]);
@@ -188,6 +197,27 @@ describe("Worker depsFor routing", () => {
     const remoteDeps = depsFor(remoteEnv, baseConfig, { fetch: probeFetch });
     await remoteDeps.chat.chat({ model: baseConfig.guesser, messages: [{ role: "user", content: "hi" }] });
     expect(seenUrls).toEqual(["https://openrouter.ai/api/v1/chat/completions"]);
+  });
+
+  it("routes human-mode turns on the standard OpenRouter tier (no /flex)", async () => {
+    const fake = new FakeUpstream();
+    const caps = new Caps();
+    const env = makeEnv(caps);
+    const config: GameConfig = {
+      ...baseConfig,
+      id: "g-human-standard",
+      guesser: "human",
+      answerer: "google/gemini-4-hydrogen",
+      mode: "human",
+      playTokenHash: await hashPlayToken("tok"),
+    };
+    const deps = depsFor(env, config, { fetch: fake.fetch });
+
+    const run = new GameRun(new MemoryStore());
+    await run.init(config);
+    const turn = await run.playTurn({ text: "Is it in Europe?", playToken: "tok" }, () => deps);
+    expect(turn.ok).toBe(true);
+    expect(fake.chatProviders).toEqual([{ order: ["google-ai-studio"], allow_fallbacks: false }]);
   });
 
   it("offers only fallback models this deploy can route to", () => {

@@ -15,7 +15,9 @@ const FAKE_COACHING =
 
 export class FakeUpstream {
   readonly chatKeys: string[] = [];
+  readonly chatProviders: Array<{ order?: string[]; allow_fallbacks?: boolean } | undefined> = [];
   readonly openaiKeys: string[] = [];
+  readonly openaiServiceTiers: Array<string | undefined> = [];
   readonly anthropicKeys: string[] = [];
   readonly googleKeys: string[] = [];
   private n = 0;
@@ -38,8 +40,17 @@ export class FakeUpstream {
     return new Response("not found", { status: 404 });
   }
 
-  private chat(key: string, body: { model: string; messages: Array<{ role: string }>; tools?: Array<{ function: { name: string } }> }): Response {
+  private chat(
+    key: string,
+    body: {
+      model: string;
+      messages: Array<{ role: string }>;
+      tools?: Array<{ function: { name: string } }>;
+      provider?: { order?: string[]; allow_fallbacks?: boolean };
+    },
+  ): Response {
     this.chatKeys.push(key);
+    this.chatProviders.push(body.provider);
     const usage = { prompt_tokens: 100, completion_tokens: 10, cost: 0.0001 };
     const guesser = body.tools?.some((t) => t.function.name === "ask_question");
     let message: Record<string, unknown>;
@@ -70,6 +81,7 @@ export class FakeUpstream {
     },
   ): Response {
     this.openaiKeys.push(key);
+    this.openaiServiceTiers.push(body.service_tier);
     const usage = { input_tokens: 1000, input_tokens_details: { cached_tokens: 0 }, output_tokens: 100 };
     const service_tier = body.service_tier ?? "auto";
     const guesser = body.tools?.some((t) => t.name === "ask_question");
