@@ -4,7 +4,7 @@ import { type GuesserSnapshot, LlmGuesser, handoffBrief } from "../engine/guesse
 import type { JevClient } from "../engine/jev";
 import { JevJudge, evaluateHumanTurn } from "../engine/judge";
 import { type ChatClient, type ChatRequest, InfraError, type Message, type RetryInfo, UnavailableError } from "../engine/chat";
-import { AUTO_MODEL } from "../engine/models";
+import { AUTO_MODEL, answererEffortFor } from "../engine/models";
 import { wantsCoaching, writeCoaching } from "../engine/coaching";
 import { wantsRecap, writeRecap } from "../engine/recap";
 import { MAX_TURNS } from "../engine/rules";
@@ -518,7 +518,10 @@ export class GameRun {
     const guesserClient = metered("guesser", from?.guesser.usage.calls);
     const answererClient = metered("answerer", from?.answerer.usage.calls);
     const guesser = new LlmGuesser(guesserClient, from?.guesserModel ?? config.guesser, signal);
-    const answerer = new LlmAnswerer(answererClient, from?.answererModel ?? config.answerer, target, article, true, signal);
+    const answererModel = from?.answererModel ?? config.answerer;
+    const answerer = new LlmAnswerer(answererClient, answererModel, target, article, true, signal, {
+      effort: answererEffortFor(answererModel),
+    });
     const jev = meteredJev(deps.jev, deps.budget);
     const judge = new JevJudge(jev, target, summary);
     if (from) {
@@ -555,7 +558,9 @@ export class GameRun {
       candidates: config.answererAuto ? (deps.fallback?.answerer ?? []) : [],
       onHandoff: failoverOpts.onHandoff("answerer"),
       spawn: (model, old) =>
-        new LlmAnswerer(answererClient, model, target, article, true, signal).carryOver(
+        new LlmAnswerer(answererClient, model, target, article, true, signal, {
+          effort: answererEffortFor(model),
+        }).carryOver(
           old,
           moves().flatMap((e) => (e.type === "guess" && !e.correct ? [e.guess] : [])),
         ),
@@ -737,7 +742,10 @@ export class GameRun {
         gaveUp: (side, model, e) => console.error("model call gave up", { game: config.id, side, turn, model, attempts: e.attempts }),
       };
       const answererClient = new MeteredClient(deps.chat, "answerer", deps.callsPerSide, deps.budget, state.answerer?.usage.calls ?? 0, hooks, !config.answererAuto);
-      const answerer = new LlmAnswerer(answererClient, state.answererModel ?? config.answerer, target, config.article, true, turnTimeout());
+      const answererModel = state.answererModel ?? config.answerer;
+      const answerer = new LlmAnswerer(answererClient, answererModel, target, config.article, true, turnTimeout(), {
+        effort: answererEffortFor(answererModel),
+      });
       if (state.answerer) answerer.restore(state.answerer);
       // Each model handed the turn gets its own timeout, so one that hung can be replaced.
       const af = new Failover<LlmAnswerer>({
@@ -749,7 +757,9 @@ export class GameRun {
         trip: (m, reason) => deps.budget?.markModelUnavailable?.(m, reason),
         onHandoff: (fromModel, to, kind, e) => console.error("model handoff", { game: config.id, side: "answerer", turn, from: fromModel, to, kind, error: (e as Error).message }),
         spawn: (model, old) =>
-          new LlmAnswerer(answererClient, model, target, config.article, true, turnTimeout()).carryOver(
+          new LlmAnswerer(answererClient, model, target, config.article, true, turnTimeout(), {
+            effort: answererEffortFor(model),
+          }).carryOver(
             old,
             state.events.flatMap((e) => (e.type === "guess" && !e.correct ? [e.guess] : [])),
           ),

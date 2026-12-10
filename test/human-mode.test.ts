@@ -675,8 +675,8 @@ describe("You vs AI backend", () => {
     expect(await h.archive.feedback(id)).toHaveLength(4);
   });
 
-  it("rolls human Auto from Hydrogen ($2) to Haiku ($3) to 429, masks live StartEvent, ignores client model overrides, and keeps real model in D1/debug", async () => {
-    const seenModels: string[] = [];
+  it("rolls human Auto from Opus ($2) to Hydrogen ($2) to Haiku ($3) to 429, masks live StartEvent, ignores client model overrides, and keeps real model in D1/debug", async () => {
+    const seenCalls: Array<{ model: string; effort?: string }> = [];
     let callCost = 0.01;
     const caps = new Caps();
     const h = harness({
@@ -684,7 +684,7 @@ describe("You vs AI backend", () => {
       rehydrateEachTurn: true,
       chat: {
         async chat(req) {
-          seenModels.push(req.model);
+          seenCalls.push({ model: req.model, effort: req.reasoningEffort });
           return {
             message: { role: "assistant", content: "Yes\nThe Eiffel Tower is in Paris [L1]." },
             finishReason: "stop",
@@ -694,34 +694,43 @@ describe("You vs AI backend", () => {
       },
     });
 
-    // Tier 1: starts on Hydrogen ($2/day) and ignores any stale client-supplied model override
+    // Tier 1: starts on Opus@low ($2/day) and ignores any stale client-supplied model override
     const g1Res = await h.req("POST", "/api/games", { mode: "human", category: "place", answerer: "openai/gpt-5.6-sol" });
     expect(g1Res.status).toBe(200);
     const g1Cookie = cookiePair(g1Res.headers.get("Set-Cookie"));
     const { id: g1Id } = (await g1Res.json()) as { id: string };
     expect((await h.req("POST", `/api/games/${g1Id}/turn`, { text: "Is it in Europe?" }, g1Cookie)).status).toBe(200);
-    expect(seenModels).toEqual(["google/gemini-4-hydrogen"]);
+    expect(seenCalls).toEqual([{ model: "anthropic/claude-opus-5.5", effort: "low" }]);
 
-    // Exhaust Hydrogen's $2/day tier -> Haiku still has $3/day
-    caps.addCost(2.0, "google/gemini-4-hydrogen");
-    // Already-started Hydrogen Auto game keeps playing on Hydrogen without mid-game budget abort (still billed)
+    // Exhaust Opus's $2/day tier -> Hydrogen still has $2/day
+    caps.addCost(2.0, "anthropic/claude-opus-5.5");
+    // Already-started Opus Auto game keeps playing on Opus without mid-game budget abort (still billed)
     const g1AfterExhaust = await h.req("POST", `/api/games/${g1Id}/turn`, { text: "Is it metal?" }, g1Cookie);
     expect(g1AfterExhaust.status).toBe(200);
-    expect(seenModels.at(-1)).toBe("google/gemini-4-hydrogen");
-    expect(caps.snapshot().spentByModel?.["google/gemini-4-hydrogen"]).toBeCloseTo(2.02, 6);
+    expect(seenCalls.at(-1)).toEqual({ model: "anthropic/claude-opus-5.5", effort: "low" });
+    expect(caps.snapshot().spentByModel?.["anthropic/claude-opus-5.5"]).toBeCloseTo(2.02, 6);
 
-    // Give up g1 -> D1 & debug show real model ("google/gemini-4-hydrogen") and result has answererAuto: true
+    // Give up g1 -> D1 & debug show real model ("anthropic/claude-opus-5.5") and result has answererAuto: true
     const g1GiveUp = await h.req("POST", `/api/games/${g1Id}/give-up`, undefined, g1Cookie);
     expect(g1GiveUp.status).toBe(200);
     const g1Result = ((await g1GiveUp.json()) as { result: GameResult }).result;
-    expect(g1Result.answerer).toBe("google/gemini-4-hydrogen");
+    expect(g1Result.answerer).toBe("anthropic/claude-opus-5.5");
     expect(g1Result.answererAuto).toBe(true);
     const g1Debug = await h.archive.game(g1Id);
-    expect(g1Debug?.game.answerer).toBe("google/gemini-4-hydrogen");
-    expect(g1Debug?.result.answerer).toBe("google/gemini-4-hydrogen");
+    expect(g1Debug?.game.answerer).toBe("anthropic/claude-opus-5.5");
+    expect(g1Debug?.result.answerer).toBe("anthropic/claude-opus-5.5");
     expect(g1Debug?.result.answererAuto).toBe(true);
 
-    // Tier 2: new free Auto game rolls over to Haiku ($3/day)
+    // Tier 2: new free Auto game rolls over to Hydrogen@low ($2/day)
+    const gHRes = await h.req("POST", "/api/games", { mode: "human", category: "place" });
+    expect(gHRes.status).toBe(200);
+    const gHCookie = cookiePair(gHRes.headers.get("Set-Cookie"));
+    const { id: gHId } = (await gHRes.json()) as { id: string };
+    expect((await h.req("POST", `/api/games/${gHId}/turn`, { text: "Is it famous?" }, gHCookie)).status).toBe(200);
+    expect(seenCalls.at(-1)).toEqual({ model: "google/gemini-4-hydrogen", effort: "low" });
+    caps.addCost(2.0, "google/gemini-4-hydrogen");
+
+    // Tier 3: new free Auto game rolls over to Haiku ($3/day, default effort)
     const g2Res = await h.req("POST", "/api/games", { mode: "human", category: "place" });
     expect(g2Res.status).toBe(200);
     const g2Cookie = cookiePair(g2Res.headers.get("Set-Cookie"));
@@ -740,9 +749,9 @@ describe("You vs AI backend", () => {
     // Haiku turns succeed mid-game
     callCost = 1.5;
     expect((await h.req("POST", `/api/games/${g2Id}/turn`, { text: "Is it tall?" }, g2Cookie)).status).toBe(200);
-    expect(seenModels.at(-1)).toBe("anthropic/claude-haiku-5.5");
+    expect(seenCalls.at(-1)).toEqual({ model: "anthropic/claude-haiku-5.5", effort: undefined });
     expect((await h.req("POST", `/api/games/${g2Id}/turn`, { text: "Is it in France?" }, g2Cookie)).status).toBe(200);
-    expect(seenModels.at(-1)).toBe("anthropic/claude-haiku-5.5");
+    expect(seenCalls.at(-1)).toEqual({ model: "anthropic/claude-haiku-5.5", effort: undefined });
 
     // Haiku has now spent $3.00 -> new free Auto games hit 429 daily_budget,
     // while the already-started Haiku game keeps playing on Haiku and still bills cost
@@ -753,7 +762,7 @@ describe("You vs AI backend", () => {
     callCost = 0.05;
     const g2Continue = await h.req("POST", `/api/games/${g2Id}/turn`, { text: "Is it iron?" }, g2Cookie);
     expect(g2Continue.status).toBe(200);
-    expect(seenModels.at(-1)).toBe("anthropic/claude-haiku-5.5");
+    expect(seenCalls.at(-1)).toEqual({ model: "anthropic/claude-haiku-5.5", effort: undefined });
     expect(caps.snapshot().spentByModel?.["anthropic/claude-haiku-5.5"]).toBeCloseTo(3.05, 6);
 
     // Finish g2 and verify D1 & debug record Haiku + answererAuto: true

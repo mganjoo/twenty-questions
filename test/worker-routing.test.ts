@@ -227,7 +227,7 @@ describe("Worker depsFor routing", () => {
     const deps = depsFor(env, config, { routes: { anthropic: "anthropic", google: "google" } });
     expect(deps.fallback).toEqual({
       guesser: ["anthropic/claude-opus-5.5", "anthropic/claude-haiku-5.5"],
-      answerer: ["anthropic/claude-haiku-5.5"],
+      answerer: ["anthropic/claude-opus-5.5", "anthropic/claude-haiku-5.5"],
     });
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ANSWERER, BENCH_ROUTES, GUESSERS, SEASON } from "../src/bench/config";
-import { ANSWERER_TIERS, AUTO_ANSWERER, AUTO_MODEL, BENCH_MODEL_NAMES, FREE_ROUTES, GUESSER_TIERS, MODEL_DAILY_BUDGETS, MODELS, isModel } from "../src/engine/models";
+import { ANSWERER_EFFORTS, ANSWERER_TIERS, AUTO_ANSWERER, AUTO_MODEL, BENCH_MODEL_NAMES, FREE_ROUTES, GUESSER_TIERS, MODEL_DAILY_BUDGETS, MODELS, answererEffortFor, isModel } from "../src/engine/models";
 import { parseGuesserSpec } from "../src/engine/scoring";
 import type { Target } from "../src/engine/types";
 import { modelName } from "../web/src/lib/clients";
@@ -61,7 +61,15 @@ describe("Season 3 models and display names", () => {
       "google/gemini-4-hydrogen": 2,
       "anthropic/claude-opus-5.5": 2,
     });
-    expect(ANSWERER_TIERS).toEqual(["google/gemini-4-hydrogen", "anthropic/claude-haiku-5.5"]);
+    expect(ANSWERER_TIERS).toEqual(["anthropic/claude-opus-5.5", "google/gemini-4-hydrogen", "anthropic/claude-haiku-5.5"]);
+    expect(ANSWERER_EFFORTS).toEqual({
+      "anthropic/claude-opus-5.5": "low",
+      "google/gemini-4-hydrogen": "low",
+    });
+    expect(answererEffortFor("anthropic/claude-opus-5.5")).toBe("low");
+    expect(answererEffortFor("google/gemini-4-hydrogen")).toBe("low");
+    expect(answererEffortFor("anthropic/claude-haiku-5.5")).toBeUndefined();
+    expect(answererEffortFor("toString")).toBeUndefined();
     expect(GUESSER_TIERS).toEqual(["google/gemini-4-hydrogen", "anthropic/claude-opus-5.5", "anthropic/claude-haiku-5.5"]);
     expect(FREE_ROUTES).toEqual({ "*": "openrouter" });
     expect(modelName("vendor/unknown-model")).toBe("unknown-model");

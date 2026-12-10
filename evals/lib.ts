@@ -5,6 +5,7 @@ import { LlmAnswerer, type AnswererSnapshot } from "../src/engine/answerer";
 import type { ChatClient, Message } from "../src/engine/chat";
 import type { JevClient } from "../src/engine/jev";
 import { evaluateHumanTurn } from "../src/engine/judge";
+import { answererEffortFor } from "../src/engine/models";
 import { ANSWER_TEXT, ANSWERS, type Answer } from "../src/engine/rules";
 import {
   CATEGORIES,
@@ -247,7 +248,9 @@ export async function runSingleSnapshot(tc: SnapshotCase, deps: SnapshotRunDeps)
     };
   }
 
-  const answerer = new LlmAnswerer(deps.chat, deps.model, target, article, true, deps.signal);
+  const answerer = new LlmAnswerer(deps.chat, deps.model, target, article, true, deps.signal, {
+    effort: answererEffortFor(deps.model),
+  });
   if (tc.history.length > 0) {
     answerer.restore(buildAnswererSnapshot(tc.history));
   }

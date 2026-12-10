@@ -82,16 +82,16 @@ describe("POST /api/games", () => {
     const caps = new Caps({ ...DEFAULT_LIMITS, gamesPerVisitor: 10 });
     const { post, started } = setup(caps);
 
-    // 1. Default: guesser=Hydrogen, answerer=Hydrogen
+    // 1. Default: guesser=Hydrogen, answerer=Opus
     expect((await post({ title: "Eiffel Tower", reveal: true })).status).toBe(200);
-    expect(started.at(-1)).toMatchObject({ guesser: "google/gemini-4-hydrogen", answerer: "google/gemini-4-hydrogen", guesserAuto: true, answererAuto: true });
+    expect(started.at(-1)).toMatchObject({ guesser: "google/gemini-4-hydrogen", answerer: "anthropic/claude-opus-5.5", guesserAuto: true, answererAuto: true });
 
-    // 2. Exhaust Hydrogen ($2) -> guesser rolls to Opus, answerer rolls to Haiku
+    // 2. Exhaust Hydrogen ($2) -> guesser rolls to Opus, answerer stays Opus
     caps.addCost(2, "google/gemini-4-hydrogen");
     expect((await post({ title: "Eiffel Tower", reveal: true })).status).toBe(200);
-    expect(started.at(-1)).toMatchObject({ guesser: "anthropic/claude-opus-5.5", answerer: "anthropic/claude-haiku-5.5", guesserAuto: true, answererAuto: true });
+    expect(started.at(-1)).toMatchObject({ guesser: "anthropic/claude-opus-5.5", answerer: "anthropic/claude-opus-5.5", guesserAuto: true, answererAuto: true });
 
-    // 3. Exhaust Opus ($2) -> guesser rolls to Haiku, answerer stays Haiku
+    // 3. Exhaust Opus ($2) -> both guesser and answerer roll to Haiku
     caps.addCost(2, "anthropic/claude-opus-5.5");
     expect((await post({ title: "Eiffel Tower", reveal: true })).status).toBe(200);
     expect(started.at(-1)).toMatchObject({ guesser: "anthropic/claude-haiku-5.5", answerer: "anthropic/claude-haiku-5.5", guesserAuto: true, answererAuto: true });
@@ -127,6 +127,7 @@ describe("POST /api/games", () => {
     expect(await third.json()).toMatchObject({ error: "visitor_limit" });
 
     const other = setup();
+    other.caps.addCost(2, "anthropic/claude-opus-5.5");
     other.caps.addCost(3, "anthropic/claude-haiku-5.5");
     other.caps.addCost(2, "google/gemini-4-hydrogen");
     expect(await (await other.post({ title: "Eiffel Tower" })).json()).toMatchObject({ error: "daily_budget" });

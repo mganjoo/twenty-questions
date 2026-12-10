@@ -1,3 +1,4 @@
+import type { ReasoningEffort } from "./chat";
 import type { RouteTable } from "./router";
 
 export type Provider = "openrouter" | "openai" | "anthropic" | "google";
@@ -154,9 +155,19 @@ export const MODEL_DAILY_BUDGETS: Readonly<Record<string, number>> = {
 };
 
 export const ANSWERER_TIERS = [
+  "anthropic/claude-opus-5.5",
   "google/gemini-4-hydrogen",
   "anthropic/claude-haiku-5.5",
 ] as const;
+
+// Live site answerer reasoning effort per model (omitted = provider default).
+export const ANSWERER_EFFORTS: Readonly<Record<string, ReasoningEffort>> = {
+  "anthropic/claude-opus-5.5": "low",
+  "google/gemini-4-hydrogen": "low",
+};
+
+export const answererEffortFor = (model: string): ReasoningEffort | undefined =>
+  Object.hasOwn(ANSWERER_EFFORTS, model) ? ANSWERER_EFFORTS[model] : undefined;
 
 export const GUESSER_TIERS = [
   "google/gemini-4-hydrogen",
