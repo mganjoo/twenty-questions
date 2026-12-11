@@ -451,6 +451,27 @@ describe("AnthropicClient errors, retries, and key scrubbing", () => {
     expect(err.attempts[0]).toEqual({ status: "529", body: "overloaded" });
   });
 
+  it("retries 429 rate_limit_error even when text mentions usage limits or billing", async () => {
+    const rate429 = () =>
+      Response.json(
+        {
+          type: "error",
+          error: {
+            type: "rate_limit_error",
+            message: "This request would exceed your rate limit. Check your usage limits and billing settings.",
+          },
+        },
+        { status: 429 },
+      );
+    const { fn, sent } = fakeFetch([rate429(), rate429(), rate429()]);
+    const { client, waits } = fastClient(fn, { retries: 2 });
+    const err = await client.chat(req).catch((e) => e);
+    expect(err).toBeInstanceOf(InfraError);
+    expect(err).not.toBeInstanceOf(KeyError);
+    expect(sent).toHaveLength(3);
+    expect(waits).toEqual([2000, 4000]);
+  });
+
   it("throws InfraError when fixed retries are exhausted", async () => {
     const { fn } = fakeFetch([0, 1, 2].map(() => new Response("overloaded", { status: 529 })));
     const { client } = fastClient(fn, { retries: 2 });
@@ -482,11 +503,53 @@ describe("AnthropicClient errors, retries, and key scrubbing", () => {
       }),
     ).toBe("key_out_of_credit");
     expect(
+      await check(400, {
+        type: "error",
+        error: {
+          type: "invalid_request_error",
+          message: "You have reached your specified workspace API usage limits. You will regain access on 2027-01-01 at 00:00 UTC.",
+        },
+      }),
+    ).toBe("key_out_of_credit");
+    expect(
+      await check(400, {
+        type: "error",
+        error: { type: "invalid_request_error", message: "Monthly spend limit exceeded for this workspace." },
+      }),
+    ).toBe("key_out_of_credit");
+    expect(
       await check(403, {
         type: "error",
         error: { type: "permission_error", message: "Insufficient credit balance for workspace." },
       }),
     ).toBe("key_out_of_credit");
+    expect(
+      await check(429, {
+        type: "error",
+        error: { type: "billing_error", message: "Workspace API usage limits reached." },
+      }),
+    ).toBe("key_out_of_credit");
+
+    // KeyError preserves model, provider, and scrubbed detail.
+    const detailFetch = fakeFetch([
+      Response.json(
+        {
+          type: "error",
+          error: {
+            type: "invalid_request_error",
+            message: "You have reached your specified workspace API usage limits for sk-ant-test-secret.",
+          },
+        },
+        { status: 400 },
+      ),
+    ]);
+    const detailErr = await fastClient(detailFetch.fn).client.chat(req).catch((e) => e);
+    expect(detailErr).toBeInstanceOf(KeyError);
+    expect(detailErr.problem).toBe("key_out_of_credit");
+    expect(detailErr.model).toBe(OPUS);
+    expect(detailErr.provider).toBe("anthropic");
+    expect(detailErr.message).toContain("workspace API usage limits");
+    expect(detailErr.message).not.toContain("sk-ant-test-secret");
 
     // Regular 400 and non-billing 403 stay ModelError.
     expect(

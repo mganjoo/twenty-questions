@@ -4,13 +4,13 @@ import {
   type ChatResponse,
   InfraError,
   KeyError,
-  type KeyProblem,
   type Message,
   ModelError,
   type ReasoningEffort,
   type RetryInfo,
   type RetryOptions,
   type ToolCall,
+  classifyKeyProblem,
   retryAfterMs,
   runWithRetries,
   withPatience,
@@ -77,26 +77,6 @@ function parseGoogleError(parsed: any): { status: string; message: string; reaso
     message: String(err.message ?? ""),
     reasons,
   };
-}
-
-function keyProblem(status: number, errStatus: string, message: string, reasons: string[]): KeyProblem | null {
-  if (status === 401 || errStatus === "UNAUTHENTICATED") return "key_invalid";
-  if (status === 402) return "key_out_of_credit";
-  if (status === 400 || status === 403) {
-    if (
-      reasons.some((r) => r === "API_KEY_INVALID" || r === "API_KEY_EXPIRED") ||
-      /API_KEY_INVALID|api[ _-]?key.*(not valid|invalid|expired|missing)|invalid api key/i.test(message)
-    ) {
-      return "key_invalid";
-    }
-    if (
-      reasons.some((r) => r === "BILLING_DISABLED" || r === "ACCOUNT_STATE_INVALID" || r === "CONSUMER_SUSPENDED") ||
-      /BILLING_DISABLED|billing|enable billing|credit balance|insufficient credits?|out of credits?|quota.*disabled/i.test(message)
-    ) {
-      return "key_out_of_credit";
-    }
-  }
-  return null;
 }
 
 export function toUsage(u: any, pricing: ModelPricing): Usage {
@@ -294,15 +274,6 @@ export class GoogleClient implements ChatClient {
           return { ok: false, status: "network", body: (e as Error).message };
         }
 
-        if (res.status === 429 || res.status >= 500) {
-          return {
-            ok: false,
-            status: String(res.status),
-            body: text,
-            retryAfterMs: retryAfterMs(res.headers.get("Retry-After"), now()),
-          };
-        }
-
         let parsed: any = null;
         let validJson = false;
         try {
@@ -312,8 +283,27 @@ export class GoogleClient implements ChatClient {
 
         if (!res.ok || parsed?.error) {
           const { status: errStatus, message: errMessage, reasons } = parseGoogleError(parsed);
-          const problem = keyProblem(res.status, errStatus, errMessage || text, reasons);
-          if (problem) throw new KeyError(problem);
+          const detailText = errMessage || (!validJson ? text : "");
+          const code = !res.ok ? res.status : Number(parsed?.error?.code) || 0;
+          const problem = classifyKeyProblem(code, {
+            codes: [errStatus, ...reasons].filter(Boolean),
+            texts: detailText ? [detailText] : [],
+          });
+          if (problem) {
+            throw new KeyError(problem, {
+              model: req.model,
+              provider: "google",
+              detail: detailText ? scrub(detailText).slice(0, 300) : undefined,
+            });
+          }
+          if (res.status === 429 || res.status >= 500) {
+            return {
+              ok: false,
+              status: String(res.status),
+              body: text,
+              retryAfterMs: retryAfterMs(res.headers.get("Retry-After"), now()),
+            };
+          }
           if (errStatus === "RESOURCE_EXHAUSTED" || errStatus === "UNAVAILABLE" || errStatus === "INTERNAL" || errStatus === "DEADLINE_EXCEEDED") {
             return {
               ok: false,

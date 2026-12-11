@@ -1,10 +1,13 @@
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildReplaySummaries, createBenchChat, formatLeaderboardLine, formatRouteSummary, parseBenchArgs, runBench } from "../src/bench/cli";
 import { ANSWERER, BENCH_ROUTES, GUESSERS } from "../src/bench/config";
-import { type Job, runJobs } from "../src/bench/runner";
+import { type Job, pendingJobs, runJobs } from "../src/bench/runner";
 import type { StoredTarget } from "../src/bench/store";
 import { AnthropicClient } from "../src/engine/anthropic";
-import type { ChatClient, ChatRequest, ChatResponse } from "../src/engine/chat";
+import { type ChatClient, type ChatRequest, type ChatResponse, KeyError } from "../src/engine/chat";
 import { GoogleClient } from "../src/engine/google";
 import { TypeSafeJev } from "../src/engine/jev";
 import { MODELS, type Provider } from "../src/engine/models";
@@ -545,5 +548,196 @@ describe("BENCH_ROUTES and CLI routing", () => {
     const ansReqs = seenReqs.filter((r) => r.model === "google/gemini-3.8-flash");
     expect(ansReqs).toHaveLength(1);
     expect(ansReqs[0]!.reasoningEffort).toBe("low");
+  });
+
+  it("aborts remaining queued jobs without writing forfeit JSONs when OpenRouter returns an Anthropic billing 400 mid-run", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tq-bench-keyerr-"));
+    try {
+      const targets: StoredTarget[] = ["paris", "tokyo", "cairo", "lima", "oslo"].map((id) => ({
+        id,
+        title: id[0]!.toUpperCase() + id.slice(1),
+        category: "place",
+        revid: 1,
+        redirects: [],
+        private: false,
+      }));
+      const pathOf = (_t: StoredTarget, run: string, id: string) => join(dir, run, `${id}.json`);
+      const jobs: Job[] = targets.map((target) => ({ target, guesser: "openai/gpt-5.6-sol", trial: 1 }));
+
+      let answererCalls = 0;
+      let guesserCalls = 0;
+      const seenModels: string[] = [];
+      const fetchFn = (async (_url: string, init: RequestInit) => {
+        const body = JSON.parse(init.body as string);
+        seenModels.push(body.model);
+        if (body.model === "openai/gpt-5.6-sol") {
+          guesserCalls++;
+          // First game: ask a question, then guess "Paris". Subsequent games: ask a question.
+          const toolCall =
+            guesserCalls === 2
+              ? { id: `c_${guesserCalls}`, type: "function", function: { name: "make_guess", arguments: JSON.stringify({ guess: "Paris" }) } }
+              : { id: `c_${guesserCalls}`, type: "function", function: { name: "ask_question", arguments: JSON.stringify({ question: "Is it in Europe?" }) } };
+          return Response.json({
+            choices: [{ finish_reason: "tool_calls", message: { content: null, tool_calls: [toolCall] } }],
+            usage: { prompt_tokens: 100, completion_tokens: 20, cost: 0.005 },
+          });
+        }
+        // Answerer: succeed on first game, then hit Anthropic BYOK workspace spend limit on second game.
+        answererCalls++;
+        if (answererCalls === 1) {
+          return Response.json({
+            choices: [{ finish_reason: "stop", message: { content: "Yes\nParis is in Europe [L1]." } }],
+            usage: { prompt_tokens: 100, completion_tokens: 10, cost: 0.002 },
+          });
+        }
+        return Response.json(
+          {
+            error: {
+              message: "Provider returned error",
+              code: 400,
+              metadata: {
+                raw: JSON.stringify({
+                  type: "error",
+                  error: {
+                    type: "invalid_request_error",
+                    message: "You have reached your specified workspace API usage limits. You will regain access on 2027-01-01 at 00:00 UTC.",
+                  },
+                }),
+                provider_name: "Anthropic",
+                is_byok: true,
+              },
+            },
+          },
+          { status: 400 },
+        );
+      }) as unknown as typeof fetch;
+
+      const chat = new OpenRouterClient({ apiKey: "or-test-key", fetch: fetchFn, retries: 0 });
+      const logs: string[] = [];
+      const out = await runJobs({
+        run: "s4-test",
+        jobs,
+        budget: 10,
+        concurrency: 1,
+        chat,
+        jev: new TypeSafeJev("jev-key"),
+        answerer: "anthropic/claude-opus-5.5@low",
+        log: (m) => logs.push(m),
+        loadArticle: (t) => `${t.title} is a city.\n`,
+        resultPath: pathOf,
+      });
+
+      // First game succeeded and was saved; second game aborted on KeyError with no result file; jobs 3-5 never ran.
+      expect(out.results).toHaveLength(1);
+      expect(out.results[0]!.outcome).toBe("won");
+      expect(out.stoppedForBudget).toBe(false);
+      expect(out.keyError).toBeInstanceOf(KeyError);
+      expect(out.keyError?.problem).toBe("key_out_of_credit");
+      expect(out.spent).toBeCloseTo(0.005 * 3 + 0.002, 10);
+      expect(guesserCalls).toBe(3); // 2 turns on Paris + 1 turn on Tokyo; Cairo/Lima/Oslo never touched.
+      expect(answererCalls).toBe(2);
+
+      // Only Paris has a result file; Tokyo..Oslo are still pending for retry.
+      const remaining = pendingJobs("s4-test", jobs, pathOf);
+      expect(remaining.map((j) => j.target.id)).toEqual(["tokyo", "cairo", "lima", "oslo"]);
+      expect(existsSync(pathOf(targets[1]!, "s4-test", "openai-gpt-5.6-sol__tokyo__t1"))).toBe(false);
+
+      // Clear stop log names the failing model, provider, problem, and upstream reason.
+      const stopLog = logs.find((l) => l.includes("stopping run:"));
+      expect(stopLog).toBeDefined();
+      expect(stopLog).toContain("key_out_of_credit");
+      expect(stopLog).toContain("anthropic/claude-opus-5.5");
+      expect(stopLog).toContain("openrouter (Anthropic)");
+      expect(stopLog).toContain("workspace API usage limits");
+      expect(logs.some((l) => l.startsWith("crashed"))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("aborts concurrent in-flight games cleanly on guesser KeyError without writing bogus forfeits or errors", async () => {
+    const targets: StoredTarget[] = ["t1", "t2", "t3", "t4", "t5", "t6"].map((id) => ({
+      id,
+      title: id,
+      category: "place",
+      revid: 1,
+      redirects: [],
+      private: false,
+    }));
+    const jobs: Job[] = targets.map((target) => ({ target, guesser: "openai/gpt-5.6-sol", trial: 1 }));
+
+    let started = 0;
+    let abortedSignals = 0;
+    const chat: ChatClient = {
+      async chat(req: ChatRequest, signal?: AbortSignal): Promise<ChatResponse> {
+        started++;
+        const n = started;
+        if (n === 1) {
+          // Let sibling workers enter in-flight state, then fail with key_invalid.
+          await new Promise((r) => setTimeout(r, 15));
+          throw new KeyError("key_invalid", { model: req.model, provider: "openai", detail: "Incorrect API key provided" });
+        }
+        // In-flight sibling workers wait for abort signal.
+        return await new Promise<ChatResponse>((_resolve, reject) => {
+          const onAbort = () => {
+            abortedSignals++;
+            reject(signal?.reason ?? new DOMException("Aborted", "AbortError"));
+          };
+          if (signal?.aborted) onAbort();
+          else signal?.addEventListener("abort", onAbort, { once: true });
+        });
+      },
+    };
+
+    const saved: GameResult[] = [];
+    const logs: string[] = [];
+    const out = await runJobs({
+      run: "conc-test",
+      jobs,
+      budget: 10,
+      concurrency: 3,
+      chat,
+      jev: new TypeSafeJev("jev-key"),
+      log: (m) => logs.push(m),
+      loadArticle: () => "Some article.\n",
+      resultPath: () => "/nonexistent/conc.json",
+      writeJson: (_path, data) => saved.push(data as GameResult),
+    });
+
+    expect(out.results).toHaveLength(0);
+    expect(saved).toHaveLength(0);
+    expect(out.keyError).toBeInstanceOf(KeyError);
+    expect(out.keyError?.problem).toBe("key_invalid");
+    // Only the 3 initial concurrent slots ever called chat; jobs 4-6 were never started.
+    expect(started).toBe(3);
+    expect(abortedSignals).toBe(2);
+    expect(logs.filter((l) => l.includes("stopping run:"))).toHaveLength(1);
+    expect(logs[0]).toContain("openai/gpt-5.6-sol");
+    expect(logs[0]).toContain("openai");
+    expect(logs[0]).toContain("Incorrect API key provided");
+    expect(logs.some((l) => l.startsWith("crashed"))).toBe(false);
+  });
+
+  it("logs the keyError stop reason in runBench summary", async () => {
+    const target: StoredTarget = { id: "paris", title: "Paris", category: "place", revid: 1, redirects: [], private: false };
+    const logs: string[] = [];
+    const res = await runBench(
+      { run: "pilot", guessers: "openai/gpt-5.6-sol", targets: "paris", trials: 1, budget: 5, concurrency: 1 },
+      {
+        loadTargets: () => [target],
+        env: { OPENROUTER_API_KEY: "or-key", JEV_API_KEY: "jev-key" },
+        factories: makeFactories().factories,
+        jev: new TypeSafeJev("jev-key"),
+        log: (m) => logs.push(m),
+        runJobs: async () => ({
+          spent: 0.01,
+          results: [],
+          stoppedForBudget: false,
+          keyError: new KeyError("key_out_of_credit", { model: "anthropic/claude-opus-5.5", provider: "openrouter (Anthropic)" }),
+        }),
+      },
+    );
+    expect(res.keyError?.problem).toBe("key_out_of_credit");
+    expect(logs.at(-1)).toContain("(stopped: key_out_of_credit)");
   });
 });

@@ -219,7 +219,12 @@ export async function runBench(
         }
       : {}),
   });
-  log(`\nspent $${r.spent.toFixed(2)} on ${r.results.length} games${r.stoppedForBudget ? " (stopped: budget reached)" : ""}`);
+  const stopNote = r.keyError
+    ? ` (stopped: ${r.keyError.problem})`
+    : r.stoppedForBudget
+      ? " (stopped: budget reached)"
+      : "";
+  log(`\nspent $${r.spent.toFixed(2)} on ${r.results.length} games${stopNote}`);
   return r;
 }
 
@@ -371,9 +376,9 @@ async function main(argv = process.argv.slice(2)) {
         stratify: values.stratify !== undefined ? Number(values.stratify) : undefined,
       });
       break;
-    case "run":
+    case "run": {
       if (!values.budget) fail("--budget is required");
-      await runBench({
+      const r = await runBench({
         run: values.run!,
         guessers: values.guessers,
         targets: values.targets,
@@ -388,7 +393,9 @@ async function main(argv = process.argv.slice(2)) {
         revealCategory: !values["no-reveal-category"],
         maxTurns: values["max-turns"] !== undefined ? Number(values["max-turns"]) : undefined,
       });
+      if (r.keyError) process.exitCode = 1;
       break;
+    }
     case "compare": {
       if (!values.base || !values.alt) fail("--base and --alt are required");
       const altStore = values["alt-suite"] ? resolveBenchStore({ suite: values["alt-suite"] }) : store;

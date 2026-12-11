@@ -4,12 +4,12 @@ import {
   type ChatResponse,
   InfraError,
   KeyError,
-  type KeyProblem,
   type Message,
   ModelError,
   type RetryInfo,
   type RetryOptions,
   type ToolCall,
+  classifyKeyProblem,
   retryAfterMs,
   runWithRetries,
   withPatience,
@@ -53,15 +53,6 @@ function parseToolInput(raw: string): Record<string, unknown> {
   } catch {
     return {};
   }
-}
-
-function keyProblem(status: number, message: string, errorType = ""): KeyProblem | null {
-  if (status === 401 || errorType === "authentication_error") return "key_invalid";
-  if (status === 402) return "key_out_of_credit";
-  if ((status === 400 || status === 403) && /credit balance|insufficient credits?|out of credits?|billing/i.test(message)) {
-    return "key_out_of_credit";
-  }
-  return null;
 }
 
 export function toUsage(u: any, pricing: ModelPricing): Usage {
@@ -228,15 +219,6 @@ export class AnthropicClient implements ChatClient {
           return { ok: false, status: "network", body: (e as Error).message };
         }
 
-        if (res.status === 429 || res.status === 529 || res.status >= 500) {
-          return {
-            ok: false,
-            status: String(res.status),
-            body: text,
-            retryAfterMs: retryAfterMs(res.headers.get("Retry-After"), now()),
-          };
-        }
-
         let parsed: any = null;
         let validJson = false;
         try {
@@ -247,8 +229,26 @@ export class AnthropicClient implements ChatClient {
         if (!res.ok || parsed?.type === "error") {
           const errType = String(parsed?.error?.type ?? "");
           const errMessage = String(parsed?.error?.message ?? "");
-          const problem = keyProblem(res.status, errMessage, errType);
-          if (problem) throw new KeyError(problem);
+          const detailText = errMessage || (!validJson ? text : "");
+          const problem = classifyKeyProblem(res.ok ? 0 : res.status, {
+            codes: errType ? [errType] : [],
+            texts: detailText ? [detailText] : [],
+          });
+          if (problem) {
+            throw new KeyError(problem, {
+              model: req.model,
+              provider: "anthropic",
+              detail: detailText ? scrub(detailText).slice(0, 300) : undefined,
+            });
+          }
+          if (res.status === 429 || res.status === 529 || res.status >= 500) {
+            return {
+              ok: false,
+              status: String(res.status),
+              body: text,
+              retryAfterMs: retryAfterMs(res.headers.get("Retry-After"), now()),
+            };
+          }
           if (errType === "rate_limit_error" || errType === "overloaded_error" || errType === "api_error") {
             return {
               ok: false,

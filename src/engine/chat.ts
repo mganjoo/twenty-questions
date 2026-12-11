@@ -59,13 +59,92 @@ export interface ChatClient {
 export class ModelError extends Error {}
 export class InfraError extends Error {}
 
-// The API key stopped working: revoked or expired (401), or out of credit (402).
+// The API key stopped working: revoked or expired (401), or out of credit (402, or
+// provider 400/403/429 billing/credit/usage-limit errors).
 // A game on a player's key pauses on this instead of ending.
 export type KeyProblem = "key_invalid" | "key_out_of_credit";
+export interface KeyErrorInfo {
+  model?: string;
+  provider?: string;
+  detail?: string;
+}
 export class KeyError extends InfraError {
-  constructor(readonly problem: KeyProblem) {
-    super(problem === "key_invalid" ? "API key is invalid or expired" : "API key is out of credit");
+  readonly model?: string;
+  readonly provider?: string;
+  readonly detail?: string;
+
+  constructor(
+    readonly problem: KeyProblem,
+    info?: KeyErrorInfo,
+  ) {
+    const base = problem === "key_invalid" ? "API key is invalid or expired" : "API key is out of credit";
+    super(info?.detail ? `${base}: ${info.detail}` : base);
+    this.model = info?.model;
+    this.provider = info?.provider;
+    this.detail = info?.detail;
   }
+}
+
+const AUTH_ERROR_CODES = new Set([
+  "authentication_error",
+  "invalid_api_key",
+  "UNAUTHENTICATED",
+  "API_KEY_INVALID",
+  "API_KEY_EXPIRED",
+]);
+
+const CREDIT_ERROR_CODES = new Set([
+  "insufficient_quota",
+  "billing_error",
+  "billing_hard_limit_reached",
+  "billing_not_active",
+  "account_deactivated",
+  "BILLING_DISABLED",
+  "ACCOUNT_STATE_INVALID",
+  "CONSUMER_SUSPENDED",
+]);
+
+const RATE_LIMIT_ERROR_CODES = new Set([
+  "rate_limit_exceeded",
+  "rate_limit_error",
+  "RATE_LIMIT_EXCEEDED",
+]);
+
+const KEY_INVALID_RE =
+  /API_KEY_INVALID|invalid x-api-key|incorrect api key|invalid api key|api[ _-]?key.*(?:not valid|invalid|expired|missing)/i;
+
+// Narrow credit/billing/spend-limit phrases safe even on HTTP 429 (never bare
+// "billing", "quota", or "usage", which appear in transient rate-limit text).
+const KEY_CREDIT_429_RE =
+  /BILLING_DISABLED|billing_(?:hard_limit_reached|not_active|error)|billing (?:hard )?limit|billing (?:is )?(?:not active|not enabled|disabled)|credit balance|insufficient[ _-]credits?|(?:out of|no) credits?|insufficient[ _-]quota|spend(?:ing)? limit|workspace api usage limits?|key limit|payment required/i;
+
+// Broader credit/billing phrases allowed only on non-retryable 400/403 errors.
+const KEY_CREDIT_4XX_RE =
+  /exceeded (?:your )?(?:current )?quota|quota.*disabled|\bbilling\b|usage limits?/i;
+
+// Classifies provider auth, billing, credit, and workspace usage-limit errors
+// across direct clients and OpenRouter (which may forward upstream errors as 400/403/429).
+// On 429 (and unknown status 0), only explicit credit/auth codes or narrow credit phrases
+// classify as KeyError so transient rate-limit text mentioning billing/quota still retries.
+export function classifyKeyProblem(
+  status: number,
+  info: { codes?: readonly string[]; texts?: readonly string[] } = {},
+): KeyProblem | null {
+  if (status === 401) return "key_invalid";
+  if (status === 402) return "key_out_of_credit";
+  const codes = info.codes ?? [];
+  const texts = info.texts ?? [];
+  if (codes.some((c) => AUTH_ERROR_CODES.has(c))) return "key_invalid";
+  if (codes.some((c) => CREDIT_ERROR_CODES.has(c))) return "key_out_of_credit";
+  if (codes.some((c) => RATE_LIMIT_ERROR_CODES.has(c))) return null;
+  if (status === 400 || status === 403 || status === 429 || !status) {
+    if (texts.some((t) => KEY_INVALID_RE.test(t))) return "key_invalid";
+    if (texts.some((t) => KEY_CREDIT_429_RE.test(t))) return "key_out_of_credit";
+    if ((status === 400 || status === 403) && texts.some((t) => KEY_CREDIT_4XX_RE.test(t))) {
+      return "key_out_of_credit";
+    }
+  }
+  return null;
 }
 
 // Transient failures went on for longer than the client's patience. A live game

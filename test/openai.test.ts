@@ -194,6 +194,26 @@ describe("OpenAIClient", () => {
     expect(auto.bodies().map((b) => b.service_tier)).toEqual(["flex", "auto", "auto"]);
   });
 
+  it("retries 429 rate_limit_exceeded even when the message mentions billing or usage limits", async () => {
+    const rate429 = () =>
+      fail(429, {
+        code: "rate_limit_exceeded",
+        type: "requests",
+        message: "Rate limit reached for model. Please check your plan and billing details or usage limits.",
+      });
+    const { fn, sent } = fakeFetch([rate429(), rate429(), rate429()]);
+    const err = await client(fn).chat({ ...req, tier: "standard" }).catch((e) => e);
+    expect(err).toBeInstanceOf(InfraError);
+    expect(err).not.toBeInstanceOf(KeyError);
+    expect(sent).toHaveLength(3);
+
+    const noCode429 = () => fail(429, { message: "Rate limit reached; check your plan and billing details." });
+    const noCode = fakeFetch([noCode429(), ok(response({ service_tier: "default" }))]);
+    const res = await client(noCode.fn).chat({ ...req, tier: "standard" });
+    expect(res.message.content).toBe("Is it alive?");
+    expect(noCode.sent).toHaveLength(2);
+  });
+
   it("gives up with InfraError after its retries", async () => {
     const { fn, sent } = fakeFetch([fail(500), fail(500), fail(500)]);
     await expect(client(fn).chat(req)).rejects.toBeInstanceOf(InfraError);
@@ -205,12 +225,18 @@ describe("OpenAIClient", () => {
       [fail(401), "key_invalid"],
       [fail(402), "key_out_of_credit"],
       [fail(429, { message: "You exceeded your current quota", type: "insufficient_quota", code: "insufficient_quota" }), "key_out_of_credit"],
+      [fail(400, { message: "Billing hard limit has been reached", type: "billing_not_active", code: "billing_hard_limit_reached" }), "key_out_of_credit"],
+      [fail(403, { message: "You exceeded your current quota, please check your plan and billing details." }), "key_out_of_credit"],
+      [fail(400, { message: "Monthly spend limit reached for project." }), "key_out_of_credit"],
+      [ok({ status: "failed", error: { code: "billing_hard_limit_reached", message: "Billing hard limit reached" } }), "key_out_of_credit"],
     ];
     for (const [res, problem] of cases) {
       const { fn, sent } = fakeFetch([res]);
       const err = await client(fn).chat(req).catch((e) => e);
       expect(err).toBeInstanceOf(KeyError);
       expect(err.problem).toBe(problem);
+      expect(err.model).toBe(MODEL);
+      expect(err.provider).toBe("openai");
       expect(sent).toHaveLength(1);
     }
   });

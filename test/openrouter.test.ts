@@ -301,6 +301,191 @@ describe("a key that stops working", () => {
     expect(await problem(200, { error: { code: 402, message: "Insufficient credits" } })).toBe("key_out_of_credit");
     expect(await problem(403, { error: { code: 403, message: "Input flagged by moderation", metadata: { flagged_input: "what's the key limit?" } } })).toBe("other: ModelError");
   });
+
+  it("maps upstream billing/usage-limit errors in metadata.raw or message (400/403/429/200) to KeyError without retrying", async () => {
+    const anthropicLimit = {
+      error: {
+        message: "Provider returned error",
+        code: 400,
+        metadata: {
+          raw: JSON.stringify({
+            type: "error",
+            error: {
+              type: "invalid_request_error",
+              message: "You have reached your specified workspace API usage limits. You will regain access on 2027-01-01 at 00:00 UTC.",
+            },
+          }),
+          provider_name: "Anthropic",
+          is_byok: true,
+        },
+      },
+    };
+
+    // Exact BYOK Anthropic HTTP 400 payload throws KeyError("key_out_of_credit") with provider/model/detail.
+    const byok = fakeFetch([Response.json(anthropicLimit, { status: 400 })]);
+    const err = await new OpenRouterClient({ apiKey: "sk-or-test", fetch: byok.fn, retries: 2 })
+      .chat({ model: "anthropic/claude-opus-5.5", messages: [{ role: "user", content: "hi" }] })
+      .catch((e) => e);
+    expect(err).toBeInstanceOf(KeyError);
+    expect(err.problem).toBe("key_out_of_credit");
+    expect(err.model).toBe("anthropic/claude-opus-5.5");
+    expect(err.provider).toBe("openrouter (Anthropic)");
+    expect(err.message).toContain("workspace API usage limits");
+    expect(byok.sent).toHaveLength(1);
+
+    // Same payload inside HTTP 200 error envelope also throws KeyError.
+    expect(await problem(200, anthropicLimit)).toBe("key_out_of_credit");
+
+    // Credit balance / spend limit / OpenAI insufficient_quota on 400, 403, and 429.
+    expect(
+      await problem(400, {
+        error: {
+          code: 400,
+          message: "Provider returned error",
+          metadata: {
+            raw: JSON.stringify({
+              type: "error",
+              error: { type: "invalid_request_error", message: "Your credit balance is too low to access the Anthropic API." },
+            }),
+            provider_name: "Anthropic",
+          },
+        },
+      }),
+    ).toBe("key_out_of_credit");
+    expect(await problem(400, { error: { code: 400, message: "Your credit balance is too low" } })).toBe("key_out_of_credit");
+    expect(await problem(403, { error: { code: 403, message: "Monthly spend limit reached for workspace" } })).toBe("key_out_of_credit");
+
+    const oaiQuota = fakeFetch([
+      Response.json(
+        {
+          error: {
+            code: 429,
+            message: "Provider returned error",
+            metadata: {
+              raw: JSON.stringify({
+                error: {
+                  message: "You exceeded your current quota, please check your plan and billing details.",
+                  type: "insufficient_quota",
+                  code: "insufficient_quota",
+                },
+              }),
+              provider_name: "OpenAI",
+            },
+          },
+        },
+        { status: 429 },
+      ),
+    ]);
+    const oaiErr = await client(oaiQuota.fn).chat(req).catch((e) => e);
+    expect(oaiErr).toBeInstanceOf(KeyError);
+    expect(oaiErr.problem).toBe("key_out_of_credit");
+    expect(oaiErr.provider).toBe("openrouter (OpenAI)");
+    expect(oaiQuota.sent).toHaveLength(1);
+
+    // Upstream auth error in metadata.raw maps to key_invalid.
+    expect(
+      await problem(400, {
+        error: {
+          code: 400,
+          message: "Provider returned error",
+          metadata: {
+            raw: JSON.stringify({
+              error: {
+                code: 400,
+                status: "INVALID_ARGUMENT",
+                message: "API key not valid. Please pass a valid API key.",
+                details: [{ reason: "API_KEY_INVALID" }],
+              },
+            }),
+            provider_name: "Google",
+          },
+        },
+      }),
+    ).toBe("key_invalid");
+
+    // Non-billing upstream 400 inside metadata.raw remains ModelError.
+    expect(
+      await problem(400, {
+        error: {
+          code: 400,
+          message: "Provider returned error",
+          metadata: {
+            raw: JSON.stringify({
+              type: "error",
+              error: { type: "invalid_request_error", message: "messages: roles must alternate" },
+            }),
+            provider_name: "Anthropic",
+          },
+        },
+      }),
+    ).toBe("other: ModelError");
+
+    // Key is scrubbed even if echoed in a billing/auth error detail.
+    const echoed = fakeFetch([
+      Response.json({ error: { code: 400, message: "Credit balance too low for key sk-secret" } }, { status: 400 }),
+    ]);
+    const scrubbedErr = await new OpenRouterClient({ apiKey: "sk-secret", fetch: echoed.fn, retries: 0 }).chat(req).catch((e) => e);
+    expect(scrubbedErr).toBeInstanceOf(KeyError);
+    expect(scrubbedErr.message).not.toContain("sk-secret");
+    expect(scrubbedErr.message).toContain("[key]");
+  });
+
+  it("retries 429 with rate-limit raw payloads mentioning billing or quota instead of throwing KeyError", async () => {
+    const googleRateLimit = () =>
+      Response.json(
+        {
+          error: {
+            code: 429,
+            message: "Provider returned error",
+            metadata: {
+              raw: JSON.stringify({
+                error: {
+                  code: 429,
+                  status: "RESOURCE_EXHAUSTED",
+                  message: "You exceeded your current quota, please check your plan and billing details.",
+                },
+              }),
+              provider_name: "Google",
+            },
+          },
+        },
+        { status: 429 },
+      );
+
+    const gFetch = fakeFetch([googleRateLimit(), googleRateLimit(), googleRateLimit()]);
+    const gClient = new OpenRouterClient({ apiKey: "sk-or-test", fetch: gFetch.fn, retries: 2, sleep: async () => {} });
+    const gErr = await gClient.chat({ ...googleReq, tier: "standard" }).catch((e) => e);
+    expect(gErr).toBeInstanceOf(InfraError);
+    expect(gErr).not.toBeInstanceOf(KeyError);
+    expect(gFetch.sent).toHaveLength(3);
+
+    const openaiRateLimit = () =>
+      Response.json(
+        {
+          error: {
+            code: 429,
+            message: "Provider returned error",
+            metadata: {
+              raw: JSON.stringify({
+                error: {
+                  code: "rate_limit_exceeded",
+                  type: "requests",
+                  message: "Rate limit reached; please check your plan and billing details or usage limits.",
+                },
+              }),
+              provider_name: "OpenAI",
+            },
+          },
+        },
+        { status: 429 },
+      );
+
+    const oFetch = fakeFetch([openaiRateLimit(), ok(completion)]);
+    const oClient = new OpenRouterClient({ apiKey: "sk-or-test", fetch: oFetch.fn, retries: 2, sleep: async () => {} });
+    const res = await oClient.chat({ ...req, tier: "standard" });
+    expect(res.message.content).toBe("Yes");
+    expect(oFetch.sent).toHaveLength(2);
+  });
 });
 
 describe("buildBody", () => {

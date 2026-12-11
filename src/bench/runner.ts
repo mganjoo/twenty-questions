@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { LlmAnswerer } from "../engine/answerer";
-import type { ChatClient, ReasoningEffort } from "../engine/chat";
+import { type ChatClient, KeyError, type ReasoningEffort } from "../engine/chat";
 import { play } from "../engine/game";
 import { LlmGuesser } from "../engine/guesser";
 import type { JevClient } from "../engine/jev";
@@ -80,7 +80,12 @@ function assertRunConsistency(
   }
 }
 
-export async function runJobs(o: RunOptions): Promise<{ spent: number; results: GameResult[]; stoppedForBudget: boolean }> {
+export async function runJobs(o: RunOptions): Promise<{
+  spent: number;
+  results: GameResult[];
+  stoppedForBudget: boolean;
+  keyError?: KeyError;
+}> {
   const maxTurns = o.maxTurns ?? MAX_TURNS;
   if (!Number.isInteger(maxTurns) || maxTurns < 1) {
     throw new Error(`--max-turns needs a positive integer, got ${maxTurns}`);
@@ -95,6 +100,7 @@ export async function runJobs(o: RunOptions): Promise<{ spent: number; results: 
   const results: GameResult[] = [];
   let spent = 0;
   let stoppedForBudget = false;
+  let keyError: KeyError | undefined;
   const abort = new AbortController();
   const answererSpec = parseGuesserSpec(o.answerer ?? ANSWERER);
   const answererModel = answererSpec.model;
@@ -108,9 +114,17 @@ export async function runJobs(o: RunOptions): Promise<{ spent: number; results: 
   async function one(job: Job) {
     const id = gameId(job.guesser, job.target.id, job.trial, job.effort);
     const article = load(job.target);
-    const guesser = new LlmGuesser(o.chat, job.guesser, abort.signal, job.effort, maxTurns);
+    let activeModel = job.guesser;
+    const chat: ChatClient = {
+      chat: (req, signal, onRetry) => {
+        if (signal?.aborted) return Promise.reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+        activeModel = req.model;
+        return o.chat.chat(req, signal, onRetry);
+      },
+    };
+    const guesser = new LlmGuesser(chat, job.guesser, abort.signal, job.effort, maxTurns);
     const answerer = new LlmAnswerer(
-      o.chat,
+      chat,
       answererModel,
       job.target,
       article,
@@ -119,21 +133,41 @@ export async function runJobs(o: RunOptions): Promise<{ spent: number; results: 
       answererEffort !== undefined ? { effort: answererEffort } : undefined,
     );
     const judge = new JevJudge(o.jev, job.target, firstParagraph(article));
-    const result = await play({
-      id,
-      target: job.target,
-      guesser,
-      answerer,
-      judge,
-      guesserModel: job.guesser,
-      guesserEffort: job.effort,
-      answererModel: answererLabel,
-      revealCategory,
-      maxTurns,
-      usage: () => ({ guesser: guesser.usage, answerer: answerer.usage, judge: judge.usage }),
-    });
+    let result: GameResult;
+    try {
+      result = await play({
+        id,
+        target: job.target,
+        guesser,
+        answerer,
+        judge,
+        guesserModel: job.guesser,
+        guesserEffort: job.effort,
+        answererModel: answererLabel,
+        revealCategory,
+        maxTurns,
+        usage: () => ({ guesser: guesser.usage, answerer: answerer.usage, judge: judge.usage }),
+        pauseOn: (e) => e instanceof KeyError || (keyError !== undefined && abort.signal.aborted),
+      });
+    } catch (e) {
+      spent += guesser.usage.cost + answerer.usage.cost + judge.usage.cost;
+      if (e instanceof KeyError) {
+        if (!keyError) {
+          keyError = e;
+          const model = e.model ?? activeModel;
+          const provider = e.provider ? ` [${e.provider}]` : "";
+          log(`stopping run: ${e.problem} on ${model}${provider} — ${e.message}`);
+          abort.abort(e);
+        }
+        return;
+      }
+      if (keyError && abort.signal.aborted) return;
+      throw e;
+    }
     spent += gameCost(result);
     if (spent > o.budget * 1.15) abort.abort();
+    // Never write a forfeit/error caused while winding down after a KeyError abort.
+    if (keyError && (result.outcome === "error" || result.outcome === "forfeit")) return;
     save(pathOf(job.target, o.run, id), result);
     results.push(result);
     const outcome = result.outcome === "forfeit" ? `forfeit (${result.forfeitBy})` : result.outcome;
@@ -142,6 +176,7 @@ export async function runJobs(o: RunOptions): Promise<{ spent: number; results: 
 
   const workers = Array.from({ length: o.concurrency }, async () => {
     for (;;) {
+      if (keyError) return;
       if (spent >= o.budget) {
         stoppedForBudget = queue.length > 0;
         return;
@@ -156,5 +191,5 @@ export async function runJobs(o: RunOptions): Promise<{ spent: number; results: 
     }
   });
   await Promise.all(workers);
-  return { spent, results, stoppedForBudget };
+  return { spent, results, stoppedForBudget, ...(keyError ? { keyError } : {}) };
 }

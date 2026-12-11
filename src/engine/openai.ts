@@ -10,6 +10,7 @@ import {
   type RetryInfo,
   type RetryOptions,
   type ToolCall,
+  classifyKeyProblem,
   retryAfterMs,
   runWithRetries,
   withPatience,
@@ -138,12 +139,12 @@ function toResponse(data: any, spec: DirectSpec): ChatResponse {
   };
 }
 
-const errorOf = (text: string): { code: string; type: string; message: string } => {
+const errorOf = (text: string): { code: string; type: string; message: string; validJson: boolean } => {
   try {
     const e = JSON.parse(text)?.error ?? {};
-    return { code: String(e.code ?? ""), type: String(e.type ?? ""), message: String(e.message ?? "") };
+    return { code: String(e.code ?? ""), type: String(e.type ?? ""), message: String(e.message ?? ""), validJson: true };
   } catch {
-    return { code: "", type: "", message: "" };
+    return { code: "", type: "", message: "", validJson: false };
   }
 };
 
@@ -182,23 +183,33 @@ export class OpenAIClient implements ChatClient {
           return { ok: false, status: "network", body: (e as Error).message };
         }
 
-        const err = res.ok ? null : errorOf(text);
-        if (res.status === 401) throw new KeyError("key_invalid");
-        if (res.status === 402 || err?.code === "insufficient_quota" || err?.type === "insufficient_quota") {
-          throw new KeyError("key_out_of_credit");
+        if (!res.ok) {
+          const err = errorOf(text);
+          const detailText = err.message || (!err.validJson ? text : "");
+          const problem = classifyKeyProblem(res.status, {
+            codes: [err.code, err.type].filter(Boolean),
+            texts: detailText ? [detailText] : [],
+          });
+          if (problem) {
+            throw new KeyError(problem, {
+              model: req.model,
+              provider: "openai",
+              detail: detailText ? scrub(detailText).slice(0, 300) : undefined,
+            });
+          }
+          if (res.status === 429 || res.status >= 500) {
+            const immediate = res.status === 429 && tier === "flex";
+            if (immediate) tier = "auto";
+            return {
+              ok: false,
+              status: String(res.status),
+              body: text,
+              retryAfterMs: retryAfterMs(res.headers.get("Retry-After"), now()),
+              immediate,
+            };
+          }
+          throw new ModelError(scrub(`${res.status}: ${text.slice(0, 500)}`));
         }
-        if (res.status === 429 || res.status >= 500) {
-          const immediate = res.status === 429 && tier === "flex";
-          if (immediate) tier = "auto";
-          return {
-            ok: false,
-            status: String(res.status),
-            body: text,
-            retryAfterMs: retryAfterMs(res.headers.get("Retry-After"), now()),
-            immediate,
-          };
-        }
-        if (!res.ok) throw new ModelError(scrub(`${res.status}: ${text.slice(0, 500)}`));
 
         let data: any;
         try {
@@ -209,9 +220,20 @@ export class OpenAIClient implements ChatClient {
         if (data.status === "failed") {
           const e = data.error ?? {};
           const code = String(e.code ?? "");
-          if (code === "insufficient_quota") throw new KeyError("key_out_of_credit");
-          const status = `response failed ${code}`;
+          const type = String(e.type ?? "");
           const body = String(e.message ?? "");
+          const problem = classifyKeyProblem(0, {
+            codes: [code, type].filter(Boolean),
+            texts: body ? [body] : [],
+          });
+          if (problem) {
+            throw new KeyError(problem, {
+              model: req.model,
+              provider: "openai",
+              detail: body ? scrub(body).slice(0, 300) : undefined,
+            });
+          }
+          const status = `response failed ${code}`;
           if (code === "server_error" || code === "rate_limit_exceeded") return { ok: false, status, body };
           throw new ModelError(`${status}: ${scrub(body).slice(0, 300)}`);
         }

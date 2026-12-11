@@ -536,6 +536,28 @@ describe("GoogleClient errors, retries, safety refusals, and key scrubbing", () 
     expect(err.attempts[0]).toEqual({ status: "503", body: "unavailable" });
   });
 
+  it("retries Google 429 RESOURCE_EXHAUSTED quota/billing-details text and throws InfraError when exhausted", async () => {
+    const quota429 = () =>
+      Response.json(
+        {
+          error: {
+            code: 429,
+            status: "RESOURCE_EXHAUSTED",
+            message: "You exceeded your current quota, please check your plan and billing details.",
+          },
+        },
+        { status: 429 },
+      );
+
+    const { fn, sent } = fakeFetch([quota429(), quota429(), quota429()]);
+    const { client, waits } = fastClient(fn, { retries: 2 });
+    const err = await client.chat(req).catch((e) => e);
+    expect(err).toBeInstanceOf(InfraError);
+    expect(err).not.toBeInstanceOf(KeyError);
+    expect(sent).toHaveLength(3);
+    expect(waits).toEqual([2000, 4000]);
+  });
+
   it("throws InfraError when fixed retries are exhausted", async () => {
     const { fn } = fakeFetch([0, 1, 2].map(() => new Response("internal", { status: 500 })));
     const { client } = fastClient(fn, { retries: 2 });
@@ -579,6 +601,25 @@ describe("GoogleClient errors, retries, safety refusals, and key scrubbing", () 
         error: {
           code: 403,
           status: "PERMISSION_DENIED",
+          message: "Cloud Billing is not enabled for this project.",
+          details: [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: "BILLING_DISABLED" }],
+        },
+      }),
+    ).toBe("key_out_of_credit");
+    expect(
+      await check(400, {
+        error: {
+          code: 400,
+          status: "INVALID_ARGUMENT",
+          message: "Project has reached its monthly spend limit.",
+        },
+      }),
+    ).toBe("key_out_of_credit");
+    expect(
+      await check(429, {
+        error: {
+          code: 429,
+          status: "RESOURCE_EXHAUSTED",
           message: "Cloud Billing is not enabled for this project.",
           details: [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: "BILLING_DISABLED" }],
         },

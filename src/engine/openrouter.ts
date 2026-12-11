@@ -13,6 +13,7 @@ import {
   type Tool,
   type ToolCall,
   UnavailableError,
+  classifyKeyProblem,
   retryAfterMs,
   runWithRetries,
   withPatience,
@@ -38,9 +39,75 @@ export {
   retryAfterMs,
 };
 
-// OpenRouter may answer a key that hit its own limit with 403 "Key limit exceeded".
-const keyProblem = (code: number, text = ""): KeyProblem | null =>
-  code === 401 ? "key_invalid" : code === 402 || (code === 403 && /key limit/i.test(text)) ? "key_out_of_credit" : null;
+interface OpenRouterErrorInfo {
+  provider?: string;
+  detail: string;
+  codes: string[];
+  texts: string[];
+}
+
+// Extract message, upstream provider, error codes, and nested `metadata.raw`
+// payloads (which carry BYOK/upstream Anthropic/OpenAI/Google error JSON)
+// without scanning unrelated metadata fields like `flagged_input`.
+function extractOpenRouterError(err: any): OpenRouterErrorInfo {
+  const topMessage = typeof err?.message === "string" ? err.message : "";
+  const provider =
+    typeof err?.metadata?.provider_name === "string" && err.metadata.provider_name
+      ? err.metadata.provider_name
+      : undefined;
+  const codes: string[] = [];
+  const texts: string[] = [];
+  if (topMessage) texts.push(topMessage);
+  if (typeof err?.type === "string" && err.type) codes.push(err.type);
+
+  let rawMessage = "";
+  const raw = err?.metadata?.raw;
+  if (raw !== undefined && raw !== null) {
+    let parsedRaw: any = null;
+    if (typeof raw === "string") {
+      try {
+        parsedRaw = JSON.parse(raw);
+      } catch {
+        rawMessage = raw;
+        if (raw) texts.push(raw);
+      }
+    } else if (typeof raw === "object") {
+      parsedRaw = raw;
+    }
+    if (parsedRaw && typeof parsedRaw === "object") {
+      const inner = parsedRaw.error && typeof parsedRaw.error === "object" ? parsedRaw.error : parsedRaw;
+      for (const v of [inner.type, inner.code, inner.status]) {
+        if (typeof v === "string" && v) codes.push(v);
+      }
+      if (Array.isArray(inner.details)) {
+        for (const d of inner.details) {
+          if (d && typeof d === "object" && typeof d.reason === "string" && d.reason) {
+            codes.push(d.reason);
+          }
+        }
+      }
+      const msg =
+        typeof inner.message === "string" && inner.message
+          ? inner.message
+          : typeof inner.detail === "string" && inner.detail
+            ? inner.detail
+            : typeof parsedRaw.error === "string" && parsedRaw.error
+              ? parsedRaw.error
+              : typeof parsedRaw.message === "string" && parsedRaw.message
+                ? parsedRaw.message
+                : "";
+      if (msg) {
+        rawMessage = msg;
+        texts.push(msg);
+      }
+    } else if (typeof raw === "string" && parsedRaw !== null) {
+      rawMessage = String(parsedRaw);
+      if (rawMessage) texts.push(rawMessage);
+    }
+  }
+
+  return { provider, detail: rawMessage || topMessage, codes, texts };
+}
 
 interface Options extends RetryOptions {
   baseUrl?: string;
@@ -171,30 +238,51 @@ export class OpenRouterClient implements ChatClient {
           return { ok: false, status: "network", body: (e as Error).message };
         }
 
-        if (res.status === 429 || res.status >= 500) {
-          const immediate = res.status === 429 && dropFlex();
-          return {
-            ok: false,
-            status: String(res.status),
-            body: text,
-            retryAfterMs: retryAfterMs(res.headers.get("Retry-After"), now()),
-            immediate,
-          };
+        let parsed: any = null;
+        let validJson = false;
+        try {
+          parsed = JSON.parse(text);
+          validJson = true;
+        } catch {}
+
+        if (!res.ok) {
+          const errInfo = parsed?.error
+            ? extractOpenRouterError(parsed.error)
+            : !validJson && text
+              ? { detail: text, codes: [], texts: [text] }
+              : undefined;
+          const problem = classifyKeyProblem(res.status, errInfo);
+          if (problem) {
+            const providerLabel = errInfo?.provider ? `openrouter (${errInfo.provider})` : "openrouter";
+            const detail = errInfo?.detail ? scrub(errInfo.detail).slice(0, 300) : undefined;
+            throw new KeyError(problem, { model: req.model, provider: providerLabel, detail });
+          }
+          if (res.status === 429 || res.status >= 500) {
+            const immediate = res.status === 429 && dropFlex();
+            return {
+              ok: false,
+              status: String(res.status),
+              body: text,
+              retryAfterMs: retryAfterMs(res.headers.get("Retry-After"), now()),
+              immediate,
+            };
+          }
+          throw new ModelError(scrub(`${res.status}: ${text.slice(0, 500)}`));
         }
 
-        let message = "";
-        try {
-          message = String(JSON.parse(text)?.error?.message ?? "");
-        } catch {}
-        const problem = keyProblem(res.status, message);
-        if (problem) throw new KeyError(problem);
-        if (!res.ok) throw new ModelError(scrub(`${res.status}: ${text.slice(0, 500)}`));
-
-        const data = JSON.parse(text);
+        if (!validJson) {
+          return { ok: false, status: "invalid json", body: text };
+        }
+        const data = parsed;
         if (data.error) {
           const code = Number(data.error.code);
-          const problem = keyProblem(code, String(data.error.message ?? ""));
-          if (problem) throw new KeyError(problem);
+          const errInfo = extractOpenRouterError(data.error);
+          const problem = classifyKeyProblem(Number.isFinite(code) ? code : 0, errInfo);
+          if (problem) {
+            const providerLabel = errInfo.provider ? `openrouter (${errInfo.provider})` : "openrouter";
+            const detail = errInfo.detail ? scrub(errInfo.detail).slice(0, 300) : undefined;
+            throw new KeyError(problem, { model: req.model, provider: providerLabel, detail });
+          }
           const status = `provider error ${data.error.code}`;
           const body = String(data.error.message);
           if (code === 429 || code >= 500 || !code) {
