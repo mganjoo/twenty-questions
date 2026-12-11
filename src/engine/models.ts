@@ -112,7 +112,7 @@ export const BENCH_MODEL_NAMES: Record<string, string> = {
   "deepseek/deepseek-v4.1-flash-1017": "DeepSeek V4.1 Flash",
 };
 
-// Standard (non-flex) list prices (USD per 1M tokens), verified 2026-12-03 from
+// Standard (non-flex) list prices (USD per 1M tokens), verified 2026-12-10 from
 // OpenRouter's model catalog, used to normalize leaderboard cost comparisons across
 // flex-discounted and standard-only models.
 export const STANDARD_PRICING: Record<string, ModelPricing> = {
@@ -132,7 +132,7 @@ export const STANDARD_PRICING: Record<string, ModelPricing> = {
   "meta/muse-ember": { inputPerM: 0.1, cachedInputPerM: 0.004, outputPerM: 0.5 },
   "qwen/qwen4-max": { inputPerM: 1.425, cachedInputPerM: 0.07125, outputPerM: 4.275 },
   "z-ai/glm-5.4": { inputPerM: 1.4, cachedInputPerM: 0.26, outputPerM: 4.4 },
-  "deepseek/deepseek-v4.1-flash-1017": { inputPerM: 0.02, cachedInputPerM: 0.001, outputPerM: 0.2 },
+  "deepseek/deepseek-v4.1-flash-1017": { inputPerM: 0.045, cachedInputPerM: 0.0025, outputPerM: 0.25 },
 };
 
 export interface Pair {

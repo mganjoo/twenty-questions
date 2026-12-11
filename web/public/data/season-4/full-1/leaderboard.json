@@ -1,7 +1,7 @@
 {
   "season": "season-4",
   "run": "full-1",
-  "generatedAt": "2026-12-10T03:37:07.979Z",
+  "generatedAt": "2026-12-11T07:17:38.773Z",
   "answerer": "anthropic/claude-opus-5.5@low",
   "games": 576,
   "rows": [
@@ -125,7 +125,7 @@
       "errors": 0,
       "costPerGame": 0.049812558209444455,
       "guesserCostPerGame": 0.0026671019872222222,
-      "guesserStandardCostPerGame": 0.000801405777777778,
+      "guesserStandardCostPerGame": 0.0011623129166666666,
       "tokensPerGame": 35034.25,
       "secondsPerGame": 53.52347222222222,
       "invalidPerGame": 0,
