@@ -100,6 +100,7 @@ export const MODELS = [
 export const BENCH_MODEL_NAMES: Record<string, string> = {
   "anthropic/claude-fable-5.2": "Claude Fable 5.2",
   "anthropic/claude-sonnet-5.5": "Claude Sonnet 5.5",
+  "openai/gpt-6.3-astra": "GPT-6.3 Astra",
   "openai/gpt-6.2-astra": "GPT-6.2 Astra",
   "openai/gpt-6.2-sol": "GPT-6.2 Sol",
   "openai/gpt-6.1-terra": "GPT-6.1 Terra",
@@ -120,6 +121,7 @@ export const STANDARD_PRICING: Record<string, ModelPricing> = {
   "anthropic/claude-opus-5.5": { inputPerM: 4, cachedInputPerM: 0.2, outputPerM: 20 },
   "anthropic/claude-sonnet-5.5": { inputPerM: 2, cachedInputPerM: 0.1, outputPerM: 10 },
   "anthropic/claude-haiku-5.5": { inputPerM: 0.1, cachedInputPerM: 0.01, outputPerM: 0.5 },
+  "openai/gpt-6.3-astra": { inputPerM: 8, cachedInputPerM: 0.4, outputPerM: 40 },
   "openai/gpt-6.2-astra": { inputPerM: 8, cachedInputPerM: 0.4, outputPerM: 40 },
   "openai/gpt-6.2-sol": { inputPerM: 2, cachedInputPerM: 0.1, outputPerM: 10 },
   "openai/gpt-6.1-terra": { inputPerM: 1, cachedInputPerM: 0.05, outputPerM: 5 },

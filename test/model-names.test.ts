@@ -29,6 +29,7 @@ describe("Season 3 models and display names", () => {
       "anthropic/claude-opus-5.5": "Claude Opus 5.5",
       "anthropic/claude-sonnet-5.5": "Claude Sonnet 5.5",
       "anthropic/claude-haiku-5.5": "Claude Haiku 5.5",
+      "openai/gpt-6.3-astra": "GPT-6.3 Astra",
       "openai/gpt-6.2-astra": "GPT-6.2 Astra",
       "openai/gpt-6.2-sol": "GPT-6.2 Sol",
       "openai/gpt-6.1-terra": "GPT-6.1 Terra",
@@ -45,7 +46,7 @@ describe("Season 3 models and display names", () => {
     };
 
     const bareSeason3 = [...new Set(GUESSERS.map((g) => parseGuesserSpec(g).model))];
-    expect(bareSeason3).toHaveLength(16);
+    expect(bareSeason3).toHaveLength(17);
 
     for (const id of bareSeason3) {
       expect(modelName(id)).toBe(expected[id]);
@@ -97,11 +98,11 @@ describe("Season 3 models and display names", () => {
     expect(shortModelName("DeepSeek V4.1 Flash")).toBe("DeepSeek V4.1");
   });
 
-  it("configures Season 4 with 16 headline model@effort guesser specs and Opus@low answerer", () => {
+  it("configures Season 4 with 24 model@effort guesser specs and Opus@low answerer", () => {
     expect(SEASON).toBe("season-4");
     expect(ANSWERER).toBe("anthropic/claude-opus-5.5@low");
     expect(BENCH_ROUTES).toEqual({ "*": "openrouter" });
-    expect(GUESSERS).toHaveLength(16);
+    expect(GUESSERS).toHaveLength(24);
 
     for (const spec of GUESSERS) {
       const parsed = parseGuesserSpec(spec);

@@ -75,8 +75,8 @@ describe("tCritical95", () => {
 describe("standardPricingFor", () => {
   it("resolves standard non-flex list pricing for all Season 3 models and all Play MODELS", () => {
     const bareSeason3 = [...new Set(GUESSERS.map((g) => parseGuesserSpec(g).model))];
-    expect(bareSeason3).toHaveLength(16);
-    expect(Object.keys(STANDARD_PRICING)).toHaveLength(17);
+    expect(bareSeason3).toHaveLength(17);
+    expect(Object.keys(STANDARD_PRICING)).toHaveLength(18);
 
     for (const id of bareSeason3) {
       const p = standardPricingFor(id);
@@ -91,6 +91,7 @@ describe("standardPricingFor", () => {
     }
 
     // Verified overrides & directSpecFor fallback
+    expect(standardPricingFor("openai/gpt-6.3-astra")).toEqual({ inputPerM: 8, cachedInputPerM: 0.4, outputPerM: 40 });
     expect(standardPricingFor("openai/gpt-6.2-astra")).toEqual({ inputPerM: 8, cachedInputPerM: 0.4, outputPerM: 40 });
     expect(standardPricingFor("google/gemini-3.8-flash")).toEqual({ inputPerM: 0.825, cachedInputPerM: 0.0825, outputPerM: 4.125 });
     expect(standardPricingFor("openai/gpt-5.6-sol")).toEqual({ inputPerM: 4, cachedInputPerM: 0.4, outputPerM: 20, flexMultiplier: 0.5 });
