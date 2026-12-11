@@ -1,4 +1,5 @@
 import type { ReasoningEffort } from "../engine/chat";
+import { MAX_TURNS } from "../engine/rules";
 import { formatGuesserKey, gameCost, leaderboard } from "../engine/scoring";
 import type { GameResult } from "../engine/types";
 
@@ -25,6 +26,7 @@ export interface RunComparison {
   rankCorrelation: number | null;
   rows: GuesserComparison[];
   accuracy?: { base?: number | null; alt?: number | null };
+  warnings?: string[];
 }
 
 const pairKey = (g: GameResult) => `${formatGuesserKey(g.guesser, g.guesserEffort)}|${g.target.id}`;
@@ -84,6 +86,18 @@ export function compareRuns(
     rows.map((r) => altRank.get(r)!),
   );
 
+  const baseTurns = [...new Set(b.map((g) => g.maxTurns ?? MAX_TURNS))].sort((x, y) => x - y);
+  const altTurns = [...new Set(a.map((g) => g.maxTurns ?? MAX_TURNS))].sort((x, y) => x - y);
+  const baseReveal = [...new Set(b.map((g) => g.revealCategory))].sort();
+  const altReveal = [...new Set(a.map((g) => g.revealCategory))].sort();
+  const warnings: string[] = [];
+  if (b.length && a.length && baseTurns.join(",") !== altTurns.join(",")) {
+    warnings.push(`maxTurns differs (base: ${baseTurns.join(",")}, alt: ${altTurns.join(",")})`);
+  }
+  if (b.length && a.length && baseReveal.join(",") !== altReveal.join(",")) {
+    warnings.push(`revealCategory differs (base: ${baseReveal.join(",")}, alt: ${altReveal.join(",")})`);
+  }
+
   return {
     sharedPairs: shared.size,
     games: { base: b.length, alt: a.length },
@@ -93,6 +107,7 @@ export function compareRuns(
     rankCorrelation,
     rows,
     ...(accuracy ? { accuracy } : {}),
+    ...(warnings.length ? { warnings } : {}),
   };
 }
 
@@ -133,5 +148,6 @@ export function formatComparison(c: RunComparison, names: { base: string; alt: s
     const er = (x?: number | null) => (x === undefined || x === null ? "n/a" : `${(x * 100).toFixed(1)}%`);
     lines.push(`Jev disagrees with answerer ${er(c.accuracy.base)} → ${er(c.accuracy.alt)} (whole runs, not just shared games)`);
   }
+  for (const w of c.warnings ?? []) lines.push(`warning: ${w}`);
   return lines;
 }

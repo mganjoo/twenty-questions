@@ -1,5 +1,5 @@
 import type { JevClient, JevQuestion } from "../../engine/jev";
-import { type Category, type Usage, addUsage, emptyUsage } from "../../engine/types";
+import { type TargetCategory, type Usage, addUsage, emptyUsage } from "../../engine/types";
 import { type AiBucket, DEFAULT_JEV_BATCH_SIZE, isAiBucket } from "./types";
 
 export const AI_BUCKET_CRITERIA: Record<AiBucket, string> = {
@@ -18,7 +18,7 @@ export const AI_BUCKET_CRITERIA: Record<AiBucket, string> = {
 export interface ClusterClassificationInput {
   clusterId: string;
   target: string;
-  category: Category;
+  category: TargetCategory;
   target_summary: string;
   question: string;
   avg_turn: number;

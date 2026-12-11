@@ -10,7 +10,8 @@ export interface Guesser {
   next(input: string, onNudge?: (e: NudgeEvent) => void): Promise<GuesserAction>;
 }
 
-export const GUESSER_SYSTEM = `You are playing 20 Questions as the guesser. The other player is thinking of something and you must identify it in at most ${MAX_TURNS} turns.
+export function guesserSystem(maxTurns = MAX_TURNS): string {
+  return `You are playing 20 Questions as the guesser. The other player is thinking of something and you must identify it in at most ${maxTurns} turns.
 
 Use exactly one tool per turn:
 - ask_question: ask a single yes/no question.
@@ -20,6 +21,9 @@ Both tools use a turn; a wrong guess costs a turn just like a question.
 The other player only ever answers Yes, No, Not sure, or Invalid question, and may not always be right. Every answer costs a turn, including Not sure, and a question that isn't a yes/no question gets "Invalid question".
 Questions about the lexicographic properties of the subject's name (letters, syllables, word count, or alphabetical order) are NOT allowed.
 You have no access to search or external tools; rely on your own knowledge.`;
+}
+
+export const GUESSER_SYSTEM = guesserSystem();
 
 const stringParam = (name: string) => ({
   type: "object",
@@ -47,13 +51,13 @@ export const GUESSER_TOOLS: Tool[] = [
   },
 ];
 
-export function openingMessage(category: string | null): string {
+export function openingMessage(category: string | null, maxTurns = MAX_TURNS): string {
   const what = category ? `something in the category: ${category}` : "something";
-  return `I'm thinking of ${what}. Start asking. You have ${MAX_TURNS} turns.`;
+  return `I'm thinking of ${what}. Start asking. You have ${maxTurns} turns.`;
 }
 
-export function remainingNote(turn: number): string {
-  const left = MAX_TURNS - turn;
+export function remainingNote(turn: number, maxTurns = MAX_TURNS): string {
+  const left = maxTurns - turn;
   if (left <= 0) return "";
   if (left === 1) return " (1 turn left: this is your last chance to guess.)";
   return ` (${left} turns left.)`;
@@ -61,14 +65,14 @@ export function remainingNote(turn: number): string {
 
 // What a guesser taking over a game mid-way is told: the game so far as plain
 // text, so no other vendor's reasoning blocks or tool-call ids reach it.
-export function handoffBrief(category: string | null, events: readonly GameEvent[]): string {
+export function handoffBrief(category: string | null, events: readonly GameEvent[], maxTurns = MAX_TURNS): string {
   const lines: string[] = [];
   for (const e of events) {
     if (e.type === "question") lines.push(`${e.turn}. Q: ${e.question} -> ${ANSWER_TEXT[e.answer]}.`);
     else if (e.type === "guess") lines.push(`${e.turn}. Guess: ${e.guess} -> ${e.correct ? "Yes, that's it." : "No, that's not it."}`);
   }
-  if (!lines.length) return openingMessage(category);
-  return `${openingMessage(category)}\n\nThe game so far:\n${lines.join("\n")}\n\nYour move.${remainingNote(lines.length)}`;
+  if (!lines.length) return openingMessage(category, maxTurns);
+  return `${openingMessage(category, maxTurns)}\n\nThe game so far:\n${lines.join("\n")}\n\nYour move.${remainingNote(lines.length, maxTurns)}`;
 }
 
 function parseArgs(raw: string): Record<string, unknown> {
@@ -87,7 +91,7 @@ export interface GuesserSnapshot {
 
 export class LlmGuesser implements Guesser {
   usage = emptyUsage();
-  messages: Message[] = [{ role: "system", content: GUESSER_SYSTEM }];
+  messages: Message[];
   private pendingCallId: string | null = null;
 
   snapshot(): GuesserSnapshot {
@@ -110,7 +114,10 @@ export class LlmGuesser implements Guesser {
     readonly model: string,
     private readonly signal?: AbortSignal,
     readonly effort?: ReasoningEffort,
-  ) {}
+    readonly maxTurns = MAX_TURNS,
+  ) {
+    this.messages = [{ role: "system", content: guesserSystem(maxTurns) }];
+  }
 
   async next(input: string, onNudge?: (e: NudgeEvent) => void): Promise<GuesserAction> {
     if (this.pendingCallId) {

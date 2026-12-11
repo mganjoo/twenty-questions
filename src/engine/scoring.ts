@@ -122,8 +122,10 @@ export function leaderboard(results: GameResult[]): LeaderboardRow[] {
       wins: wins.length,
       winRate: scored.length ? wins.length / scored.length : 0,
       winRateCi95: acrossTargetCi95(scored, (g) => (g.outcome === "won" ? 1 : 0)),
-      avgTurns: scored.length ? mean(scored.map((g) => penalizedTurns(g.outcome, g.turnsUsed))) : MAX_TURNS + 1,
-      avgTurnsCi95: acrossTargetCi95(scored, (g) => penalizedTurns(g.outcome, g.turnsUsed)),
+      avgTurns: scored.length
+        ? mean(scored.map((g) => penalizedTurns(g.outcome, g.turnsUsed, g.maxTurns ?? MAX_TURNS)))
+        : (all[0]?.maxTurns ?? MAX_TURNS) + 1,
+      avgTurnsCi95: acrossTargetCi95(scored, (g) => penalizedTurns(g.outcome, g.turnsUsed, g.maxTurns ?? MAX_TURNS)),
       avgTurnsOnWins: wins.length ? mean(wins.map((g) => g.turnsUsed)) : null,
       score: mean(scored.map((g) => combinedScore(g.outcome === "won", g.turnsUsed))),
       forfeits: scored.filter((g) => g.outcome === "forfeit").length,

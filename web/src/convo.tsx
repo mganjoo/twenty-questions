@@ -2,7 +2,7 @@ import { motion } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ANSWER_TEXT } from "../../src/engine/rules";
 import { headStatus, sendReport, stripCells, wikiUrl, type TurnView, type WatchSide } from "./lib/watch";
-import type { Category, GameResult } from "../../src/engine/types";
+import type { GameResult, TargetCategory } from "../../src/engine/types";
 import { parseReasoning } from "./reasoning";
 import { categoryColor } from "./ui";
 
@@ -14,7 +14,7 @@ export const Dots = () => (
   </span>
 );
 
-export const SecretPill = ({ title, category }: { title: string; category?: Category }) => {
+export const SecretPill = ({ title, category }: { title: string; category?: TargetCategory }) => {
   const c = category ? categoryColor(category) : null;
   return (
     <a
@@ -34,7 +34,7 @@ export const SecretPill = ({ title, category }: { title: string; category?: Cate
   );
 };
 
-export const MysteryPill = ({ category }: { category: Category }) => {
+export const MysteryPill = ({ category }: { category: TargetCategory }) => {
   const c = categoryColor(category);
   return (
     <span className="mystery-pill" style={{ color: c, borderColor: `${c}66`, background: `${c}1a` }}>

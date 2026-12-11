@@ -5,6 +5,7 @@ import { play } from "../engine/game";
 import { LlmGuesser } from "../engine/guesser";
 import type { JevClient } from "../engine/jev";
 import { JevJudge } from "../engine/judge";
+import { MAX_TURNS } from "../engine/rules";
 import { formatGuesserKey, gameCost, parseGuesserSpec } from "../engine/scoring";
 import { firstParagraph } from "../engine/wiki";
 import type { GameResult } from "../engine/types";
@@ -18,6 +19,13 @@ export interface Job {
   trial: number;
 }
 
+export interface RunMeta {
+  run: string;
+  maxTurns: number;
+  revealCategory: boolean;
+  answerer: string;
+}
+
 export interface RunOptions {
   run: string;
   jobs: Job[];
@@ -26,6 +34,9 @@ export interface RunOptions {
   chat: ChatClient;
   jev: JevClient;
   answerer?: string;
+  revealCategory?: boolean;
+  maxTurns?: number;
+  runMetaPath?: string;
   log?: (msg: string) => void;
   loadArticle?: typeof loadArticle;
   resultPath?: typeof resultPath;
@@ -39,11 +50,47 @@ export function pendingJobs(run: string, jobs: Job[], pathOf: typeof resultPath 
   });
 }
 
+function assertRunConsistency(
+  o: RunOptions,
+  pathOf: typeof resultPath,
+  maxTurns: number,
+  revealCategory: boolean,
+): void {
+  if (o.runMetaPath && existsSync(o.runMetaPath)) {
+    const meta = JSON.parse(readFileSync(o.runMetaPath, "utf8")) as Partial<RunMeta>;
+    if (meta.maxTurns !== undefined && meta.maxTurns !== maxTurns) {
+      throw new Error(`run "${o.run}" already uses maxTurns=${meta.maxTurns} (requested ${maxTurns}); pick a separate --run name`);
+    }
+    if (meta.revealCategory !== undefined && meta.revealCategory !== revealCategory) {
+      throw new Error(`run "${o.run}" already uses revealCategory=${meta.revealCategory} (requested ${revealCategory}); pick a separate --run name`);
+    }
+  }
+  for (const j of o.jobs) {
+    const file = pathOf(j.target, o.run, gameId(j.guesser, j.target.id, j.trial, j.effort));
+    if (!existsSync(file)) continue;
+    const prev = JSON.parse(readFileSync(file, "utf8")) as GameResult;
+    if (prev.outcome === "error") continue;
+    const prevTurns = prev.maxTurns ?? MAX_TURNS;
+    if (prevTurns !== maxTurns) {
+      throw new Error(`run "${o.run}" already has games with maxTurns=${prevTurns} (requested ${maxTurns}); pick a separate --run name`);
+    }
+    if (prev.target.category && prev.revealCategory !== revealCategory) {
+      throw new Error(`run "${o.run}" already has games with revealCategory=${prev.revealCategory} (requested ${revealCategory}); pick a separate --run name`);
+    }
+  }
+}
+
 export async function runJobs(o: RunOptions): Promise<{ spent: number; results: GameResult[]; stoppedForBudget: boolean }> {
+  const maxTurns = o.maxTurns ?? MAX_TURNS;
+  if (!Number.isInteger(maxTurns) || maxTurns < 1) {
+    throw new Error(`--max-turns needs a positive integer, got ${maxTurns}`);
+  }
+  const revealCategory = o.revealCategory ?? true;
   const log = o.log ?? console.log;
   const load = o.loadArticle ?? loadArticle;
   const pathOf = o.resultPath ?? resultPath;
   const save = o.writeJson ?? writeJson;
+  assertRunConsistency(o, pathOf, maxTurns, revealCategory);
   const queue = pendingJobs(o.run, o.jobs, pathOf);
   const results: GameResult[] = [];
   let spent = 0;
@@ -54,10 +101,14 @@ export async function runJobs(o: RunOptions): Promise<{ spent: number; results: 
   const answererEffort = answererSpec.effort;
   const answererLabel = formatGuesserKey(answererModel, answererEffort);
 
+  if (o.runMetaPath && !existsSync(o.runMetaPath) && queue.length > 0) {
+    save(o.runMetaPath, { run: o.run, maxTurns, revealCategory, answerer: answererLabel } satisfies RunMeta);
+  }
+
   async function one(job: Job) {
     const id = gameId(job.guesser, job.target.id, job.trial, job.effort);
     const article = load(job.target);
-    const guesser = new LlmGuesser(o.chat, job.guesser, abort.signal, job.effort);
+    const guesser = new LlmGuesser(o.chat, job.guesser, abort.signal, job.effort, maxTurns);
     const answerer = new LlmAnswerer(
       o.chat,
       answererModel,
@@ -77,7 +128,8 @@ export async function runJobs(o: RunOptions): Promise<{ spent: number; results: 
       guesserModel: job.guesser,
       guesserEffort: job.effort,
       answererModel: answererLabel,
-      revealCategory: true,
+      revealCategory,
+      maxTurns,
       usage: () => ({ guesser: guesser.usage, answerer: answerer.usage, judge: judge.usage }),
     });
     spent += gameCost(result);

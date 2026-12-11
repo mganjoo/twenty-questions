@@ -74,6 +74,11 @@ export interface D1BatchStatement {
 
 export function parseUploadArgs(argv: string[]): UploadOptions {
   const args = argv[0] === "--" ? argv.slice(1) : argv;
+  for (const arg of args) {
+    if (arg === "--suite" || arg.startsWith("--suite=") || arg === "--targets-file" || arg.startsWith("--targets-file=")) {
+      throw new Error("external suites (--suite / --targets-file) cannot be uploaded to D1 bench_games");
+    }
+  }
   const { values } = parseArgs({
     args,
     options: {

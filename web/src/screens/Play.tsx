@@ -6,7 +6,7 @@ import { EXHAUSTED_MESSAGE, freeGamesLabel, pickerState, roundsLeft, type FreeSt
 import { coachingView, comparedAiLabel, emptyWatch, endLabel, fetchGame, finishedWatch, giveUpGame, isComparableHumanResult, liveTurns, recapView, resumeGame, sourceGameScoreLine, startComparisonGame, startGame, startHumanGame, submitHumanTurn, turnsShown, watchGame, watchLabels, watchReducer, type Asked } from "../lib/watch";
 import { Confetti, Link, Thinking, categoryColor, useLeaveGuard } from "../ui";
 import { EndCard, MysteryPill, ReportError, SecretPill, Turn, WatchHeader } from "../convo";
-import type { Category } from "../../../src/engine/types";
+import { CATEGORIES, type Category, type TargetCategory } from "../../../src/engine/types";
 import type { GameView } from "../../../src/server/events";
 import { Home } from "./Home";
 import { WHY_NO_MATCH, hitsView, searchPlaceholder } from "../lib/categories";
@@ -437,13 +437,13 @@ export function ContinueGame({ game }: { game: ActiveHumanGame }) {
   );
 }
 
-export function humanIntroParts(category: Category): { article: "a" | "an"; category: Category; pronoun: "who" | "who or what" | "what" } {
+export function humanIntroParts(category: TargetCategory): { article: "a" | "an"; category: TargetCategory; pronoun: "who" | "who or what" | "what" } {
   const article = category === "animal" ? "an" : "a";
   const pronoun = category === "person" ? "who" : category === "fictional character" ? "who or what" : "what";
   return { article, category, pronoun };
 }
 
-export function HumanIntro({ category }: { category: Category }) {
+export function HumanIntro({ category }: { category: TargetCategory }) {
   const { article, pronoun } = humanIntroParts(category);
   return (
     <p className="human-intro">
@@ -614,7 +614,9 @@ function Watch({ id, view }: { id: string; view: GameView }) {
   const startCategory = s.start?.category;
   useEffect(() => {
     if (finished || s.result) clearActiveHumanGame(id);
-    else if (canPlay && isHuman && startCategory) saveActiveHumanGame({ id, category: startCategory });
+    else if (canPlay && isHuman && startCategory && (CATEGORIES as readonly string[]).includes(startCategory)) {
+      saveActiveHumanGame({ id, category: startCategory as Category });
+    }
   }, [id, finished, s.result, canPlay, isHuman, startCategory]);
 
   async function onSend(text: string): Promise<boolean> {

@@ -12,6 +12,7 @@ import type { Provider } from "../engine/models";
 import { OpenAIClient } from "../engine/openai";
 import { OpenRouterClient } from "../engine/openrouter";
 import { type RouteTable, RoutingChatClient, parseRouteOverrides, resolveProvider } from "../engine/router";
+import { MAX_TURNS } from "../engine/rules";
 import { type LeaderboardRow, formatGuesserKey, leaderboard, parseGuesserSpec } from "../engine/scoring";
 import type { GameResult } from "../engine/types";
 import { annualViews, fetchArticle, fetchRedirects } from "../engine/wiki";
@@ -19,8 +20,9 @@ import { ANSWERER, BENCH_ROUTES, GUESSERS, SEASON, paths } from "./config";
 import { parseAdversarialArgs, runAdversarial } from "./adversarial";
 import { parseAnswererArgs, runAnswerer } from "./answerer";
 import { compareRuns, formatComparison } from "./compare";
+import { parseImportArgs, runImport } from "./import";
 import { type Job, runJobs } from "./runner";
-import { articlePath, loadArticle, loadResults, loadTargets, saveTargets, writeJson } from "./store";
+import { type BenchScopeOpts, type BenchStore, loadTargets, resolveBenchStore, writeJson } from "./store";
 import { describeSample, stratify } from "./stratify";
 import { uploadMain } from "./upload";
 
@@ -102,24 +104,40 @@ const env = (name: string) => {
 };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function snapshot(force: boolean) {
-  const targets = loadTargets();
-  const jev = new TypeSafeJev(env("JEV_API_KEY"));
-  for (const t of targets) {
-    if (t.revid && existsSync(articlePath(t)) && !force) continue;
-    const article = await fetchArticle(t.title);
+async function snapshot(opts: {
+  force: boolean;
+  store: BenchStore;
+  classify: boolean;
+  targets?: string;
+  stratify?: number;
+}) {
+  const { force, store, classify } = opts;
+  const targets = store.loadTargets();
+  const listed = opts.targets
+    ? opts.targets.split(",").map((id) => targets.find((t) => t.id === id) ?? fail(`unknown target ${id}`))
+    : targets;
+  const selected = opts.stratify !== undefined ? stratify(listed, opts.stratify) : listed;
+  const jev = classify ? new TypeSafeJev(env("JEV_API_KEY")) : undefined;
+  for (const t of selected) {
+    if (t.revid && existsSync(store.articlePath(t)) && !force) continue;
+    const article = await fetchArticle(t.title, fetch, { rejectDisambiguation: true });
     t.title = article.title;
     t.revid = article.revid;
-    t.redirects = await fetchRedirects(article.title);
+    const wikiRedirects = await fetchRedirects(article.title);
+    const mergedRedirects = [...new Set([...(t.redirects ?? []), ...wikiRedirects].filter((r) => r && r !== article.title))];
+    t.redirects = mergedRedirects;
     t.annualViews = await annualViews(article.title, 2026).catch(() => t.annualViews);
-    const c = await classifyCategory(jev, article.title, article.summary);
-    t.jevCategory = c.category ?? "unsupported";
-    t.jevConfidence = c.confidence;
-    mkdirSync(paths.articles(t.private), { recursive: true });
-    writeFileSync(articlePath(t), article.markdown);
-    const flag = t.jevCategory === t.category ? "" : `   <-- Jev says ${t.jevCategory}`;
+    let flag = "";
+    if (jev) {
+      const c = await classifyCategory(jev, article.title, article.summary);
+      t.jevCategory = c.category ?? "unsupported";
+      t.jevConfidence = c.confidence;
+      flag = t.jevCategory === t.category ? "" : `   <-- Jev says ${t.jevCategory}`;
+    }
+    mkdirSync(store.articleDir(t), { recursive: true });
+    writeFileSync(store.articlePath(t), article.markdown);
     console.log(`${t.id.padEnd(22)} rev ${t.revid}  ${String(t.redirects.length).padStart(3)} redirects  ${article.markdown.split("\n").length} lines${flag}`);
-    saveTargets(targets);
+    store.saveTargets(targets);
     await sleep(500);
   }
 }
@@ -135,10 +153,15 @@ export async function runBench(
     route?: string;
     answerer?: string;
     stratify?: number;
+    suite?: string;
+    targetsFile?: string;
+    revealCategory?: boolean;
+    maxTurns?: number;
   },
   deps: {
     loadTargets?: typeof loadTargets;
     runJobs?: typeof runJobs;
+    store?: BenchStore;
     env?: Record<string, string | undefined>;
     factories?: Partial<Record<Provider, (apiKey: string) => ChatClient>>;
     jev?: TypeSafeJev;
@@ -147,10 +170,14 @@ export async function runBench(
 ) {
   const log = deps.log ?? console.log;
   const envMap = deps.env ?? process.env;
+  const store = deps.store ?? resolveBenchStore({ suite: args.suite, targetsFile: args.targetsFile });
   const answererSpec = parseGuesserSpec(args.answerer ?? ANSWERER);
   const answerer = formatGuesserKey(answererSpec.model, answererSpec.effort);
   if (answerer !== ANSWERER && args.run === "main") fail("--answerer needs its own --run name, or it would reuse main's results");
-  const all = (deps.loadTargets ?? loadTargets)();
+  const maxTurns = args.maxTurns ?? MAX_TURNS;
+  if (!Number.isInteger(maxTurns) || maxTurns < 1) fail(`--max-turns needs a positive integer, got ${args.maxTurns}`);
+  const revealCategory = args.revealCategory ?? true;
+  const all = (deps.loadTargets ?? (() => store.loadTargets()))();
   const listed = args.targets ? args.targets.split(",").map((id) => all.find((t) => t.id === id) ?? fail(`unknown target ${id}`)) : all;
   const targets = args.stratify !== undefined ? stratify(listed, args.stratify) : listed;
   if (args.stratify !== undefined) for (const line of describeSample(targets)) log(line);
@@ -169,7 +196,10 @@ export async function runBench(
       for (const g of guesserSpecs) jobs.push({ target, guesser: g.model, ...(g.effort !== undefined ? { effort: g.effort } : {}), trial });
   log(`${jobs.length} games, budget $${args.budget}, concurrency ${args.concurrency}`);
   log(`routes: ${summary}`);
+  if (store.isExternal) log(`suite: ${store.suite ?? store.targetsFile}`);
   if (answerer !== ANSWERER) log(`answerer: ${answerer}`);
+  if (maxTurns !== MAX_TURNS) log(`maxTurns: ${maxTurns}`);
+  if (!revealCategory) log(`revealCategory: false`);
   const r = await (deps.runJobs ?? runJobs)({
     run: args.run,
     jobs,
@@ -179,6 +209,15 @@ export async function runBench(
     jev,
     log,
     ...(answerer !== ANSWERER ? { answerer } : {}),
+    ...(revealCategory !== true ? { revealCategory } : {}),
+    ...(maxTurns !== MAX_TURNS ? { maxTurns } : {}),
+    ...(store.isExternal
+      ? {
+          loadArticle: (t) => store.loadArticle(t),
+          resultPath: (t, run, id) => store.resultPath(t, run, id),
+          runMetaPath: store.runMetaPath(args.run),
+        }
+      : {}),
   });
   log(`\nspent $${r.spent.toFixed(2)} on ${r.results.length} games${r.stoppedForBudget ? " (stopped: budget reached)" : ""}`);
   return r;
@@ -205,48 +244,67 @@ export function formatLeaderboardLine(r: LeaderboardRow): string {
   return `${label.padEnd(34)} win ${(r.winRate * 100).toFixed(0).padStart(3)}%${ci}  turns ${r.avgTurns.toFixed(1).padStart(4)}  $${r.guesserCostPerGame.toFixed(3)}/game  forfeits ${r.forfeits} errors ${r.errors}`;
 }
 
-function aggregate(runName: string) {
-  const results = loadResults(runName);
+function aggregate(runName: string, store: BenchStore) {
+  const results = store.loadResults(runName);
   const rows = leaderboard(results);
-  const targets = loadTargets();
-  const out = join(paths.webData, SEASON, runName);
+  const targets = store.loadTargets();
+  const out = store.reportDir(runName);
   const publicGames = results.filter((r) => !r.private);
-  writeJson(join(out, "leaderboard.json"), {
-    season: SEASON,
-    run: runName,
-    generatedAt: new Date().toISOString(),
-    answerer: results[0]?.answerer,
-    games: results.length,
-    rows,
-    replays: buildReplaySummaries(publicGames),
-    privateTargets: targets.filter((t) => t.private).length,
-  });
-  for (const g of publicGames) writeJson(join(out, "games", `${g.id}.json`), { ...g, private: undefined });
-  writeJson(join(paths.webData, "index.json"), { latest: { season: SEASON, run: runName } });
+  const maxTurnsVals = [...new Set(results.map((r) => r.maxTurns ?? MAX_TURNS))];
+  const revealVals = [...new Set(results.map((r) => r.revealCategory))];
+  if (store.isExternal) {
+    writeJson(join(out, "leaderboard.json"), {
+      suite: store.suite ?? store.targetsFile,
+      run: runName,
+      generatedAt: new Date().toISOString(),
+      answerer: results[0]?.answerer,
+      maxTurns: maxTurnsVals.length === 1 ? maxTurnsVals[0] : maxTurnsVals,
+      revealCategory: revealVals.length === 1 ? revealVals[0] : revealVals,
+      games: results.length,
+      targets: targets.length,
+      rows,
+      replays: buildReplaySummaries(publicGames),
+    });
+  } else {
+    writeJson(join(out, "leaderboard.json"), {
+      season: SEASON,
+      run: runName,
+      generatedAt: new Date().toISOString(),
+      answerer: results[0]?.answerer,
+      games: results.length,
+      rows,
+      replays: buildReplaySummaries(publicGames),
+      privateTargets: targets.filter((t) => t.private).length,
+    });
+    for (const g of publicGames) writeJson(join(out, "games", `${g.id}.json`), { ...g, private: undefined });
+    writeJson(join(paths.webData, "index.json"), { latest: { season: SEASON, run: runName } });
+  }
   for (const r of rows) {
     console.log(formatLeaderboardLine(r));
   }
 }
 
-function readErrorRate(runName: string): number | null | undefined {
-  const file = join(paths.webData, SEASON, runName, "accuracy.json");
+function readErrorRate(runName: string, store: BenchStore): number | null | undefined {
+  const file = join(store.reportDir(runName), "accuracy.json");
   return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { errorRate: number | null }).errorRate : undefined;
 }
 
-function compare(base: string, alt: string) {
-  const accBase = readErrorRate(base);
-  const accAlt = readErrorRate(alt);
+function compare(base: string, alt: string, baseStore: BenchStore, altStore: BenchStore) {
+  const accBase = readErrorRate(base, baseStore);
+  const accAlt = readErrorRate(alt, altStore);
   const accuracy = accBase !== undefined || accAlt !== undefined ? { base: accBase, alt: accAlt } : undefined;
-  for (const line of formatComparison(compareRuns(loadResults(base), loadResults(alt), accuracy), { base, alt })) console.log(line);
+  for (const line of formatComparison(compareRuns(baseStore.loadResults(base), altStore.loadResults(alt), accuracy), { base, alt })) {
+    console.log(line);
+  }
 }
 
-async function accuracy(runName: string, fraction: number) {
-  const results = loadResults(runName).filter((r) => r.outcome !== "error");
-  const targets = new Map(loadTargets().map((t) => [t.id, t]));
-  const articles = new Map([...targets.values()].filter((t) => existsSync(articlePath(t))).map((t) => [t.id, loadArticle(t)]));
+async function accuracy(runName: string, fraction: number, store: BenchStore) {
+  const results = store.loadResults(runName).filter((r) => r.outcome !== "error");
+  const targets = new Map(store.loadTargets().map((t) => [t.id, t]));
+  const articles = new Map([...targets.values()].filter((t) => existsSync(store.articlePath(t))).map((t) => [t.id, store.loadArticle(t)]));
   const r = await checkAnswers(new TypeSafeJev(env("JEV_API_KEY")), results, articles, fraction);
-  writeJson(join(paths.webData, SEASON, runName, "accuracy.json"), { errorRate: r.errorRate, checked: r.checks.length, cost: r.usage.cost });
-  writeJson(join(paths.results(true, runName), "..", `${runName}-accuracy-detail.json`), r.checks);
+  writeJson(join(store.reportDir(runName), "accuracy.json"), { errorRate: r.errorRate, checked: r.checks.length, cost: r.usage.cost });
+  writeJson(store.accuracyDetailPath(runName), r.checks);
   console.log(`checked ${r.checks.length} answers, Jev disagrees on ${((r.errorRate ?? 0) * 100).toFixed(1)}%, cost $${r.usage.cost.toFixed(4)}`);
   for (const c of r.checks.filter((c) => !c.agrees)) console.log(`  ${c.gameId} T${c.turn}: ${c.question} -> ${c.answer}, Jev ${c.jevAnswer} (${c.jevConfidence.toFixed(2)})`);
 }
@@ -268,6 +326,12 @@ export function parseBenchArgs(argv: string[]) {
       stratify: { type: "string" },
       base: { type: "string" },
       alt: { type: "string" },
+      suite: { type: "string" },
+      "alt-suite": { type: "string" },
+      "targets-file": { type: "string" },
+      "no-reveal-category": { type: "boolean", default: false },
+      "max-turns": { type: "string" },
+      classify: { type: "boolean" },
       force: { type: "boolean", default: false },
     },
   });
@@ -290,10 +354,22 @@ async function main(argv = process.argv.slice(2)) {
     await uploadMain(argv.slice(1));
     return;
   }
+  if (argv[0] === "import") {
+    await runImport(parseImportArgs(argv.slice(1)));
+    return;
+  }
   const { cmd, values } = parseBenchArgs(argv);
+  const scopeOpts: BenchScopeOpts = { suite: values.suite, targetsFile: values["targets-file"] };
+  const store = resolveBenchStore(scopeOpts);
   switch (cmd) {
     case "snapshot":
-      await snapshot(values.force!);
+      await snapshot({
+        force: values.force!,
+        store,
+        classify: values.classify ?? !store.isExternal,
+        targets: values.targets,
+        stratify: values.stratify !== undefined ? Number(values.stratify) : undefined,
+      });
       break;
     case "run":
       if (!values.budget) fail("--budget is required");
@@ -307,21 +383,27 @@ async function main(argv = process.argv.slice(2)) {
         route: values.route,
         answerer: values.answerer,
         stratify: values.stratify !== undefined ? Number(values.stratify) : undefined,
+        suite: values.suite,
+        targetsFile: values["targets-file"],
+        revealCategory: !values["no-reveal-category"],
+        maxTurns: values["max-turns"] !== undefined ? Number(values["max-turns"]) : undefined,
       });
       break;
-    case "compare":
+    case "compare": {
       if (!values.base || !values.alt) fail("--base and --alt are required");
-      compare(values.base, values.alt);
+      const altStore = values["alt-suite"] ? resolveBenchStore({ suite: values["alt-suite"] }) : store;
+      compare(values.base, values.alt, store, altStore);
       break;
+    }
     case "aggregate":
-      aggregate(values.run!);
+      aggregate(values.run!, store);
       break;
     case "accuracy":
-      await accuracy(values.run!, Number(values.fraction));
+      await accuracy(values.run!, Number(values.fraction), store);
       break;
     default:
       console.log(
-        "usage: bench snapshot | run --budget N [--run name --guessers a,b --targets x,y --trials 2 --route spec --answerer model --stratify n] | aggregate | accuracy | compare --base run --alt run | adversarial [all|pool|search|verify|screen] --budget N --run name --category cat | answerer [cluster|label|run|report] --run name ... | upload --run name [--season s --local --public]",
+        "usage: bench import --suite name --input path | snapshot [--suite name --targets-file path --classify --force] | run --budget N [--suite name --targets-file path --run name --guessers a,b --targets x,y --trials 2 --route spec --answerer model --stratify n --max-turns N --no-reveal-category] | aggregate [--suite name --run name] | accuracy [--suite name --run name] | compare --base run --alt run [--suite name --alt-suite name] | adversarial ... | answerer ... | upload ...",
       );
   }
 }

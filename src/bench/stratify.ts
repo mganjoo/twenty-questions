@@ -9,7 +9,10 @@ const TIERS = ["easy", "medium", "hard", undefined] as const;
 // so the same target set always gives the same sample.
 export function stratify<T extends Pick<Target, "id" | "category" | "tier">>(targets: T[], n: number): T[] {
   if (!Number.isInteger(n) || n < 1) throw new Error(`--stratify needs a positive integer, got ${n}`);
-  const queues = CATEGORIES.map((category, ci) => {
+  const coreSet = new Set<string>(CATEGORIES);
+  const extra = [...new Set(targets.map((t) => t.category).filter((c) => !coreSet.has(c)))].sort((a, b) => a.localeCompare(b));
+  const orderedCategories = [...CATEGORIES, ...extra];
+  const queues = orderedCategories.map((category, ci) => {
     const inCat = targets.filter((t) => t.category === category).sort((a, b) => a.id.localeCompare(b.id));
     const present = TIERS.map((tier) => inCat.filter((t) => t.tier === tier)).filter((b) => b.length > 0);
     const shift = present.length ? ci % present.length : 0;
@@ -27,11 +30,12 @@ export function stratify<T extends Pick<Target, "id" | "category" | "tier">>(tar
 export function describeSample(targets: Array<Pick<Target, "id" | "category" | "tier">>): string[] {
   const counts = new Map<string, number>();
   for (const t of targets) {
-    const key = `${t.category}/${t.tier ?? "no tier"}`;
+    const cat = t.category || "-";
+    const key = `${cat}/${t.tier ?? "no tier"}`;
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
   return [
     `stratified sample: ${targets.length} targets (${[...counts].map(([k, c]) => `${k} ${c}`).join(", ")})`,
-    ...targets.map((t) => `  ${t.id.padEnd(28)} ${t.category.padEnd(20)} ${t.tier ?? "-"}`),
+    ...targets.map((t) => `  ${t.id.padEnd(28)} ${(t.category || "-").padEnd(20)} ${t.tier ?? "-"}`),
   ];
 }

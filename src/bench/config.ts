@@ -34,4 +34,5 @@ export const paths = {
   articles: (isPrivate: boolean) => join(ROOT, isPrivate ? "private/articles" : "benchmark/articles"),
   results: (isPrivate: boolean, run: string, season: string = SEASON) => join(ROOT, isPrivate ? "private/results" : "results", season, run),
   webData: join(ROOT, "web/public/data"),
+  suites: join(ROOT, "suites"),
 };

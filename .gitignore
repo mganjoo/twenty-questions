@@ -12,3 +12,4 @@ __pycache__/
 # software factory (shared state, not versioned)
 factory/state/
 .worktrees/
+suites/

@@ -16,6 +16,7 @@ export interface PlayOptions {
   guesserEffort?: ReasoningEffort;
   answererModel: string;
   revealCategory: boolean;
+  maxTurns?: number;
   onEvent?: (e: GameEvent) => void;
   usage?: () => Partial<Record<Side | "judge", Usage>>;
   now?: () => number;
@@ -43,6 +44,11 @@ export interface PlayState {
 }
 
 export async function play(o: PlayOptions): Promise<GameResult> {
+  const maxTurns = o.maxTurns ?? MAX_TURNS;
+  if (!Number.isInteger(maxTurns) || maxTurns < 1) {
+    throw new Error(`maxTurns must be a positive integer, got ${maxTurns}`);
+  }
+  const effectiveReveal = Boolean(o.revealCategory && o.target.category);
   const now = o.now ?? Date.now;
   const from = o.from ? structuredClone(o.from) : undefined;
   const started = from?.startedAt ?? now();
@@ -52,7 +58,7 @@ export async function play(o: PlayOptions): Promise<GameResult> {
     o.onEvent?.(e);
   };
   let turn = from?.turn ?? 0;
-  let input = from?.input ?? openingMessage(o.revealCategory ? o.target.category : null);
+  let input = from?.input ?? openingMessage(effectiveReveal ? o.target.category : null, maxTurns);
   let action: GuesserAction | undefined = from?.action;
   let outcome: GameResult["outcome"] = "lost";
   let forfeitBy: Side | undefined;
@@ -61,7 +67,7 @@ export async function play(o: PlayOptions): Promise<GameResult> {
   const checkpoint = () => o.onCheckpoint?.(structuredClone({ turn, input, action, events, startedAt: started }));
 
   try {
-    while (action || turn < MAX_TURNS) {
+    while (action || turn < maxTurns) {
       if (!action) {
         side = "guesser";
         checkpoint();
@@ -90,7 +96,7 @@ export async function play(o: PlayOptions): Promise<GameResult> {
         side = "answerer";
         const a = await o.answerer.answer(action.text);
         emit({ type: "question", turn, question: action.text, ...a, guesserReasoning: action.reasoning });
-        input = ANSWER_TEXT[a.answer] + "." + remainingNote(turn);
+        input = ANSWER_TEXT[a.answer] + "." + remainingNote(turn, maxTurns);
       } else {
         side = "judge";
         const v = await o.judge.judge(action.text);
@@ -100,7 +106,7 @@ export async function play(o: PlayOptions): Promise<GameResult> {
           break;
         }
         o.answerer.noteWrongGuess(action.text);
-        input = "No, that's not it." + remainingNote(turn);
+        input = "No, that's not it." + remainingNote(turn, maxTurns);
       }
       action = undefined;
     }
@@ -123,7 +129,8 @@ export async function play(o: PlayOptions): Promise<GameResult> {
     guesser: o.guesserModel,
     ...(o.guesserEffort !== undefined ? { guesserEffort: o.guesserEffort } : {}),
     answerer: o.answererModel,
-    revealCategory: o.revealCategory,
+    revealCategory: effectiveReveal,
+    ...(maxTurns !== MAX_TURNS ? { maxTurns } : {}),
     outcome,
     ...(forfeitBy ? { forfeitBy } : {}),
     ...(reason ? { reason } : {}),

@@ -1,5 +1,5 @@
 import { ANSWERER_TIERS, GUESSER_TIERS, MODEL_DAILY_BUDGETS } from "../engine/models";
-import type { Category } from "../engine/types";
+import type { TargetCategory } from "../engine/types";
 import type { GameMode } from "../server/events";
 
 export interface Limits {
@@ -34,7 +34,7 @@ export const MAX_RECENT_GAMES = 50;
 
 export interface RecentGameInput {
   mode: GameMode;
-  category: Category;
+  category: TargetCategory;
   guesser: string;
   answerer: string;
 }

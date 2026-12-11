@@ -37,6 +37,7 @@ export const categoryLabel = (c: string): string => LEGACY_NAMES[c] ?? c;
 export function CategoryPill({ category }: { category: string | null | undefined }) {
   if (category === undefined) return <motion.span className="cat-pill loading" animate={{ opacity: [0.3, 0.7, 0.3] }} transition={{ duration: 1.2, repeat: Infinity }} />;
   if (category === null) return <span className="cat-pill unsupported">unsupported</span>;
+  if (category === "") return null;
   const c = categoryColor(category);
   return (
     <motion.span className="cat-pill" style={{ color: c, borderColor: `${c}66`, background: `${c}1a` }} initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}>

@@ -3,11 +3,12 @@ import type { Answer } from "./rules";
 
 export const CATEGORIES = ["animal", "creative work", "fictional character", "food", "person", "place"] as const;
 export type Category = (typeof CATEGORIES)[number];
+export type TargetCategory = Category | (string & {});
 
 export interface Target {
   id: string;
   title: string;
-  category: Category;
+  category: TargetCategory;
   revid?: number;
   redirects: string[];
   tier?: "easy" | "medium" | "hard";
@@ -89,6 +90,7 @@ export interface GameResult {
   // True when a game used automatic answerer selection; `answerer` holds the resolved model id for D1/debug.
   answererAuto?: boolean;
   revealCategory: boolean;
+  maxTurns?: number;
   outcome: "won" | "lost" | "forfeit" | "error";
   forfeitBy?: Side;
   reason?: string;

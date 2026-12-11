@@ -48,11 +48,11 @@ export function normalizeName(s: string): string {
 }
 
 export function combinedScore(won: boolean, turns: number): number {
-  return won ? 1 - 0.02 * Math.max(turns - 5, 0) : 0;
+  return won ? Math.max(0, 1 - 0.02 * Math.max(turns - 5, 0)) : 0;
 }
 
-export function penalizedTurns(outcome: "won" | "lost" | "forfeit" | "error", turnsUsed: number): number {
-  return outcome === "won" ? turnsUsed : MAX_TURNS + 1;
+export function penalizedTurns(outcome: "won" | "lost" | "forfeit" | "error", turnsUsed: number, maxTurns = MAX_TURNS): number {
+  return outcome === "won" ? turnsUsed : maxTurns + 1;
 }
 
 export function parseCitations(reason: string): number[] {

@@ -1,4 +1,4 @@
-import type { Category, GameEvent, GameResult, GuessEvent, QuestionEvent, Side, SourceGameSummary } from "../engine/types";
+import type { Category, GameEvent, GameResult, GuessEvent, QuestionEvent, Side, SourceGameSummary, TargetCategory } from "../engine/types";
 
 export type GameMode = "ai" | "human";
 
@@ -17,7 +17,7 @@ export interface StartEvent {
   id: string;
   // Omitted in live human-guesser games so the secret is never leaked before game end.
   title?: string;
-  category: Category;
+  category: TargetCategory;
   revealCategory: boolean;
   // "auto" during live auto games so the underlying model isn't revealed.
   guesser: string;

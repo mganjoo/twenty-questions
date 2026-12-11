@@ -25,9 +25,10 @@ const MAX_OUTPUT_CHARS = 20_000;
 const COMMAND_TIMEOUT_MS = 10_000;
 
 export function answererSystem(target: Pick<Target, "title" | "category">, articleLines: number): string {
+  const cat = target.category ? `  (category: ${target.category})` : "";
   return `You are the answerer in a game of 20 Questions. The secret answer is:
 
-  ${target.title}  (category: ${target.category})
+  ${target.title}${cat}
 
 The Wikipedia article about it is at /article.md (${articleLines} lines). You have a bash tool with the usual text tools (grep, sed, awk, head, cat -n, ...) if you want to look things up.
 

@@ -9,7 +9,7 @@ import { wantsCoaching, writeCoaching } from "../engine/coaching";
 import { wantsRecap, writeRecap } from "../engine/recap";
 import { MAX_TURNS } from "../engine/rules";
 import { firstParagraph } from "../engine/wiki";
-import { type Category, type GameEvent, type GameResult, type GuessEvent, type QuestionEvent, type Side, type SourceGameSummary, type Transcript, type Usage, addUsage, emptyUsage } from "../engine/types";
+import { type GameEvent, type GameResult, type GuessEvent, type QuestionEvent, type Side, type SourceGameSummary, type TargetCategory, type Transcript, type Usage, addUsage, emptyUsage } from "../engine/types";
 import type { GameMode, PauseReason, StreamEvent } from "./events";
 import { FAILOVER_PATIENCE_MS, Failover, FailoverExhaustedError, type FailoverKind } from "./failover";
 import type { ReportSource } from "./feedback";
@@ -37,7 +37,7 @@ export interface GameConfig {
   id: string;
   title: string;
   revid: number;
-  category: Category;
+  category: TargetCategory;
   redirects: string[];
   article: string;
   revealCategory: boolean;

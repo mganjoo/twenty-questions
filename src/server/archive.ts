@@ -5,7 +5,7 @@ import gameLinks from "../../migrations/0004_game_links.sql?raw";
 import benchGames from "../../migrations/0005_bench_games.sql?raw";
 import type { Message } from "../engine/openrouter";
 import { MAX_TURNS, penalizedTurns } from "../engine/rules";
-import type { Category, GameResult, Transcript } from "../engine/types";
+import type { GameResult, TargetCategory, Transcript } from "../engine/types";
 import type { ComparedAi, GameMode } from "./events";
 import type { FeedbackKind, FeedbackRow, ReportSource } from "./feedback";
 import type { Archive, GameConfig, RunnerStatus } from "./runner";
@@ -138,7 +138,7 @@ export interface LiveGameListing {
   id: string;
   startedAt: string;
   mode: GameMode;
-  category: Category;
+  category: TargetCategory;
   guesser: string;
   answerer: string;
   status: LiveGameStatus;

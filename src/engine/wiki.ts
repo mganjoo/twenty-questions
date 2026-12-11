@@ -51,16 +51,105 @@ export function firstParagraph(markdown: string): string {
   return markdown.split("\n\n").find((p) => p.trim() && !p.startsWith("#") && !p.startsWith("Source:"))?.trim() ?? "";
 }
 
-export async function fetchArticle(title: string, fetchFn: Fetch = fetch): Promise<Article> {
+function isDisambiguationPage(page: { title?: string; description?: string; pageprops?: { disambiguation?: unknown } }): boolean {
+  if (page.pageprops && "disambiguation" in page.pageprops) return true;
+  if (/\bdisambiguation\b/i.test(page.description ?? "")) return true;
+  if (/\(disambiguation\)$/i.test(page.title ?? "")) return true;
+  return false;
+}
+
+export async function fetchArticle(
+  title: string,
+  fetchFn: Fetch = fetch,
+  opts?: { rejectDisambiguation?: boolean },
+): Promise<Article> {
   const data = await getJson(
-    apiUrl({ action: "query", redirects: "1", titles: title, prop: "extracts|revisions", rvprop: "ids", explaintext: "1", exsectionformat: "wiki" }),
+    apiUrl({
+      action: "query",
+      redirects: "1",
+      titles: title,
+      prop: "extracts|revisions|pageprops|description",
+      ppprop: "disambiguation",
+      rvprop: "ids",
+      explaintext: "1",
+      exsectionformat: "wiki",
+    }),
     fetchFn,
   );
   const page = data.query.pages[0];
   // Only mainspace encyclopedia articles (ns === 0): rejects User:, Draft:, Talk:, etc.
   if (!page || page.missing || page.ns !== 0) throw new Error(`no Wikipedia article titled ${JSON.stringify(title)}`);
+  if (opts?.rejectDisambiguation && isDisambiguationPage(page)) {
+    throw new Error(`disambiguation page for ${JSON.stringify(title)} (${page.title})`);
+  }
   const markdown = extractToMarkdown(page.title, page.revisions[0].revid, page.extract);
   return { title: page.title, revid: page.revisions[0].revid, markdown, summary: firstParagraph(markdown) };
+}
+
+export type TitleResolutionStatus = "exact" | "redirected" | "disambiguation" | "non_mainspace" | "missing";
+
+export interface TitleResolution {
+  input: string;
+  normalized: string;
+  resolvedTitle?: string;
+  status: TitleResolutionStatus;
+  ns?: number;
+  description?: string;
+}
+
+export async function resolveTitlesBatch(titles: string[], fetchFn: Fetch = fetch): Promise<TitleResolution[]> {
+  const out: TitleResolution[] = [];
+  const BATCH = 50;
+  for (let i = 0; i < titles.length; i += BATCH) {
+    const chunk = titles.slice(i, i + BATCH);
+    const data = await getJson(
+      apiUrl({
+        action: "query",
+        redirects: "1",
+        titles: chunk.join("|"),
+        prop: "pageprops|description",
+        ppprop: "disambiguation",
+      }),
+      fetchFn,
+    );
+    const normMap = new Map<string, string>();
+    for (const n of data.query?.normalized ?? []) normMap.set(n.from, n.to);
+    const redirMap = new Map<string, string>();
+    for (const r of data.query?.redirects ?? []) redirMap.set(r.from, r.to);
+    const pageMap = new Map<string, any>();
+    for (const p of data.query?.pages ?? []) pageMap.set(p.title, p);
+
+    for (const raw of chunk) {
+      const normalized = normMap.get(raw) ?? raw;
+      let cur = normalized;
+      let redirected = false;
+      const seen = new Set<string>([cur]);
+      while (redirMap.has(cur)) {
+        cur = redirMap.get(cur)!;
+        redirected = true;
+        if (seen.has(cur)) break;
+        seen.add(cur);
+      }
+      const page = pageMap.get(cur);
+      if (!page || page.missing || page.invalid) {
+        out.push({ input: raw, normalized, status: "missing" });
+        continue;
+      }
+      const ns = typeof page.ns === "number" ? page.ns : 0;
+      const description: string | undefined = page.description || undefined;
+      if (ns !== 0) {
+        out.push({ input: raw, normalized, resolvedTitle: page.title, status: "non_mainspace", ns, description });
+        continue;
+      }
+      if (isDisambiguationPage(page)) {
+        out.push({ input: raw, normalized, resolvedTitle: page.title, status: "disambiguation", ns, description });
+        continue;
+      }
+      const status: TitleResolutionStatus = redirected || page.title !== normalized ? "redirected" : "exact";
+      out.push({ input: raw, normalized, resolvedTitle: page.title, status, ns, description });
+    }
+  }
+  return out;
 }
 
 // The article a title lands on after Wikipedia's redirects and normalisation.

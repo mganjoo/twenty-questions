@@ -2,7 +2,7 @@ import { join } from "node:path";
 import type { ChatRequest, ReasoningEffort } from "../../engine/chat";
 import type { Answer } from "../../engine/rules";
 import { formatGuesserKey } from "../../engine/scoring";
-import type { Category, Usage } from "../../engine/types";
+import type { Category, TargetCategory, Usage } from "../../engine/types";
 import { ROOT } from "../config";
 
 export const ANSWERER_EVAL_ROOT = join(ROOT, "private/answerer-eval");
@@ -58,7 +58,7 @@ export interface HistoryTurn {
 export interface EvalTargetRef {
   id: string;
   title: string;
-  category: Category;
+  category: TargetCategory;
 }
 
 export interface ExtractedTurn {
