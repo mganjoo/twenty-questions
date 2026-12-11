@@ -13,6 +13,8 @@ import {
   benchResultGuesserKey,
   benchRowCost,
   benchRowGuesserKey,
+  BENCH_SORT_DEFAULT_DIR,
+  sortBenchGames,
   benchRunsUrl,
   benchTargetMeta,
   hasAnswererTrace,
@@ -40,6 +42,9 @@ import {
   turnLabel,
   type BenchFacets,
   type BenchFilters,
+  type BenchGameRow,
+  type BenchGameSort,
+  type BenchSort,
   type BenchGamesResponse,
   type BenchQuery,
   type BenchRunSummary,
@@ -822,6 +827,37 @@ function BenchPage({ query }: { query: BenchQuery }) {
   return <BenchListView runs={runs} games={games} query={query} facets={facets} />;
 }
 
+function benchColumns(season: string, run: string, filters: BenchFilters, sortState: BenchSort): readonly TableColumn<BenchGameRow, BenchGameSort>[] {
+  return [
+    {
+      key: "target",
+      label: "Target",
+      defaultDir: BENCH_SORT_DEFAULT_DIR.target,
+      render: (g) => {
+        const meta = benchTargetMeta(g.target_category, g.target_tier);
+        return (
+          <>
+            <Link href={benchGameHref(season, run, g.id, { ...filters, ...sortState })}>
+              <b>{g.target_title}</b>
+            </Link>
+            {meta && <span className="muted"> {meta}</span>}
+          </>
+        );
+      },
+    },
+    { key: "guesser", label: "Guesser", defaultDir: BENCH_SORT_DEFAULT_DIR.guesser, render: (g) => benchRowGuesserKey(g) },
+    {
+      key: "outcome",
+      label: "Outcome",
+      defaultDir: BENCH_SORT_DEFAULT_DIR.outcome,
+      render: (g) => <span className={`dbg-outcome ${g.outcome}`}>{g.outcome}</span>,
+    },
+    { key: "turns", label: "Turns", numeric: true, defaultDir: BENCH_SORT_DEFAULT_DIR.turns, render: (g) => g.turns_used },
+    { key: "cost", label: "Cost", numeric: true, defaultDir: BENCH_SORT_DEFAULT_DIR.cost, render: (g) => cost(benchRowCost(g)) },
+    { key: "time", label: "Time", numeric: true, defaultDir: BENCH_SORT_DEFAULT_DIR.time, render: (g) => secs(g.duration_ms) },
+  ];
+}
+
 export function BenchListView({
   runs,
   games,
@@ -853,11 +889,12 @@ export function BenchListView({
     category: query.category,
     tier: query.tier,
   };
+  const sortState: BenchSort = { sort: query.sort, dir: query.dir };
   const filtered = hasBenchFilters(filters);
   const opts = facets ?? (games.kind === "ok" ? benchFacets(games.data.games, filters) : benchFacets([], filters));
 
-  const setFilter = (patch: Partial<BenchFilters>) => {
-    onNavigate(benchHref({ season: selected.season, run: selected.run, ...filters, ...patch }));
+  const setFilter = (patch: Partial<BenchFilters & BenchSort>) => {
+    onNavigate(benchHref({ season: selected.season, run: selected.run, ...filters, ...sortState, ...patch }));
   };
 
   const selectRun = (val: string) => {
@@ -956,7 +993,7 @@ export function BenchListView({
         )}
 
         {filtered && (
-          <Link className="btn small dbg-bench-clear" href={benchHref({ season: selected.season, run: selected.run })}>
+          <Link className="btn small dbg-bench-clear" href={benchHref({ season: selected.season, run: selected.run, ...sortState })}>
             Clear
           </Link>
         )}
@@ -998,6 +1035,7 @@ export function BenchListView({
                                     season: selected.season,
                                     run: selected.run,
                                     ...filters,
+                                    ...sortState,
                                     guesser: filters.guesser === r.key ? undefined : r.key,
                                   })}
                                 >
@@ -1039,6 +1077,7 @@ export function BenchListView({
                                     season: selected.season,
                                     run: selected.run,
                                     ...filters,
+                                    ...sortState,
                                     target: filters.target === r.id ? undefined : r.id,
                                   })}
                                 >
@@ -1058,42 +1097,14 @@ export function BenchListView({
 
                 <section>
                   <h3>Games</h3>
-                  <div className="dbg-table-wrap">
-                    <table className="dbg-table">
-                      <thead>
-                        <tr>
-                          <th>Target</th>
-                          <th>Guesser</th>
-                          <th>Outcome</th>
-                          <th className="n">Turns</th>
-                          <th className="n">Cost</th>
-                          <th className="n">Time</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {d.games.map((g) => {
-                          const meta = benchTargetMeta(g.target_category, g.target_tier);
-                          return (
-                            <tr key={g.id}>
-                              <td>
-                                <Link href={benchGameHref(selected.season, selected.run, g.id, filters)}>
-                                  <b>{g.target_title}</b>
-                                </Link>
-                                {meta && <span className="muted"> {meta}</span>}
-                              </td>
-                              <td>{benchRowGuesserKey(g)}</td>
-                              <td>
-                                <span className={`dbg-outcome ${g.outcome}`}>{g.outcome}</span>
-                              </td>
-                              <td className="n">{g.turns_used}</td>
-                              <td className="n">{cost(benchRowCost(g))}</td>
-                              <td className="n">{secs(g.duration_ms)}</td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
+                  <SortableTable
+                    columns={benchColumns(selected.season, selected.run, filters, sortState)}
+                    rows={sortBenchGames(d.games, query.sort, query.dir)}
+                    rowKey={(g) => g.id}
+                    sort={query.sort}
+                    dir={query.dir}
+                    onSort={(nextSort, nextDir) => setFilter({ sort: nextSort, dir: nextDir })}
+                  />
                 </section>
               </>
             )}
@@ -1104,7 +1115,7 @@ export function BenchListView({
   );
 }
 
-function BenchGamePage({ season, run, id, query }: { season: string; run: string; id: string; query: BenchFilters }) {
+function BenchGamePage({ season, run, id, query }: { season: string; run: string; id: string; query: BenchFilters & BenchSort }) {
   const s = useLoad<GameResult>(benchGameUrl(season, run, id));
   return <BenchGameView season={season} run={run} query={query} game={s} />;
 }
@@ -1118,7 +1129,7 @@ export function BenchGameView({
 }: {
   season: string;
   run: string;
-  query?: BenchFilters;
+  query?: BenchFilters & BenchSort;
   game: Load<GameResult>;
   defaultOpen?: boolean;
 }) {

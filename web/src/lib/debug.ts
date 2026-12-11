@@ -215,7 +215,25 @@ export interface BenchFilters {
   tier?: string;
 }
 
-export interface BenchQuery extends BenchFilters {
+export type BenchGameSort = "target" | "guesser" | "outcome" | "turns" | "cost" | "time";
+
+export const BENCH_SORTS = ["target", "guesser", "outcome", "turns", "cost", "time"] as const satisfies readonly BenchGameSort[];
+
+export const BENCH_SORT_DEFAULT_DIR: Record<BenchGameSort, SortDir> = {
+  target: "asc",
+  guesser: "asc",
+  outcome: "asc",
+  turns: "desc",
+  cost: "desc",
+  time: "desc",
+};
+
+export interface BenchSort {
+  sort?: BenchGameSort;
+  dir?: SortDir;
+}
+
+export interface BenchQuery extends BenchFilters, BenchSort {
   season?: string;
   run?: string;
 }
@@ -225,7 +243,7 @@ export type DebugRoute =
   | { view: "reports" }
   | { view: "game"; id: string; query: SiteQuery }
   | { view: "bench"; query: BenchQuery }
-  | { view: "benchGame"; season: string; run: string; id: string; query: BenchFilters };
+  | { view: "benchGame"; season: string; run: string; id: string; query: BenchFilters & BenchSort };
 
 const safeDecode = (s: string) => {
   try {
@@ -323,10 +341,18 @@ export function siteCategoryOptions(facetCategories: readonly string[], activeCa
   return [...categories].sort((a, b) => a.localeCompare(b));
 }
 
+const isBenchSort = (s: string | undefined): s is BenchGameSort => Boolean(s && (BENCH_SORTS as readonly string[]).includes(s));
+
 export function parseBenchQuery(search: string): BenchQuery {
   const p = new URLSearchParams(search);
   const get = (k: string) => p.get(k)?.trim() || undefined;
+  const rawSort = get("sort");
+  const sort = isBenchSort(rawSort) ? rawSort : undefined;
+  const rawDir = get("dir");
+  const dir = sort && isDir(rawDir) ? rawDir : undefined;
   return {
+    sort,
+    dir,
     season: get("season"),
     run: get("run"),
     guesser: get("guesser"),
@@ -361,6 +387,8 @@ export function parseDebugRoute(path: string): DebugRoute {
           ...(q.outcome ? { outcome: q.outcome } : {}),
           ...(q.category ? { category: q.category } : {}),
           ...(q.tier ? { tier: q.tier } : {}),
+          ...(q.sort ? { sort: q.sort } : {}),
+          ...(q.dir ? { dir: q.dir } : {}),
         },
       };
     }
@@ -375,13 +403,17 @@ export function benchQueryString(q: BenchQuery): string {
     const v = q[k]?.trim();
     if (v) p.set(k, v);
   }
+  if (q.sort) {
+    p.set("sort", q.sort);
+    if (q.dir && q.dir !== BENCH_SORT_DEFAULT_DIR[q.sort]) p.set("dir", q.dir);
+  }
   const s = p.toString();
   return s ? `?${s}` : "";
 }
 
 export const benchHref = (q: BenchQuery = {}) => `/debug/bench${benchQueryString(q)}`;
 
-export const benchGameHref = (season: string, run: string, id: string, filters: BenchFilters = {}) =>
+export const benchGameHref = (season: string, run: string, id: string, filters: BenchFilters & BenchSort = {}) =>
   `/debug/bench/${encodeURIComponent(season)}/${encodeURIComponent(run)}/${encodeURIComponent(id)}${benchQueryString(filters)}`;
 
 export const hasBenchFilters = (f: BenchFilters) => Boolean(f.guesser || f.target || f.outcome || f.category || f.tier);
@@ -412,6 +444,35 @@ export const benchResultGuesserKey = (g: Pick<GameResult, "guesser" | "guesserEf
 
 export const benchRowCost = (r: Pick<BenchGameRow, "guesser_cost_usd" | "answerer_cost_usd" | "judge_cost_usd">) =>
   r.guesser_cost_usd + r.answerer_cost_usd + r.judge_cost_usd;
+
+export function sortBenchGames(rows: readonly BenchGameRow[], sort?: BenchGameSort, dir?: SortDir): BenchGameRow[] {
+  if (!sort) return [...rows];
+  const d = dir ?? BENCH_SORT_DEFAULT_DIR[sort];
+  const text = (a: string, b: string) => a.toLowerCase().localeCompare(b.toLowerCase());
+  const key = (r: BenchGameRow): string | number => {
+    switch (sort) {
+      case "target":
+        return r.target_title;
+      case "guesser":
+        return benchRowGuesserKey(r);
+      case "outcome":
+        return r.outcome;
+      case "turns":
+        return r.turns_used;
+      case "cost":
+        return benchRowCost(r);
+      case "time":
+        return r.duration_ms;
+    }
+  };
+  return [...rows].sort((a, b) => {
+    const ka = key(a);
+    const kb = key(b);
+    const c = typeof ka === "number" && typeof kb === "number" ? ka - kb : text(String(ka), String(kb));
+    if (c !== 0) return d === "asc" ? c : -c;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  });
+}
 
 export const benchTargetMeta = (category: string, tier?: string | null) => [category, tier].filter(Boolean).join(", ");
 

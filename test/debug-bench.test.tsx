@@ -13,6 +13,8 @@ import {
   loadBenchGame,
   loadBenchGames,
   loadBenchRuns,
+  parseBenchQuery,
+  sortBenchGames,
   loadSiteGames,
   parseDebugRoute,
   resolveBenchRun,
@@ -148,6 +150,56 @@ describe("debug bench routing & URL helpers", () => {
     expect(resolveBenchRun(sampleRuns, { season: "season-1", run: "pilot" })).toEqual(sampleRuns[1]);
     expect(resolveBenchRun(sampleRuns, {})).toEqual(sampleRuns[0]);
     expect(resolveBenchRun([], {})).toBeNull();
+  });
+});
+
+describe("bench games sorting", () => {
+  const rows = [
+    makeRow({ id: "c", guesser: "b/two", targetId: "x", targetTitle: "zebra", outcome: "won", turns: 5, guesserCost: 0.05, durationMs: 3000 }),
+    makeRow({ id: "a", guesser: "A/one", targetId: "y", targetTitle: "Apple", outcome: "lost", turns: 9, guesserCost: 0.01, durationMs: 9000 }),
+    makeRow({ id: "b", guesser: "a/one", effort: "low", targetId: "y", targetTitle: "apple", outcome: "lost", turns: 9, guesserCost: 0.01, durationMs: 9000 }),
+  ];
+  const ids = (r: BenchGameRow[]) => r.map((x) => x.id);
+
+  it("parses and builds sort/dir, dropping invalid and default values", () => {
+    expect(parseBenchQuery("sort=cost&dir=asc")).toMatchObject({ sort: "cost", dir: "asc" });
+    expect(parseBenchQuery("sort=bogus&dir=asc")).toMatchObject({ sort: undefined, dir: undefined });
+    expect(parseBenchQuery("dir=asc")).toMatchObject({ sort: undefined, dir: undefined });
+    expect(benchHref({ season: "s", run: "r", sort: "cost", dir: "asc" })).toBe("/debug/bench?season=s&run=r&sort=cost&dir=asc");
+    expect(benchHref({ sort: "cost", dir: "desc" })).toBe("/debug/bench?sort=cost");
+    expect(benchHref({ dir: "asc" })).toBe("/debug/bench");
+    expect(benchGameHref("s", "r", "g", { outcome: "won", sort: "turns", dir: "asc" })).toBe("/debug/bench/s/r/g?outcome=won&sort=turns&dir=asc");
+    expect(benchGamesUrl("s", "r", { tier: "easy" })).not.toContain("sort");
+    expect(parseDebugRoute("bench/s/r/g?sort=time&dir=asc")).toMatchObject({ view: "benchGame", query: { sort: "time", dir: "asc" } });
+  });
+
+  it("keeps API order when unsorted and sorts every column both ways with id tiebreak", () => {
+    expect(ids(sortBenchGames(rows))).toEqual(["c", "a", "b"]);
+    expect(ids(sortBenchGames(rows, "target"))).toEqual(["a", "b", "c"]);
+    expect(ids(sortBenchGames(rows, "target", "desc"))).toEqual(["c", "a", "b"]);
+    expect(ids(sortBenchGames(rows, "guesser"))).toEqual(["a", "b", "c"]);
+    expect(ids(sortBenchGames(rows, "guesser", "desc"))).toEqual(["c", "b", "a"]);
+    expect(ids(sortBenchGames(rows, "outcome"))).toEqual(["a", "b", "c"]);
+    expect(ids(sortBenchGames(rows, "outcome", "desc"))).toEqual(["c", "a", "b"]);
+    expect(ids(sortBenchGames(rows, "turns"))).toEqual(["a", "b", "c"]);
+    expect(ids(sortBenchGames(rows, "turns", "asc"))).toEqual(["c", "a", "b"]);
+    expect(ids(sortBenchGames(rows, "cost"))).toEqual(["c", "a", "b"]);
+    expect(ids(sortBenchGames(rows, "cost", "asc"))).toEqual(["a", "b", "c"]);
+    expect(ids(sortBenchGames(rows, "time"))).toEqual(["a", "b", "c"]);
+    expect(ids(sortBenchGames(rows, "time", "asc"))).toEqual(["c", "a", "b"]);
+  });
+
+  it("renders sortable headers and sorted rows in BenchListView", () => {
+    const runs = { kind: "ok", data: { runs: sampleRuns } } as const;
+    const games = { kind: "ok", data: { season: "season-3", run: "full-1", games: rows, summary: summarizeBenchGames(rows) } } as const;
+    const html = renderToStaticMarkup(createElement(BenchListView, { runs, games, query: { sort: "turns", dir: "asc" } }));
+    for (const label of ["Target", "Guesser", "Outcome", "Turns", "Cost", "Time"]) expect(html).toContain(`<span class="dbg-sort-label">${label}</span>`);
+    expect(html).toContain('aria-sort="ascending"');
+    expect(html.match(/aria-sort="none"/g)?.length).toBe(5);
+    expect(html).toContain('href="/debug/bench/season-3/full-1/c?sort=turns&amp;dir=asc"');
+    const order = ["/full-1/c?", "/full-1/a?", "/full-1/b?"].map((k) => html.indexOf(k));
+    expect(order).toEqual([...order].sort((x, y) => x - y));
+    expect(order.every((i) => i > 0)).toBe(true);
   });
 });
 
