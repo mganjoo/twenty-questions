@@ -310,6 +310,115 @@ describe("transcripts and the debug API", () => {
       { title: "Eiffel Tower", category: "place", games: 1, last_played: "2026-11-28T00:00:00Z" },
     ]);
   });
+
+  it("filters, sorts, paginates, and returns facets from /api/debug/games", async () => {
+    const db = new LocalD1();
+    const archive = new D1Archive(db, "v");
+    await archive.stats("warm-up");
+    const insert = db.sqlite.prepare(
+      "INSERT INTO games VALUES (?, ?, ?, 1, ?, ?, ?, 0, ?, ?, ?, 1, 'v', '{}')",
+    );
+    // Deliberately include ties on finished_at, mixed-case titles, human + multiple AI guessers, outcomes, categories.
+    insert.run("g-1", "2026-11-28T10:00:00Z", "zebra", "animal", "human", "anthropic/haiku", "won", 8, 0.005);
+    insert.run("g-2", "2026-11-29T10:00:00Z", "Apple", "food", "google/gemini", "openai/gpt", "lost", 20, 0.04);
+    insert.run("g-3", "2026-11-29T10:00:00Z", "Banana", "food", "anthropic/opus", "anthropic/haiku", "forfeit", 4, 0.02);
+    insert.run("g-4", "2026-11-30T10:00:00Z", "Cat", "animal", "human", "google/flash", "error", 1, 0.001);
+    insert.run("g-5", "2026-11-27T10:00:00Z", "Delta", "place", "google/gemini", "google/flash", "won", 12, 0.015);
+
+    const fetchIds = async (qs: string) => {
+      const { status, body } = await get(archive, `/api/debug/games${qs}`);
+      expect(status).toBe(200);
+      return body;
+    };
+
+    // Default sort: finished_at DESC, tie-broken by id DESC (g-3 before g-2 at 2026-11-29).
+    const all = await fetchIds("");
+    expect(all.games.map((g: any) => g.id)).toEqual(["g-4", "g-3", "g-2", "g-1", "g-5"]);
+    expect(all.total).toBe(5);
+    expect(all.totalAll).toBe(5);
+    expect(all.facets).toEqual({
+      guessers: ["anthropic/opus", "google/gemini", "human"],
+      categories: ["animal", "food", "place"],
+    });
+
+    // Filtering: guesser=human, guesser=ai, exact model, outcome, category, combined.
+    const human = await fetchIds("?guesser=human");
+    expect(human.games.map((g: any) => g.id)).toEqual(["g-4", "g-1"]);
+    expect(human.total).toBe(2);
+    expect(human.totalAll).toBe(5);
+    expect(human.facets.guessers).toEqual(["anthropic/opus", "google/gemini", "human"]);
+
+    const ai = await fetchIds("?guesser=ai");
+    expect(ai.games.map((g: any) => g.id)).toEqual(["g-3", "g-2", "g-5"]);
+    expect(ai.total).toBe(3);
+
+    const model = await fetchIds("?guesser=google%2Fgemini");
+    expect(model.games.map((g: any) => g.id)).toEqual(["g-2", "g-5"]);
+
+    expect((await fetchIds("?outcome=won")).games.map((g: any) => g.id)).toEqual(["g-1", "g-5"]);
+    expect((await fetchIds("?category=food")).games.map((g: any) => g.id)).toEqual(["g-3", "g-2"]);
+    expect((await fetchIds("?guesser=human&outcome=won&category=animal&q=zeb")).games.map((g: any) => g.id)).toEqual(["g-1"]);
+
+    // Sorting: all 7 columns in both directions (case-insensitive text, deterministic tiebreakers).
+    const ids = async (qs: string) => (await fetchIds(qs)).games.map((g: any) => g.id);
+    expect(await ids("?sort=finished_at&dir=asc")).toEqual(["g-5", "g-1", "g-3", "g-2", "g-4"]);
+    expect(await ids("?sort=finished_at&dir=desc")).toEqual(["g-4", "g-3", "g-2", "g-1", "g-5"]);
+
+    expect(await ids("?sort=title&dir=asc")).toEqual(["g-2", "g-3", "g-4", "g-5", "g-1"]);
+    expect(await ids("?sort=title&dir=desc")).toEqual(["g-1", "g-5", "g-4", "g-3", "g-2"]);
+
+    expect(await ids("?sort=guesser&dir=asc")).toEqual(["g-3", "g-2", "g-5", "g-4", "g-1"]);
+    expect(await ids("?sort=guesser&dir=desc")).toEqual(["g-4", "g-1", "g-2", "g-5", "g-3"]);
+
+    expect(await ids("?sort=answerer&dir=asc")).toEqual(["g-3", "g-1", "g-4", "g-5", "g-2"]);
+    expect(await ids("?sort=answerer&dir=desc")).toEqual(["g-2", "g-4", "g-5", "g-3", "g-1"]);
+
+    expect(await ids("?sort=outcome&dir=asc")).toEqual(["g-4", "g-3", "g-2", "g-1", "g-5"]);
+    expect(await ids("?sort=outcome&dir=desc")).toEqual(["g-1", "g-5", "g-2", "g-3", "g-4"]);
+
+    expect(await ids("?sort=turns_used&dir=asc")).toEqual(["g-4", "g-3", "g-1", "g-5", "g-2"]);
+    expect(await ids("?sort=turns_used&dir=desc")).toEqual(["g-2", "g-5", "g-1", "g-3", "g-4"]);
+
+    expect(await ids("?sort=cost_usd&dir=asc")).toEqual(["g-4", "g-1", "g-5", "g-3", "g-2"]);
+    expect(await ids("?sort=cost_usd&dir=desc")).toEqual(["g-2", "g-3", "g-5", "g-1", "g-4"]);
+
+    // Default dir per column when dir is omitted.
+    expect(await ids("?sort=title")).toEqual(["g-2", "g-3", "g-4", "g-5", "g-1"]);
+    expect(await ids("?sort=turns_used")).toEqual(["g-2", "g-5", "g-1", "g-3", "g-4"]);
+
+    // Invalid sort/dir fall back cleanly without errors.
+    expect(await ids("?sort=bogus;DROP+TABLE+games&dir=asc")).toEqual(["g-4", "g-3", "g-2", "g-1", "g-5"]);
+    expect(await ids("?sort=title&dir=sideways")).toEqual(["g-2", "g-3", "g-4", "g-5", "g-1"]);
+
+    // Pagination: limit & offset, including clamping.
+    const page1 = await fetchIds("?limit=2&offset=0");
+    expect(page1.games.map((g: any) => g.id)).toEqual(["g-4", "g-3"]);
+    expect(page1.total).toBe(5);
+    const page2 = await fetchIds("?limit=2&offset=2");
+    expect(page2.games.map((g: any) => g.id)).toEqual(["g-2", "g-1"]);
+    const page3 = await fetchIds("?limit=2&offset=4");
+    expect(page3.games.map((g: any) => g.id)).toEqual(["g-5"]);
+    expect((await fetchIds("?limit=-5&offset=-3")).games.map((g: any) => g.id)).toEqual(["g-4"]);
+    expect((await archive.siteGames({ sort: "invalid" as any, dir: "asc", limit: 999 })).games).toHaveLength(5);
+  });
+
+  it("falls back to findGames when a DebugApi stub omits siteGames", async () => {
+    const stub = {
+      findGames: async () => [],
+      things: async () => [],
+      game: async () => null,
+      feedback: async () => [],
+    };
+    const res = await handleApi(new Request("https://x/api/debug/games?q=paris"), "v", {
+      caps: new Caps(),
+      games: {} as never,
+      jev,
+      debug: stub,
+      debugAccess: { verify: async () => true },
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ games: [] });
+  });
 });
 
 describe("reports", () => {

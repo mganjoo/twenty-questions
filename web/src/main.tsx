@@ -29,7 +29,7 @@ function App() {
   let screen = <Play route={route} />;
   if (path.startsWith("/game/")) screen = <Game id={path.slice("/game/".length)} />;
   else if (path === "/leaderboard") screen = <Leaderboard />;
-  else if (path === "/debug" || path.startsWith("/debug/")) screen = <Debug path={route.slice("/debug/".length)} />;
+  else if (path === "/debug" || path.startsWith("/debug/")) screen = <Debug path={route.slice("/debug".length)} />;
   else if (path.startsWith("/replay/")) screen = <Replay path={route.slice("/replay/".length)} />;
 
   return (

@@ -2,7 +2,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { emptyUsage, type GameEvent, type GameResult } from "../src/engine/types";
-import { summarizeBenchGames, type BenchGameRow, type BenchRunSummary } from "../src/server/archive";
+import { summarizeBenchGames, type BenchGameRow, type BenchRunSummary, type GameListing, type LiveGameListing, type SiteGamesResponse } from "../src/server/archive";
+import type { FeedbackRow } from "../src/server/feedback";
 import {
   benchFacets,
   benchGameHref,
@@ -12,10 +13,11 @@ import {
   loadBenchGame,
   loadBenchGames,
   loadBenchRuns,
+  loadSiteGames,
   parseDebugRoute,
   resolveBenchRun,
 } from "../web/src/lib/debug";
-import { BenchGameView, BenchListView } from "../web/src/screens/Debug";
+import { BenchGameView, BenchListView, ReportsView, SiteListView } from "../web/src/screens/Debug";
 
 function makeRow(o: {
   id?: string;
@@ -104,11 +106,16 @@ const sampleGame: GameResult = {
 };
 
 describe("debug bench routing & URL helpers", () => {
-  it("parses site, game, bench list, and bench game routes", () => {
-    expect(parseDebugRoute("")).toEqual({ view: "site" });
+  it("parses site, reports, game, bench list, and bench game routes", () => {
+    expect(parseDebugRoute("")).toEqual({
+      view: "site",
+      query: { q: undefined, guesser: undefined, outcome: undefined, category: undefined, sort: undefined, dir: undefined },
+    });
+    expect(parseDebugRoute("reports")).toEqual({ view: "reports" });
     expect(parseDebugRoute("0b8a3c52-1f2e-4c8b-9a0d-2e5f6a7b8c9d")).toEqual({
       view: "game",
       id: "0b8a3c52-1f2e-4c8b-9a0d-2e5f6a7b8c9d",
+      query: { q: undefined, guesser: undefined, outcome: undefined, category: undefined, sort: undefined, dir: undefined },
     });
     expect(parseDebugRoute("bench")).toEqual({
       view: "bench",
@@ -168,6 +175,7 @@ describe("Debug Bench UI with mocked fetch", () => {
 
     // Top navigation
     expect(html).toContain('href="/debug"');
+    expect(html).toContain('href="/debug/reports"');
     expect(html).toContain('href="/debug/bench"');
     expect(html).toContain('aria-current="page"');
 
@@ -401,5 +409,197 @@ describe("Debug Bench UI with mocked fetch", () => {
     expect(html).toContain("by guesser");
     expect(html).toContain("upstream 502");
     expect(html).toContain("No events.");
+  });
+});
+
+describe("Debug Site & Reports UI", () => {
+  const siteRows: GameListing[] = [
+    {
+      id: "0b8a3c52-1f2e-4c8b-9a0d-2e5f6a7b8c9d",
+      finished_at: "2026-12-10T18:45:00.000Z",
+      title: "Eiffel Tower",
+      category: "place",
+      guesser: "human",
+      answerer: "anthropic/claude-opus-5.5",
+      outcome: "won",
+      turns_used: 9,
+      cost_usd: 0.0123,
+      app_version: "v1",
+    },
+    {
+      id: "1b8a3c52-1f2e-4c8b-9a0d-2e5f6a7b8c9e",
+      finished_at: "2026-12-10T17:10:00.000Z",
+      title: "Snow Leopard",
+      category: "animal",
+      guesser: "google/gemini-4-hydrogen",
+      answerer: "anthropic/claude-opus-5.5",
+      outcome: "lost",
+      turns_used: 20,
+      cost_usd: 0.0456,
+      app_version: "v1",
+    },
+  ];
+
+  const sitePayload = (overrides: Partial<SiteGamesResponse> = {}): SiteGamesResponse => ({
+    games: siteRows,
+    total: siteRows.length,
+    totalAll: siteRows.length,
+    facets: {
+      guessers: ["google/gemini-4-hydrogen", "human"],
+      categories: ["animal", "place"],
+    },
+    ...overrides,
+  });
+
+  const liveRow: LiveGameListing = {
+    id: "2b8a3c52-1f2e-4c8b-9a0d-2e5f6a7b8c9f",
+    startedAt: "2026-12-10T19:00:00.000Z",
+    mode: "human",
+    category: "place",
+    guesser: "human",
+    answerer: "anthropic/claude-opus-5.5",
+    status: "human",
+    title: "Machu Picchu",
+    turns_used: 3,
+    cost_usd: 0.004,
+  };
+
+  it("loads and renders the Site games table with Human filter, sort aria-sort, and hides empty In progress", async () => {
+    const requested: string[] = [];
+    const loaded = await loadSiteGames({}, {}, async (input, init) => {
+      requested.push(String(input));
+      expect(init?.redirect).toBe("manual");
+      return Response.json(sitePayload());
+    });
+    expect(requested).toEqual(["/api/debug/games?sort=finished_at&dir=desc&limit=100&offset=0"]);
+
+    const html = renderToStaticMarkup(
+      createElement(SiteListView, {
+        games: loaded,
+        live: { kind: "ok", data: { games: [{ ...liveRow, status: "archived" }] } },
+        query: {},
+      }),
+    );
+
+    // 3-tab nav with Site active
+    expect(html).toContain('<a href="/debug" class="on" aria-current="page">Site</a>');
+    expect(html).toContain('href="/debug/reports"');
+    expect(html).toContain('href="/debug/bench"');
+
+    // In progress hidden when no active games; Things pill wall removed
+    expect(html).not.toContain("In progress");
+    expect(html).not.toContain("dbg-things");
+
+    // Guesser dropdown has All, Human, AI (any), and distinct AI models (not duplicate human)
+    expect(html).toContain('<option value="" selected="">All</option>');
+    expect(html).toContain('<option value="human">Human</option>');
+    expect(html).toContain('<option value="ai">AI (any)</option>');
+    expect(html).toContain('<option value="google/gemini-4-hydrogen">google/gemini-4-hydrogen</option>');
+    expect(html).not.toContain('<option value="human">human</option>');
+
+    // Count line, columns, default Finished ↓ sort state, rows, no Clear or Load more
+    expect(html).toContain("2 games");
+    expect(html).not.toContain(">Clear<");
+    expect(html).not.toContain("Load more");
+    expect(html).toContain('aria-sort="descending"');
+    expect(html).toContain('aria-sort="none"');
+    expect(html).toContain("↓");
+    expect(html).toContain("2026-12-10 18:45");
+    expect(html).toContain(`href="/debug/${siteRows[0]!.id}"`);
+    expect(html).toContain("Eiffel Tower");
+    expect(html).toContain("$0.0123");
+    expect(html).toContain("Snow Leopard");
+    expect(html).toContain("$0.0456");
+  });
+
+  it("renders active filters, back-link query preservation, In progress strip, Load more, and empty/restricted states", () => {
+    const filteredHtml = renderToStaticMarkup(
+      createElement(SiteListView, {
+        games: { kind: "ok", data: sitePayload({ games: [siteRows[0]!], total: 120, totalAll: 142 }) },
+        live: { kind: "ok", data: { games: [liveRow] } },
+        query: { guesser: "human", outcome: "won", sort: "turns_used", dir: "asc" },
+      }),
+    );
+    expect(filteredHtml).toContain("In progress");
+    expect(filteredHtml).toContain("Machu Picchu");
+    expect(filteredHtml).toContain("120 of 142 games");
+    expect(filteredHtml).toContain('href="/debug"');
+    expect(filteredHtml).toContain(">Clear<");
+    expect(filteredHtml).toContain('aria-sort="ascending"');
+    expect(filteredHtml).toContain("↑");
+    expect(filteredHtml).toContain(
+      `href="/debug/${siteRows[0]!.id}?guesser=human&amp;outcome=won&amp;sort=turns_used&amp;dir=asc"`,
+    );
+    expect(filteredHtml).toContain(">Load more<");
+
+    const loadingMoreHtml = renderToStaticMarkup(
+      createElement(SiteListView, {
+        games: { kind: "ok", data: sitePayload({ games: [siteRows[0]!], total: 5, totalAll: 5 }) },
+        query: {},
+        loadingMore: true,
+      }),
+    );
+    expect(loadingMoreHtml).toContain("disabled");
+    expect(loadingMoreHtml).toContain(">Loading…<");
+
+    const emptyUnfiltered = renderToStaticMarkup(
+      createElement(SiteListView, {
+        games: { kind: "ok", data: sitePayload({ games: [], total: 0, totalAll: 0 }) },
+        query: {},
+      }),
+    );
+    expect(emptyUnfiltered).toContain("0 games");
+    expect(emptyUnfiltered).toContain("No games yet.");
+
+    const emptyFiltered = renderToStaticMarkup(
+      createElement(SiteListView, {
+        games: { kind: "ok", data: sitePayload({ games: [], total: 0, totalAll: 1 }) },
+        query: { q: "mars" },
+      }),
+    );
+    expect(emptyFiltered).toContain("0 of 1 game");
+    expect(emptyFiltered).toContain("No matching games.");
+
+    const restricted = renderToStaticMarkup(
+      createElement(SiteListView, {
+        games: { kind: "restricted" },
+        live: { kind: "ok", data: { games: [liveRow] } },
+        query: {},
+      }),
+    );
+    expect(restricted).toContain("Access restricted.");
+    expect(restricted).not.toContain("dbg-nav");
+    expect(restricted).not.toContain("Machu Picchu");
+    expect(restricted).not.toContain("Eiffel Tower");
+  });
+
+  it("renders ReportsView with nav, rows, empty state, and restricted gate", () => {
+    const rows: FeedbackRow[] = [
+      {
+        id: "f1",
+        created_at: "2026-12-10T18:00:00.000Z",
+        game_id: siteRows[0]!.id,
+        turn: 2,
+        kind: "factual_error",
+        text: "Answerer said no but it is in Paris.",
+        snapshot_json: JSON.stringify({ title: "Eiffel Tower", turn: { turn: 2, question: "Is it in France?", answer: "no" } }),
+        app_version: "v1",
+      },
+    ];
+    const okHtml = renderToStaticMarkup(createElement(ReportsView, { reports: { kind: "ok", data: { feedback: rows } } }));
+    expect(okHtml).toContain('<a href="/debug/reports" class="on" aria-current="page">Reports</a>');
+    expect(okHtml).toContain(`href="/debug/${siteRows[0]!.id}"`);
+    expect(okHtml).toContain("Eiffel Tower");
+    expect(okHtml).toContain("Turn 2: Is it in France? → no");
+    expect(okHtml).toContain("Answerer said no but it is in Paris.");
+
+    const emptyHtml = renderToStaticMarkup(createElement(ReportsView, { reports: { kind: "ok", data: { feedback: [] } } }));
+    expect(emptyHtml).toContain('aria-current="page"');
+    expect(emptyHtml).toContain("None.");
+
+    const restrictedHtml = renderToStaticMarkup(createElement(ReportsView, { reports: { kind: "restricted" } }));
+    expect(restrictedHtml).toContain("Access restricted.");
+    expect(restrictedHtml).not.toContain("dbg-nav");
+    expect(restrictedHtml).not.toContain("Eiffel Tower");
   });
 });

@@ -1,4 +1,4 @@
-import { createContext, Fragment, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Message } from "../../../src/engine/openrouter";
 import { ANSWER_TEXT } from "../../../src/engine/rules";
 import type { GameEvent, GameResult } from "../../../src/engine/types";
@@ -15,20 +15,27 @@ import {
   benchRowGuesserKey,
   benchRunsUrl,
   benchTargetMeta,
-  byCategory,
-  exactMatch,
   hasAnswererTrace,
   hasBenchFilters,
+  hasSiteFilters,
   inProgress,
   isGameUuid,
   lineCount,
   load,
   marks,
+  nextSortDir,
   parseDebugRoute,
   prettyArgs,
   preview,
   resolveBenchRun,
+  resolveSiteSort,
   shape,
+  SITE_PAGE_SIZE,
+  siteCategoryOptions,
+  siteGameHref,
+  siteGamesUrl,
+  siteGuesserOptions,
+  siteHref,
   splitReasonCitations,
   turnLabel,
   type BenchFacets,
@@ -42,7 +49,10 @@ import {
   type LiveGameListing,
   type Load,
   type Mark,
-  type ThingListing,
+  type SiteGameSort,
+  type SiteGamesResponse,
+  type SiteQuery,
+  type SortDir,
 } from "../lib/debug";
 import { navigate } from "../lib/nav";
 import { Link } from "../ui";
@@ -50,17 +60,21 @@ import { Link } from "../ui";
 // For milind only: /api/debug/* is gated by Cloudflare Access JWT verification (src/auth/access.ts).
 export function Debug({ path }: { path: string }) {
   const r = parseDebugRoute(path);
+  if (r.view === "reports") return <ReportsPage />;
   if (r.view === "bench") return <BenchPage query={r.query} />;
   if (r.view === "benchGame") return <BenchGamePage key={`${r.season}/${r.run}/${r.id}`} season={r.season} run={r.run} id={r.id} query={r.query} />;
-  if (r.view === "game") return <GamePage key={r.id} id={r.id} />;
-  return <ListPage />;
+  if (r.view === "game") return <GamePage key={r.id} id={r.id} query={r.query} />;
+  return <SitePage query={r.query} />;
 }
 
-function DebugNav({ active }: { active: "site" | "bench" }) {
+function DebugNav({ active }: { active: "site" | "reports" | "bench" }) {
   return (
     <nav className="dbg-nav" aria-label="Debug views">
       <Link href="/debug" className={active === "site" ? "on" : undefined} aria-current={active === "site" ? "page" : undefined}>
         Site
+      </Link>
+      <Link href="/debug/reports" className={active === "reports" ? "on" : undefined} aria-current={active === "reports" ? "page" : undefined}>
+        Reports
       </Link>
       <Link href="/debug/bench" className={active === "bench" ? "on" : undefined} aria-current={active === "bench" ? "page" : undefined}>
         Bench
@@ -106,96 +120,379 @@ const cost = (usd: number) => `$${usd.toFixed(4)}`;
 const pct = (x: number | null) => (x === null ? "–" : `${Math.round(x * 100)}%`);
 const secs = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 
-function ListPage() {
-  const [q, setQ] = useState("");
-  const [search, setSearch] = useState<string | null>(null);
-  const [thing, setThing] = useState<string | null>(null);
-  const [liveReload, setLiveReload] = useState(0);
-  const live = useLoad<{ games: LiveGameListing[] }>("/api/debug/live", liveReload);
-  const things = useLoad<{ things: ThingListing[] }>("/api/debug/things");
-  const reports = useLoad<{ feedback: FeedbackRow[] }>("/api/debug/feedback");
-  const found = useLoad<{ games: GameListing[] }>(search === null ? null : `/api/debug/games?q=${encodeURIComponent(search)}&limit=200`);
+const OUTCOMES = ["won", "lost", "forfeit", "error"] as const;
 
-  useEffect(() => {
-    if (found.kind === "ok" && search) {
-      const hit = exactMatch(search, found.data.games);
-      if (hit) navigate(`/debug/${hit.id}`);
-    }
-  }, [found, search]);
+export interface TableColumn<Row, K extends string = string> {
+  key: K;
+  label: string;
+  numeric?: boolean;
+  sortable?: boolean;
+  defaultDir?: SortDir;
+  render: (row: Row) => ReactNode;
+}
 
-  if (things.kind !== "ok") return <Gate s={things}>{() => null}</Gate>;
-
+export function SortableTable<Row, K extends string>({
+  columns,
+  rows,
+  rowKey,
+  sort,
+  dir,
+  onSort,
+  rowClassName,
+}: {
+  columns: readonly TableColumn<Row, K>[];
+  rows: readonly Row[];
+  rowKey: (row: Row) => string;
+  sort?: K;
+  dir?: SortDir;
+  onSort: (key: K, nextDir: SortDir) => void;
+  rowClassName?: (row: Row) => string | undefined;
+}) {
   return (
-    <div className="dbg">
-      <DebugNav active="site" />
-      <form
-        className="dbg-search"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const trimmed = q.trim();
-          if (isGameUuid(trimmed)) {
-            navigate(`/debug/${trimmed}`);
-            return;
-          }
-          setThing(null);
-          setSearch(trimmed);
-        }}
-      >
-        <input className="dbg-input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Game id or title" aria-label="Game id or title" />
-        <button className="btn small">Search</button>
-      </form>
-
-      {search !== null && (
-        <section>
-          <h3>{search ? `“${search}”` : "Latest"}</h3>
-          <Gate s={found}>{(d) => <GameList games={d.games} />}</Gate>
-        </section>
-      )}
-
-      <section>
-        <div className="dbg-head">
-          <h3>In progress</h3>
-          <button type="button" className="dbg-refresh" onClick={() => setLiveReload((n) => n + 1)}>
-            Refresh
-          </button>
-        </div>
-        <Gate s={live}>{(d) => <LiveGameList games={inProgress(d.games)} />}</Gate>
-      </section>
-
-      <section>
-        <h3>Things</h3>
-        {byCategory(things.data.things).map(([cat, list]) => (
-          <div key={cat} className="dbg-cat">
-            <div className="dbg-cat-name muted">{cat}</div>
-            <div className="dbg-things">
-              {list.map((t) => (
-                <button key={t.title} className={`dbg-thing${thing === t.title ? " on" : ""}`} onClick={() => setThing(thing === t.title ? null : t.title)}>
-                  {t.title} <span className="muted">{t.games}</span>
-                </button>
+    <div className="dbg-table-wrap">
+      <table className="dbg-table">
+        <thead>
+          <tr>
+            {columns.map((col) => {
+              const isSortable = col.sortable !== false;
+              const colDefaultDir = col.defaultDir ?? (col.numeric ? "desc" : "asc");
+              const isActive = isSortable && sort === col.key;
+              const activeDir = isActive ? (dir ?? colDefaultDir) : undefined;
+              const ariaSort = isSortable ? (isActive ? (activeDir === "asc" ? "ascending" : "descending") : "none") : undefined;
+              const thClass = [col.numeric ? "n" : "", isSortable ? "is-sortable" : ""].filter(Boolean).join(" ") || undefined;
+              return (
+                <th key={col.key} className={thClass} aria-sort={ariaSort}>
+                  {isSortable ? (
+                    <button
+                      type="button"
+                      className={isActive ? "dbg-sort on" : "dbg-sort"}
+                      onClick={() => onSort(col.key, nextSortDir(sort, dir, col.key, colDefaultDir))}
+                    >
+                      <span className="dbg-sort-label">{col.label}</span>
+                      <span className="dbg-sort-ind" aria-hidden="true">
+                        {isActive ? (activeDir === "asc" ? "↑" : "↓") : "↕"}
+                      </span>
+                    </button>
+                  ) : (
+                    col.label
+                  )}
+                </th>
+              );
+            })}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={rowKey(row)} className={rowClassName?.(row)}>
+              {columns.map((col) => (
+                <td key={col.key} className={col.numeric ? "n" : undefined}>
+                  {col.render(row)}
+                </td>
               ))}
-            </div>
-            {thing && list.some((t) => t.title === thing) && <ThingGames title={thing} />}
-          </div>
-        ))}
-        {!things.data.things.length && <p className="muted">No games yet.</p>}
-      </section>
-
-      <section>
-        <h3>Reports</h3>
-        <Gate s={reports}>
-          {(d) => (d.feedback.length ? <Reports rows={d.feedback} linked /> : <p className="muted">None.</p>)}
-        </Gate>
-      </section>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
 
-function ThingGames({ title }: { title: string }) {
-  const s = useLoad<{ games: GameListing[] }>(`/api/debug/games?q=${encodeURIComponent(title)}&limit=200`);
-  return <Gate s={s}>{(d) => <GameList games={d.games.filter((g) => g.title === title)} />}</Gate>;
+function SitePage({ query }: { query: SiteQuery }) {
+  const [liveReload, setLiveReload] = useState(0);
+  const live = useLoad<{ games: LiveGameListing[] }>("/api/debug/live", liveReload);
+  const [games, setGames] = useState<Load<SiteGamesResponse>>({ kind: "loading" });
+  const [loadingMore, setLoadingMore] = useState(false);
+  const reqIdRef = useRef(0);
+  const url = siteGamesUrl(query, { limit: SITE_PAGE_SIZE, offset: 0 });
+
+  useEffect(() => {
+    const reqId = ++reqIdRef.current;
+    setLoadingMore(false);
+    setGames((prev) => (prev.kind === "ok" ? prev : { kind: "loading" }));
+    load<SiteGamesResponse>(url).then((r) => {
+      if (reqId === reqIdRef.current) setGames(r);
+    });
+  }, [url]);
+
+  const handleLoadMore = () => {
+    if (loadingMore || games.kind !== "ok" || games.data.games.length >= games.data.total) return;
+    const reqId = reqIdRef.current;
+    const offset = games.data.games.length;
+    setLoadingMore(true);
+    load<SiteGamesResponse>(siteGamesUrl(query, { limit: SITE_PAGE_SIZE, offset })).then((r) => {
+      if (reqId !== reqIdRef.current) return;
+      setLoadingMore(false);
+      if (r.kind === "ok") {
+        setGames((prev) => {
+          if (prev.kind !== "ok") return r;
+          const seen = new Set(prev.data.games.map((g) => g.id));
+          return {
+            kind: "ok",
+            data: {
+              ...r.data,
+              games: [...prev.data.games, ...r.data.games.filter((g) => !seen.has(g.id))],
+            },
+          };
+        });
+      } else if (r.kind === "restricted") {
+        setGames(r);
+      }
+    });
+  };
+
+  return (
+    <SiteListView
+      games={games}
+      live={live}
+      query={query}
+      loadingMore={loadingMore}
+      onLoadMore={handleLoadMore}
+      onRefreshLive={() => setLiveReload((n) => n + 1)}
+    />
+  );
 }
 
-function LiveGameList({ games }: { games: LiveGameListing[] }) {
+export function SiteListView({
+  games,
+  live,
+  query,
+  loadingMore = false,
+  onLoadMore,
+  onRefreshLive,
+  onNavigate = navigate,
+}: {
+  games: Load<SiteGamesResponse>;
+  live?: Load<{ games: LiveGameListing[] }>;
+  query: SiteQuery;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
+  onRefreshLive?: () => void;
+  onNavigate?: (to: string) => void;
+}) {
+  const [qInput, setQInput] = useState(query.q ?? "");
+  useEffect(() => {
+    setQInput(query.q ?? "");
+  }, [query.q]);
+
+  if (games.kind !== "ok") return <Gate s={games}>{() => null}</Gate>;
+
+  const d = games.data;
+  const activeLive = live?.kind === "ok" ? inProgress(live.data.games) : [];
+  const filtered = hasSiteFilters(query);
+  const { sort, dir } = resolveSiteSort(query);
+  const guesserModels = siteGuesserOptions(d.facets.guessers, query.guesser);
+  const categories = siteCategoryOptions(d.facets.categories, query.category);
+  const outcomes = query.outcome && !(OUTCOMES as readonly string[]).includes(query.outcome) ? [...OUTCOMES, query.outcome] : [...OUTCOMES];
+
+  const setFilter = (patch: Partial<SiteQuery>) => {
+    onNavigate(siteHref({ ...query, ...patch }));
+  };
+
+  const columns: readonly TableColumn<GameListing, SiteGameSort>[] = [
+    {
+      key: "finished_at",
+      label: "Finished",
+      defaultDir: "desc",
+      render: (g) => <span className="dbg-when">{when(g.finished_at)}</span>,
+    },
+    {
+      key: "title",
+      label: "Target",
+      defaultDir: "asc",
+      render: (g) => (
+        <>
+          <Link href={siteGameHref(g.id, query)}>
+            <b>{g.title}</b>
+          </Link>
+          {g.category && <span className="muted"> {g.category}</span>}
+        </>
+      ),
+    },
+    {
+      key: "guesser",
+      label: "Guesser",
+      defaultDir: "asc",
+      render: (g) => g.guesser,
+    },
+    {
+      key: "answerer",
+      label: "Answerer",
+      defaultDir: "asc",
+      render: (g) => g.answerer,
+    },
+    {
+      key: "outcome",
+      label: "Outcome",
+      defaultDir: "asc",
+      render: (g) => <span className={`dbg-outcome ${g.outcome}`}>{g.outcome}</span>,
+    },
+    {
+      key: "turns_used",
+      label: "Turns",
+      numeric: true,
+      defaultDir: "desc",
+      render: (g) => g.turns_used,
+    },
+    {
+      key: "cost_usd",
+      label: "Cost",
+      numeric: true,
+      defaultDir: "desc",
+      render: (g) => cost(g.cost_usd),
+    },
+  ];
+
+  return (
+    <div className="dbg">
+      <DebugNav active="site" />
+
+      {activeLive.length > 0 && (
+        <section>
+          <div className="dbg-head">
+            <h3>In progress</h3>
+            <button type="button" className="dbg-refresh" onClick={onRefreshLive}>
+              Refresh
+            </button>
+          </div>
+          <LiveGameList games={activeLive} query={query} />
+        </section>
+      )}
+
+      <div className="dbg-bench-filters">
+        <form
+          className="dbg-field dbg-search-field"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const trimmed = qInput.trim();
+            if (isGameUuid(trimmed)) {
+              onNavigate(siteGameHref(trimmed, query));
+              return;
+            }
+            setFilter({ q: trimmed || undefined });
+          }}
+        >
+          <span>Search</span>
+          <div className="dbg-search">
+            <input
+              className="dbg-input"
+              value={qInput}
+              onChange={(e) => setQInput(e.target.value)}
+              placeholder="Game id or title"
+              aria-label="Game id or title"
+            />
+            <button type="submit" className="btn small">
+              Search
+            </button>
+          </div>
+        </form>
+
+        <label className="dbg-field">
+          <span>Guesser</span>
+          <select
+            className="dbg-select"
+            aria-label="Guesser"
+            value={query.guesser ?? ""}
+            onChange={(e) => setFilter({ guesser: e.target.value || undefined })}
+          >
+            <option value="">All</option>
+            <option value="human">Human</option>
+            <option value="ai">AI (any)</option>
+            {guesserModels.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="dbg-field">
+          <span>Outcome</span>
+          <select
+            className="dbg-select"
+            aria-label="Outcome"
+            value={query.outcome ?? ""}
+            onChange={(e) => setFilter({ outcome: e.target.value || undefined })}
+          >
+            <option value="">All</option>
+            {outcomes.map((o) => (
+              <option key={o} value={o}>
+                {o}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="dbg-field">
+          <span>Category</span>
+          <select
+            className="dbg-select"
+            aria-label="Category"
+            value={query.category ?? ""}
+            onChange={(e) => setFilter({ category: e.target.value || undefined })}
+          >
+            <option value="">All</option>
+            {categories.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        {filtered && (
+          <Link className="btn small dbg-bench-clear" href={siteHref({})}>
+            Clear
+          </Link>
+        )}
+      </div>
+
+      <p className="dbg-bench-count muted">
+        {filtered
+          ? `${d.total} of ${d.totalAll} ${d.totalAll === 1 ? "game" : "games"}`
+          : `${d.totalAll} ${d.totalAll === 1 ? "game" : "games"}`}
+      </p>
+
+      {!d.games.length ? (
+        <p className="muted">{filtered ? "No matching games." : "No games yet."}</p>
+      ) : (
+        <>
+          <SortableTable
+            columns={columns}
+            rows={d.games}
+            rowKey={(g) => g.id}
+            sort={sort}
+            dir={dir}
+            onSort={(nextSort, nextDir) => onNavigate(siteHref({ ...query, sort: nextSort, dir: nextDir }))}
+          />
+          {d.games.length < d.total && (
+            <div className="dbg-more">
+              <button type="button" className="btn small" disabled={loadingMore} onClick={onLoadMore}>
+                {loadingMore ? "Loading…" : "Load more"}
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function ReportsPage() {
+  const reports = useLoad<{ feedback: FeedbackRow[] }>("/api/debug/feedback");
+  return <ReportsView reports={reports} />;
+}
+
+export function ReportsView({ reports }: { reports: Load<{ feedback: FeedbackRow[] }> }) {
+  if (reports.kind !== "ok") return <Gate s={reports}>{() => null}</Gate>;
+  return (
+    <div className="dbg">
+      <DebugNav active="reports" />
+      {reports.data.feedback.length ? <Reports rows={reports.data.feedback} linked /> : <p className="muted">None.</p>}
+    </div>
+  );
+}
+
+function LiveGameList({ games, query = {} }: { games: LiveGameListing[]; query?: SiteQuery }) {
   if (!games.length) return <p className="muted">None.</p>;
   return (
     <ul className="dbg-games">
@@ -203,7 +500,7 @@ function LiveGameList({ games }: { games: LiveGameListing[] }) {
         const badge = g.status === "done" && g.outcome ? g.outcome : g.status;
         return (
           <li key={g.id}>
-            <Link href={`/debug/${g.id}`}>
+            <Link href={siteGameHref(g.id, query)}>
               <span className={`dbg-outcome ${badge}`}>{badge}</span>{" "}
               <b>{g.title ?? `(${g.category})`}</b>{" "}
               <span className="muted">
@@ -217,22 +514,6 @@ function LiveGameList({ games }: { games: LiveGameListing[] }) {
           </li>
         );
       })}
-    </ul>
-  );
-}
-
-function GameList({ games }: { games: GameListing[] }) {
-  if (!games.length) return <p className="muted">No games.</p>;
-  return (
-    <ul className="dbg-games">
-      {games.map((g) => (
-        <li key={g.id}>
-          <Link href={`/debug/${g.id}`}>
-            <span className={`dbg-outcome ${g.outcome}`}>{g.outcome}</span> <b>{g.title}</b> <span className="muted">· {g.guesser} vs {g.answerer} · {g.turns_used} turns · {cost(g.cost_usd)} · {when(g.finished_at)}</span>
-            <div className="dbg-id muted">{g.id}</div>
-          </Link>
-        </li>
-      ))}
     </ul>
   );
 }
@@ -306,7 +587,7 @@ function Fold({
   );
 }
 
-function GamePage({ id }: { id: string }) {
+function GamePage({ id, query = {} }: { id: string; query?: SiteQuery }) {
   const [reload, setReload] = useState(0);
   const s = useLoad<DebugGame>(`/api/debug/games/${encodeURIComponent(id)}`, reload);
   const reports = useLoad<{ feedback: FeedbackRow[] }>(`/api/debug/feedback?game=${encodeURIComponent(id)}`);
@@ -316,7 +597,7 @@ function GamePage({ id }: { id: string }) {
   return (
     <div className="dbg">
       <div className="dbg-head">
-        <Link className="quiet dbg-back" href="/debug">
+        <Link className="quiet dbg-back" href={siteHref(query)}>
           ← All games
         </Link>
         {s.kind === "ok" && s.data.live && (

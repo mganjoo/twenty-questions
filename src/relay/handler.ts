@@ -2,16 +2,20 @@ import type { AccessVerifier } from "../auth/access";
 import type { JevClient } from "../engine/jev";
 import { classifyCategory, classifyMany } from "../engine/judge";
 import { fetchArticle, fetchRedirects, resolveTitle } from "../engine/wiki";
-import type {
-  ArchivedGameSummary,
-  BenchGamesFilter,
-  BenchGamesResponse,
-  BenchRunSummary,
-  DebugGame,
-  GameListing,
-  GameStats,
-  LiveGameListing,
-  ThingListing,
+import {
+  isSiteGameSort,
+  isSortDir,
+  type ArchivedGameSummary,
+  type BenchGamesFilter,
+  type BenchGamesResponse,
+  type BenchRunSummary,
+  type DebugGame,
+  type GameListing,
+  type GameStats,
+  type LiveGameListing,
+  type SiteGamesQuery,
+  type SiteGamesResponse,
+  type ThingListing,
 } from "../server/archive";
 import { MAX_REPORT_CHARS, type FeedbackKind, type FeedbackRow, type ReportSource, reportSnapshot } from "../server/feedback";
 import { pickRandomTargets, type HumanTarget } from "../server/humanPool";
@@ -54,6 +58,7 @@ export interface GamesApi {
 // Read-only views of archived games for the debug page.
 export interface DebugApi {
   findGames(o: { q?: string; limit?: number; before?: string }): Promise<GameListing[]>;
+  siteGames?(o: SiteGamesQuery): Promise<SiteGamesResponse>;
   things(): Promise<ThingListing[]>;
   game(id: string): Promise<DebugGame | null>;
   feedback(game?: string): Promise<FeedbackRow[]>;
@@ -527,8 +532,28 @@ async function debugApi(url: URL, debug: DebugApi, d: RelayDeps): Promise<Respon
   const p = url.searchParams;
   if (url.pathname === "/api/debug/live") return json(200, { games: await liveGames(debug, d) });
   if (url.pathname === "/api/debug/games") {
-    const limit = p.has("limit") ? Number(p.get("limit")) : undefined;
-    return json(200, { games: await debug.findGames({ q: p.get("q")?.slice(0, 200) ?? undefined, limit, before: p.get("before") ?? undefined }) });
+    const rawLimit = p.get("limit")?.trim();
+    const limit = rawLimit ? Number(rawLimit) : undefined;
+    const rawOffset = p.get("offset")?.trim();
+    const offset = rawOffset ? Number(rawOffset) : undefined;
+    const rawSort = p.get("sort")?.trim();
+    const sort = isSiteGameSort(rawSort) ? rawSort : undefined;
+    const sortInvalid = Boolean(rawSort && !sort);
+    const rawDir = p.get("dir")?.trim();
+    const dir = !sortInvalid && isSortDir(rawDir) ? rawDir : undefined;
+    const query: SiteGamesQuery = {
+      q: p.get("q")?.slice(0, 200) ?? undefined,
+      guesser: p.get("guesser")?.trim().slice(0, 200) || undefined,
+      outcome: p.get("outcome")?.trim().slice(0, 50) || undefined,
+      category: p.get("category")?.trim().slice(0, 100) || undefined,
+      sort,
+      dir,
+      limit,
+      offset,
+      before: p.get("before")?.trim().slice(0, 64) || undefined,
+    };
+    if (debug.siteGames) return json(200, await debug.siteGames(query));
+    return json(200, { games: await debug.findGames({ q: query.q, limit: query.limit, before: query.before }) });
   }
   if (url.pathname === "/api/debug/feedback") return json(200, { feedback: await debug.feedback(p.get("game")?.slice(0, 64) || undefined) });
   if (url.pathname === "/api/debug/things") return json(200, { things: await debug.things() });

@@ -58,6 +58,46 @@ export interface GameRow {
 
 export type GameListing = Pick<GameRow, "id" | "finished_at" | "category" | "guesser" | "answerer" | "outcome" | "turns_used" | "cost_usd" | "app_version"> & { title: string };
 
+export type SiteGameSort = "finished_at" | "title" | "guesser" | "answerer" | "outcome" | "turns_used" | "cost_usd";
+export type SortDir = "asc" | "desc";
+
+export interface SiteGamesQuery {
+  q?: string;
+  guesser?: string; // "human", "ai" (guesser != 'human'), or an exact model id
+  outcome?: string;
+  category?: string;
+  sort?: SiteGameSort;
+  dir?: SortDir;
+  limit?: number;
+  offset?: number;
+  before?: string; // preserved for backwards compatibility
+}
+
+export interface SiteGamesResponse {
+  games: GameListing[];
+  total: number; // count matching active filters
+  totalAll: number; // total archived games in table
+  facets: {
+    guessers: string[]; // distinct guesser values (sorted A–Z)
+    categories: string[]; // distinct category values (sorted A–Z)
+  };
+}
+
+const SITE_SORT_CONFIG: Record<SiteGameSort, { sql: string; defaultDir: SortDir }> = {
+  finished_at: { sql: "finished_at", defaultDir: "desc" },
+  title: { sql: "target_title COLLATE NOCASE", defaultDir: "asc" },
+  guesser: { sql: "guesser COLLATE NOCASE", defaultDir: "asc" },
+  answerer: { sql: "answerer COLLATE NOCASE", defaultDir: "asc" },
+  outcome: { sql: "outcome COLLATE NOCASE", defaultDir: "asc" },
+  turns_used: { sql: "turns_used", defaultDir: "desc" },
+  cost_usd: { sql: "cost_usd", defaultDir: "desc" },
+};
+
+export const isSiteGameSort = (s: unknown): s is SiteGameSort =>
+  typeof s === "string" && Object.prototype.hasOwnProperty.call(SITE_SORT_CONFIG, s);
+
+export const isSortDir = (d: unknown): d is SortDir => d === "asc" || d === "desc";
+
 export interface ThingListing {
   title: string;
   category: string;
@@ -308,29 +348,85 @@ export class D1Archive implements Archive {
     await this.db.batch(writes);
   }
 
-  // Debug viewer (read-only). `q` matches an id prefix or a title substring, any case.
-  async findGames(o: { q?: string; limit?: number; before?: string } = {}): Promise<GameListing[]> {
+  // Debug viewer (read-only). Filterable, sortable, paginated view of archived site games.
+  async siteGames(o: SiteGamesQuery = {}): Promise<SiteGamesResponse> {
     await this.schema();
     const where: string[] = [];
     const args: unknown[] = [];
     const q = o.q?.trim();
     if (q) {
-      where.push("(substr(id, 1, length(?1)) = ?1 OR instr(lower(target_title), lower(?1)) > 0)");
-      args.push(q);
+      where.push("(substr(id, 1, length(?)) = ? OR instr(lower(target_title), lower(?)) > 0)");
+      args.push(q, q, q);
     }
-    if (o.before) {
-      where.push(`finished_at < ?${args.length + 1}`);
-      args.push(o.before);
+    const guesser = o.guesser?.trim();
+    if (guesser) {
+      if (guesser === "ai") {
+        where.push("guesser != 'human'");
+      } else {
+        where.push("guesser = ?");
+        args.push(guesser);
+      }
     }
-    const limit = Math.min(Math.max(Math.trunc(o.limit ?? 50) || 50, 1), 200);
-    const { results } = await this.db
-      .prepare(
-        `SELECT id, finished_at, target_title AS title, category, guesser, answerer, outcome, turns_used, cost_usd, app_version FROM games
-         ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY finished_at DESC LIMIT ${limit}`,
-      )
-      .bind(...args)
-      .all<GameListing>();
-    return results;
+    const outcome = o.outcome?.trim();
+    if (outcome) {
+      where.push("outcome = ?");
+      args.push(outcome);
+    }
+    const category = o.category?.trim();
+    if (category) {
+      where.push("category = ?");
+      args.push(category);
+    }
+    const before = o.before?.trim();
+    if (before) {
+      where.push("finished_at < ?");
+      args.push(before);
+    }
+
+    const sortValid = o.sort === undefined || isSiteGameSort(o.sort);
+    const sort: SiteGameSort = isSiteGameSort(o.sort) ? o.sort : "finished_at";
+    const dir: SortDir = sortValid && isSortDir(o.dir) ? o.dir : SITE_SORT_CONFIG[sort].defaultDir;
+    const orderDir = dir === "asc" ? "ASC" : "DESC";
+    const orderBy =
+      sort === "finished_at"
+        ? `finished_at ${orderDir}, id DESC`
+        : `${SITE_SORT_CONFIG[sort].sql} ${orderDir}, finished_at DESC, id DESC`;
+
+    const limit = o.limit !== undefined && Number.isFinite(o.limit) ? Math.min(Math.max(Math.trunc(o.limit), 1), 200) : 50;
+    const offset = o.offset !== undefined && Number.isFinite(o.offset) ? Math.max(Math.trunc(o.offset), 0) : 0;
+    const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+
+    const [rowsRes, totalRow, totalAllRow, guesserRows, categoryRows] = await Promise.all([
+      this.db
+        .prepare(
+          `SELECT id, finished_at, target_title AS title, category, guesser, answerer, outcome, turns_used, cost_usd, app_version
+           FROM games ${whereSql} ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
+        )
+        .bind(...args, limit, offset)
+        .all<GameListing>(),
+      this.db.prepare(`SELECT COUNT(*) AS n FROM games ${whereSql}`).bind(...args).first<{ n: number }>(),
+      where.length ? this.db.prepare("SELECT COUNT(*) AS n FROM games").first<{ n: number }>() : Promise.resolve(null),
+      this.db.prepare("SELECT DISTINCT guesser FROM games").all<{ guesser: string }>(),
+      this.db.prepare("SELECT DISTINCT category FROM games").all<{ category: string }>(),
+    ]);
+
+    const total = Number(totalRow?.n ?? 0);
+    const totalAll = where.length ? Number(totalAllRow?.n ?? 0) : total;
+    const guessers = guesserRows.results
+      .map((r) => r.guesser)
+      .filter(Boolean)
+      .sort((a, b) => a.localeCompare(b));
+    const categories = categoryRows.results
+      .map((r) => r.category)
+      .filter(Boolean)
+      .sort((a, b) => a.localeCompare(b));
+
+    return { games: rowsRes.results, total, totalAll, facets: { guessers, categories } };
+  }
+
+  // Debug viewer (read-only). `q` matches an id prefix or a title substring, any case.
+  async findGames(o: { q?: string; limit?: number; before?: string } = {}): Promise<GameListing[]> {
+    return (await this.siteGames(o)).games;
   }
 
   // Every thing played, most recent first. The category is the latest game's.

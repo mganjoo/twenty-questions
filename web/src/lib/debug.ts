@@ -13,6 +13,10 @@ import type {
   GameListing,
   LiveGameListing,
   LiveGameStatus,
+  SiteGameSort,
+  SiteGamesQuery,
+  SiteGamesResponse,
+  SortDir,
   ThingListing,
 } from "../../../src/server/archive";
 import type { FeedbackRow } from "../../../src/server/feedback";
@@ -29,6 +33,10 @@ export type {
   GameListing,
   LiveGameListing,
   LiveGameStatus,
+  SiteGameSort,
+  SiteGamesQuery,
+  SiteGamesResponse,
+  SortDir,
   ThingListing,
 };
 
@@ -174,6 +182,31 @@ export const isGameUuid = (q: string) => UUID_RE.test(q.trim());
 // Games from /api/debug/live that are not yet archived in D1.
 export const inProgress = (games: readonly LiveGameListing[]): LiveGameListing[] => games.filter((g) => g.status !== "archived");
 
+export const SITE_SORTS = ["finished_at", "title", "guesser", "answerer", "outcome", "turns_used", "cost_usd"] as const satisfies readonly SiteGameSort[];
+
+export const SITE_SORT_DEFAULT_DIR: Record<SiteGameSort, SortDir> = {
+  finished_at: "desc",
+  title: "asc",
+  guesser: "asc",
+  answerer: "asc",
+  outcome: "asc",
+  turns_used: "desc",
+  cost_usd: "desc",
+};
+
+export const DEFAULT_SITE_SORT: SiteGameSort = "finished_at";
+export const DEFAULT_SITE_DIR: SortDir = "desc";
+export const SITE_PAGE_SIZE = 100;
+
+export interface SiteQuery {
+  q?: string;
+  guesser?: string;
+  outcome?: string;
+  category?: string;
+  sort?: SiteGameSort;
+  dir?: SortDir;
+}
+
 export interface BenchFilters {
   guesser?: string;
   target?: string;
@@ -188,8 +221,9 @@ export interface BenchQuery extends BenchFilters {
 }
 
 export type DebugRoute =
-  | { view: "site" }
-  | { view: "game"; id: string }
+  | { view: "site"; query: SiteQuery }
+  | { view: "reports" }
+  | { view: "game"; id: string; query: SiteQuery }
   | { view: "bench"; query: BenchQuery }
   | { view: "benchGame"; season: string; run: string; id: string; query: BenchFilters };
 
@@ -200,6 +234,94 @@ const safeDecode = (s: string) => {
     return s;
   }
 };
+
+const isSiteSort = (s: string | undefined): s is SiteGameSort => Boolean(s && (SITE_SORTS as readonly string[]).includes(s));
+const isDir = (d: string | undefined): d is SortDir => d === "asc" || d === "desc";
+
+export function parseSiteQuery(search: string): SiteQuery {
+  const p = new URLSearchParams(search);
+  const get = (k: string) => p.get(k)?.trim() || undefined;
+  const rawSort = get("sort");
+  const sort = isSiteSort(rawSort) ? rawSort : undefined;
+  const rawDir = get("dir");
+  const dir = (!rawSort || sort) && isDir(rawDir) ? rawDir : undefined;
+  return {
+    q: get("q"),
+    guesser: get("guesser"),
+    outcome: get("outcome"),
+    category: get("category"),
+    sort,
+    dir,
+  };
+}
+
+export function resolveSiteSort(q: Pick<SiteQuery, "sort" | "dir">): { sort: SiteGameSort; dir: SortDir } {
+  const sort = q.sort ?? DEFAULT_SITE_SORT;
+  const dir = q.dir ?? SITE_SORT_DEFAULT_DIR[sort];
+  return { sort, dir };
+}
+
+export function nextSortDir(activeSort: string | undefined, activeDir: SortDir | undefined, colKey: string, defaultDir: SortDir): SortDir {
+  if (activeSort === colKey) {
+    return (activeDir ?? defaultDir) === "asc" ? "desc" : "asc";
+  }
+  return defaultDir;
+}
+
+export function siteQueryString(q: SiteQuery): string {
+  const p = new URLSearchParams();
+  for (const k of ["q", "guesser", "outcome", "category"] as const) {
+    const v = q[k]?.trim();
+    if (v) p.set(k, v);
+  }
+  const { sort, dir } = resolveSiteSort(q);
+  if (sort !== DEFAULT_SITE_SORT || dir !== DEFAULT_SITE_DIR) {
+    p.set("sort", sort);
+    p.set("dir", dir);
+  }
+  const s = p.toString();
+  return s ? `?${s}` : "";
+}
+
+export const siteHref = (q: SiteQuery = {}) => `/debug${siteQueryString(q)}`;
+
+export const siteGameHref = (id: string, q: SiteQuery = {}) => `/debug/${encodeURIComponent(id)}${siteQueryString(q)}`;
+
+export const hasSiteFilters = (q: SiteQuery) => Boolean(q.q || q.guesser || q.outcome || q.category);
+
+export function siteGamesUrl(q: SiteQuery = {}, { limit = SITE_PAGE_SIZE, offset = 0 }: { limit?: number; offset?: number } = {}): string {
+  const p = new URLSearchParams();
+  for (const k of ["q", "guesser", "outcome", "category"] as const) {
+    const v = q[k]?.trim();
+    if (v) p.set(k, v);
+  }
+  const { sort, dir } = resolveSiteSort(q);
+  p.set("sort", sort);
+  p.set("dir", dir);
+  p.set("limit", String(limit));
+  p.set("offset", String(offset));
+  return `/api/debug/games?${p.toString()}`;
+}
+
+export const loadSiteGames = (
+  q: SiteQuery = {},
+  opts?: { limit?: number; offset?: number },
+  fetchFn: typeof fetch = fetch,
+) => load<SiteGamesResponse>(siteGamesUrl(q, opts), fetchFn);
+
+export function siteGuesserOptions(facetGuessers: readonly string[], activeGuesser?: string): string[] {
+  const models = new Set(facetGuessers.filter((g) => g && g !== "human" && g !== "ai"));
+  if (activeGuesser && activeGuesser !== "human" && activeGuesser !== "ai") {
+    models.add(activeGuesser);
+  }
+  return [...models].sort((a, b) => a.localeCompare(b));
+}
+
+export function siteCategoryOptions(facetCategories: readonly string[], activeCategory?: string): string[] {
+  const categories = new Set(facetCategories.filter(Boolean));
+  if (activeCategory) categories.add(activeCategory);
+  return [...categories].sort((a, b) => a.localeCompare(b));
+}
 
 export function parseBenchQuery(search: string): BenchQuery {
   const p = new URLSearchParams(search);
@@ -217,10 +339,11 @@ export function parseBenchQuery(search: string): BenchQuery {
 
 export function parseDebugRoute(path: string): DebugRoute {
   const qIdx = path.indexOf("?");
-  const pathname = (qIdx === -1 ? path : path.slice(0, qIdx)).replace(/^\/+/, "");
+  const pathname = (qIdx === -1 ? path : path.slice(0, qIdx)).replace(/^\/+/, "").replace(/\/+$/, "");
   const search = qIdx === -1 ? "" : path.slice(qIdx + 1);
-  if (!pathname) return { view: "site" };
-  if (pathname === "bench" || pathname === "bench/") {
+  if (!pathname) return { view: "site", query: parseSiteQuery(search) };
+  if (pathname === "reports") return { view: "reports" };
+  if (pathname === "bench") {
     return { view: "bench", query: parseBenchQuery(search) };
   }
   if (pathname.startsWith("bench/")) {
@@ -243,7 +366,7 @@ export function parseDebugRoute(path: string): DebugRoute {
     }
     return { view: "bench", query: q };
   }
-  return { view: "game", id: safeDecode(pathname) };
+  return { view: "game", id: safeDecode(pathname), query: parseSiteQuery(search) };
 }
 
 export function benchQueryString(q: BenchQuery): string {

@@ -10,13 +10,23 @@ import {
   exactMatch,
   fromEvents,
   hasAnswererTrace,
+  hasSiteFilters,
   inProgress,
   isGameUuid,
   lineCount,
   load,
   marks,
+  nextSortDir,
+  parseDebugRoute,
+  parseSiteQuery,
   preview,
+  resolveSiteSort,
   shape,
+  siteCategoryOptions,
+  siteGameHref,
+  siteGamesUrl,
+  siteGuesserOptions,
+  siteHref,
   splitReasonCitations,
   turnLabel,
 } from "../web/src/lib/debug";
@@ -237,5 +247,70 @@ describe("load", () => {
         throw new TypeError("network");
       }),
     ).toEqual({ kind: "error", status: 0 });
+  });
+});
+
+describe("site routing, query, and sort helpers", () => {
+  it("parses site query params, reports tab, and game back-link routes", () => {
+    expect(parseDebugRoute("")).toEqual({
+      view: "site",
+      query: { q: undefined, guesser: undefined, outcome: undefined, category: undefined, sort: undefined, dir: undefined },
+    });
+    expect(parseDebugRoute("?q=paris&guesser=human&outcome=won&category=place&sort=turns_used&dir=asc")).toEqual({
+      view: "site",
+      query: { q: "paris", guesser: "human", outcome: "won", category: "place", sort: "turns_used", dir: "asc" },
+    });
+    expect(parseDebugRoute("/?guesser=ai&sort=bogus&dir=asc")).toEqual({
+      view: "site",
+      query: { q: undefined, guesser: "ai", outcome: undefined, category: undefined, sort: undefined, dir: undefined },
+    });
+    expect(parseDebugRoute("reports")).toEqual({ view: "reports" });
+    expect(parseDebugRoute("/reports/")).toEqual({ view: "reports" });
+    expect(parseDebugRoute("/0b8a3c52-1f2e-4c8b-9a0d-2e5f6a7b8c9d?guesser=human&sort=title&dir=desc")).toEqual({
+      view: "game",
+      id: "0b8a3c52-1f2e-4c8b-9a0d-2e5f6a7b8c9d",
+      query: { q: undefined, guesser: "human", outcome: undefined, category: undefined, sort: "title", dir: "desc" },
+    });
+  });
+
+  it("builds clean site hrefs, game hrefs, API URLs, and toggles sort directions", () => {
+    expect(parseSiteQuery("dir=asc")).toEqual({
+      q: undefined,
+      guesser: undefined,
+      outcome: undefined,
+      category: undefined,
+      sort: undefined,
+      dir: "asc",
+    });
+    expect(resolveSiteSort({})).toEqual({ sort: "finished_at", dir: "desc" });
+    expect(resolveSiteSort({ sort: "title" })).toEqual({ sort: "title", dir: "asc" });
+    expect(resolveSiteSort({ sort: "cost_usd" })).toEqual({ sort: "cost_usd", dir: "desc" });
+
+    expect(nextSortDir("finished_at", "desc", "finished_at", "desc")).toBe("asc");
+    expect(nextSortDir("finished_at", "asc", "finished_at", "desc")).toBe("desc");
+    expect(nextSortDir("finished_at", "desc", "title", "asc")).toBe("asc");
+    expect(nextSortDir(undefined, undefined, "turns_used", "desc")).toBe("desc");
+
+    expect(siteHref({})).toBe("/debug");
+    expect(siteHref({ sort: "finished_at", dir: "desc" })).toBe("/debug");
+    expect(siteHref({ sort: "finished_at", dir: "asc" })).toBe("/debug?sort=finished_at&dir=asc");
+    expect(siteHref({ guesser: "human", outcome: "won", sort: "turns_used", dir: "asc" })).toBe(
+      "/debug?guesser=human&outcome=won&sort=turns_used&dir=asc",
+    );
+    expect(siteGameHref("g-1", { guesser: "human", sort: "title", dir: "asc" })).toBe(
+      "/debug/g-1?guesser=human&sort=title&dir=asc",
+    );
+    expect(siteGamesUrl({ q: "tower", guesser: "ai" }, { limit: 100, offset: 200 })).toBe(
+      "/api/debug/games?q=tower&guesser=ai&sort=finished_at&dir=desc&limit=100&offset=200",
+    );
+    expect(hasSiteFilters({})).toBe(false);
+    expect(hasSiteFilters({ sort: "title", dir: "asc" })).toBe(false);
+    expect(hasSiteFilters({ guesser: "human" })).toBe(true);
+  });
+
+  it("excludes human/ai from model dropdown options and preserves active unknown values", () => {
+    expect(siteGuesserOptions(["human", "z/model", "a/model"], "human")).toEqual(["a/model", "z/model"]);
+    expect(siteGuesserOptions(["a/model"], "m/custom")).toEqual(["a/model", "m/custom"]);
+    expect(siteCategoryOptions(["place", "animal"], "food")).toEqual(["animal", "food", "place"]);
   });
 });
