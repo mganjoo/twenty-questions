@@ -7,6 +7,7 @@ import { paretoFrontier, rowAvgTurns, rowKey } from "../web/src/lib/frontier";
 import { type Board, Leaderboard } from "../web/src/screens/Leaderboard";
 
 const season2: Board = JSON.parse(readFileSync("web/public/data/season-2/full-1/leaderboard.json", "utf8"));
+const season4: Board = JSON.parse(readFileSync("web/public/data/season-4/full-1/leaderboard.json", "utf8"));
 
 function makeRow(overrides: Partial<LeaderboardRow> & { guesser: string }): LeaderboardRow {
   const guesserCostPerGame = overrides.guesserCostPerGame ?? 0.05;
@@ -130,8 +131,10 @@ describe("Leaderboard", () => {
     };
     expect(cyOf("google/gemini-4-neon")).toBeLessThan(cyOf("anthropic/claude-haiku-5.5"));
 
-    // No CI whisker at rest, no NaN, no answerer-inclusive total cost, no pilot tag
+    // No CI whisker at rest, no effort trajectory legend/paths on single-effort season 2, no NaN
     expect(html).not.toContain('data-ci-whisker="true"');
+    expect(html).not.toContain("data-effort-trajectory=");
+    expect(html).not.toContain("Effort path");
     expect(html).not.toContain("NaN");
     expect(html).not.toContain("15.3¢");
     expect(html).not.toContain("Pilot");
@@ -194,15 +197,55 @@ describe("Leaderboard", () => {
     expect(restingHtml.match(/<div class="row panel"/g) ?? []).toHaveLength(2);
     expect(restingHtml).not.toContain('data-ci-whisker="true"');
 
-    // When active: renders 95% CI whisker and win-rate+CI+effort callout pill
+    // When active: renders 95% CI whisker, active effort trajectory, sibling pill, and win-rate+CI+effort callout pill
     const activeHtml = renderToStaticMarkup(
       createElement(Leaderboard, { initial: multiEffort, initialActive: "google/gemini-4-neon@high" }),
     );
     expect(activeHtml).toContain('data-ci-whisker="true"');
+    expect(activeHtml).toContain('data-effort-trajectory="google/gemini-4-neon" data-active="true"');
+    expect(activeHtml).toContain('data-sibling-label="google/gemini-4-neon@low"');
     expect(activeHtml).toContain("Gemini 4 Neon (high) · 83% ±13% · 15.9 turns · 13.7¢");
     expect(activeHtml).toContain('class="row panel active" data-row-key="google/gemini-4-neon@high"');
+    expect(activeHtml).toContain('class="row panel sibling" data-row-key="google/gemini-4-neon@low"');
     expect(activeHtml).not.toContain('class="row panel active" data-row-key="google/gemini-4-neon@low"');
     expect(activeHtml).not.toContain("NaN");
+  });
+
+  it("renders all 24 Season 4 configs with multi-effort trajectories, sibling highlighting, and GPT-6.3 Astra", () => {
+    const restingHtml = renderToStaticMarkup(createElement(Leaderboard, { initial: season4 }));
+    expect(restingHtml.match(/class="frontier-node /g) ?? []).toHaveLength(24);
+    expect(restingHtml.match(/data-frontier="true"/g) ?? []).toHaveLength(4);
+    expect(restingHtml.match(/data-frontier="false"/g) ?? []).toHaveLength(20);
+    expect(restingHtml).toContain("Effort path");
+    expect(restingHtml.match(/data-effort-trajectory="/g) ?? []).toHaveLength(4);
+    expect(restingHtml).toContain('data-effort-trajectory="google/gemini-4-neon"');
+    expect(restingHtml).toContain('data-effort-trajectory="openai/gpt-6.2-sol"');
+    expect(restingHtml).toContain('data-effort-trajectory="anthropic/claude-opus-5.5"');
+    expect(restingHtml).toContain('data-effort-trajectory="openai/gpt-6.3-astra"');
+    expect(restingHtml).toContain("GPT-6.3 Astra");
+    expect(restingHtml).toContain("GPT-6.2 Astra");
+    expect(restingHtml).not.toContain("NaN");
+
+    const activeNeonHtml = renderToStaticMarkup(
+      createElement(Leaderboard, { initial: season4, initialActive: "google/gemini-4-neon@high" }),
+    );
+    expect(activeNeonHtml).toContain('data-effort-trajectory="google/gemini-4-neon" data-active="true"');
+    expect(activeNeonHtml).toContain('data-row-key="google/gemini-4-neon@medium" data-frontier="false" data-sibling="true"');
+    expect(activeNeonHtml).toContain('data-row-key="google/gemini-4-neon@low" data-frontier="false" data-sibling="true"');
+    expect(activeNeonHtml).toContain('data-sibling-label="google/gemini-4-neon@medium"');
+    expect(activeNeonHtml).toContain('data-sibling-label="google/gemini-4-neon@low"');
+    expect(activeNeonHtml).toContain('class="row panel active" data-row-key="google/gemini-4-neon@high"');
+    expect(activeNeonHtml).toContain('class="row panel sibling" data-row-key="google/gemini-4-neon@medium"');
+    expect(activeNeonHtml).toContain('class="row panel sibling" data-row-key="google/gemini-4-neon@low"');
+    expect(activeNeonHtml).toContain('data-ci-whisker="true"');
+
+    const activeAstraHtml = renderToStaticMarkup(
+      createElement(Leaderboard, { initial: season4, initialActive: "openai/gpt-6.3-astra@medium" }),
+    );
+    expect(activeAstraHtml).toContain('data-effort-trajectory="openai/gpt-6.3-astra" data-active="true"');
+    expect(activeAstraHtml).toContain('data-sibling-label="openai/gpt-6.3-astra@low"');
+    expect(activeAstraHtml).toContain('class="row panel sibling" data-row-key="openai/gpt-6.3-astra@low"');
+    expect(activeAstraHtml).toContain('class="row panel" data-row-key="openai/gpt-6.2-astra@medium"');
   });
 
   it("renders a clickable button row only for models that have replays, and shows Pilot for pilot runs", () => {

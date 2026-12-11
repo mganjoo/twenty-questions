@@ -4,6 +4,7 @@ import type { ReasoningEffort } from "../../../src/engine/chat";
 import type { LeaderboardRow } from "../../../src/engine/scoring";
 import { modelName } from "../lib/clients";
 import {
+  effortSeries,
   formatAxisCost,
   formatCost,
   formatTurns,
@@ -11,11 +12,14 @@ import {
   monotoneAreaPath,
   monotoneCurvePath,
   paretoFrontier,
+  type PlacedLabel,
   placeLabels,
   rowAvgTurns,
   rowCost,
   rowKey,
+  sampleMonotoneCurve,
   shortModelName,
+  trajectoryPath,
   winRateAxis,
 } from "../lib/frontier";
 import { Back, Link } from "../ui";
@@ -92,8 +96,8 @@ function CostFrontierChart({ rows, active, onActive }: ChartProps) {
   const layout = useMemo(() => {
     if (plottable.length === 0) return null;
     const compact = width < 520;
-    const height = compact ? 196 : 228;
-    const pad = compact ? { top: 26, right: 14, bottom: 26, left: 36 } : { top: 28, right: 24, bottom: 28, left: 40 };
+    const height = compact ? 220 : 268;
+    const pad = compact ? { top: 30, right: 14, bottom: 26, left: 36 } : { top: 32, right: 24, bottom: 28, left: 40 };
     const plotW = Math.max(120, width - pad.left - pad.right);
     const plotH = Math.max(80, height - pad.top - pad.bottom);
 
@@ -120,7 +124,11 @@ function CostFrontierChart({ rows, active, onActive }: ChartProps) {
     const yOf = (rate: number) => pad.top + ((yTop - rate) / (yTop - yBottom)) * plotH;
 
     const guesserCounts = new Map<string, number>();
-    for (const r of plottable) guesserCounts.set(r.guesser, (guesserCounts.get(r.guesser) ?? 0) + 1);
+    const allFullNames: string[] = [];
+    for (const r of plottable) {
+      guesserCounts.set(r.guesser, (guesserCounts.get(r.guesser) ?? 0) + 1);
+      allFullNames.push(modelName(r.guesser));
+    }
 
     const { frontier, ids: frontierIds } = paretoFrontier(plottable);
     const points = plottable.map((row) => {
@@ -137,7 +145,7 @@ function CostFrontierChart({ rows, active, onActive }: ChartProps) {
       const t = (x - pad.left) / plotW;
       const frontierMember = frontierIds.has(key);
       const fullName = modelName(row.guesser);
-      const shortName = shortModelName(fullName);
+      const shortName = shortModelName(fullName, allFullNames);
       const baseLabel = compact ? shortName : fullName;
       const showEffortInLabel = row.effort != null && (guesserCounts.get(row.guesser) ?? 0) > 1;
       return {
@@ -158,7 +166,7 @@ function CostFrontierChart({ rows, active, onActive }: ChartProps) {
       };
     });
 
-    // Shrink hit targets for tight neighbors so no point's hit zone covers an adjacent point.
+    // Shrink hit targets for tight neighbors so no point's hit zone covers an adjacent point's center.
     for (const pt of points) {
       let nearest = Infinity;
       for (const other of points) {
@@ -167,20 +175,39 @@ function CostFrontierChart({ rows, active, onActive }: ChartProps) {
         if (dist < nearest) nearest = dist;
       }
       if (Number.isFinite(nearest)) {
-        pt.hitR = Math.max(4, Math.min(pt.hitR, nearest * 0.45));
+        pt.hitR = Math.max(1, Math.min(pt.hitR, nearest * 0.45));
       }
     }
 
     const frontierPts = frontier.map((r) => ({ x: xOf(rowCost(r)), y: yOf(r.winRate) }));
     const curvePath = frontierPts.length >= 2 ? monotoneCurvePath(frontierPts) : "";
     const areaPath = frontierPts.length >= 2 ? monotoneAreaPath(frontierPts, pad.top + plotH) : "";
+    const frontierSegments = sampleMonotoneCurve(frontierPts, 6);
+
+    const pointByKey = new Map(points.map((p) => [p.key, p]));
+    const trajectories = effortSeries(plottable)
+      .map((s) => {
+        const seriesPts = s.rows
+          .map((r) => pointByKey.get(rowKey(r)))
+          .filter((p): p is (typeof points)[number] => p != null);
+        if (seriesPts.length < 2) return null;
+        const geom = trajectoryPath(seriesPts, points);
+        return {
+          guesser: s.guesser,
+          points: seriesPts,
+          ...geom,
+        };
+      })
+      .filter((t): t is NonNullable<typeof t> => t != null);
 
     const labelCandidates = compact ? points.filter((p) => p.frontier) : points;
+    const labelBounds = { left: pad.left + 2, top: 14, right: width - pad.right + 4, bottom: pad.top + plotH - 2 };
     const labels = placeLabels(
       labelCandidates.map((p) => ({ id: p.key, label: p.label, x: p.x, y: p.y, frontier: p.frontier })),
-      { left: pad.left + 2, top: pad.top - 2, right: width - pad.right + 4, bottom: pad.top + plotH - 2 },
+      labelBounds,
       compact ? 10.5 : 11.5,
       points,
+      { avoidSegments: [...frontierSegments, ...trajectories.flatMap((t) => t.avoidSegments)] },
     );
 
     return {
@@ -199,22 +226,46 @@ function CostFrontierChart({ rows, active, onActive }: ChartProps) {
       points,
       curvePath,
       areaPath,
+      trajectories,
+      labelBounds,
       labels,
     };
   }, [plottable, width]);
 
   if (!layout) return null;
 
-  const { compact, height, pad, plotH, yTop, yBottom, xTicks, yTicks, xOf, yOf, points, curvePath, areaPath, labels } =
-    layout;
+  const {
+    compact,
+    height,
+    pad,
+    plotH,
+    yTop,
+    yBottom,
+    xTicks,
+    yTicks,
+    xOf,
+    yOf,
+    points,
+    curvePath,
+    areaPath,
+    trajectories,
+    labelBounds,
+    labels,
+  } = layout;
   const baselineY = pad.top + plotH;
   const activePoint = active ? points.find((p) => p.key === active) ?? null : null;
+  const activeTrajectory = activePoint
+    ? trajectories.find((t) => t.guesser === activePoint.row.guesser) ?? null
+    : null;
+  const siblingKeys = new Set(
+    activeTrajectory ? activeTrajectory.points.filter((p) => p.key !== active).map((p) => p.key) : [],
+  );
 
-  // Draw dominated first, frontier second, and active point on top so its glow & hit area stay unobstructed.
+  // Draw unrelated dominated first, frontier second, effort siblings third, and active point on top.
   const orderedPoints = [...points].sort((a, b) => {
-    const aAct = a.key === active ? 2 : a.frontier ? 1 : 0;
-    const bAct = b.key === active ? 2 : b.frontier ? 1 : 0;
-    return aAct - bAct;
+    const rank = (p: (typeof points)[number]) =>
+      p.key === active ? 3 : siblingKeys.has(p.key) ? 2 : p.frontier ? 1 : 0;
+    return rank(a) - rank(b);
   });
 
   const strokeGradId = `frontier-stroke-${uid}`;
@@ -238,35 +289,99 @@ function CostFrontierChart({ rows, active, onActive }: ChartProps) {
     const winPct = `${Math.round(activePoint.winRate * 100)}%`;
     const costStr = formatCost(activePoint.cost);
     const text = `${namePart}${effortPart} · ${winPct}${ciPart} · ${formatTurns(activePoint.avgTurns)} turns · ${costStr}`;
-    const charW = compact ? 6.0 : 6.7;
+    const charW = compact ? 5.65 : 6.7;
     const pillH = compact ? 24 : 26;
-    const pillW = Math.min(width - 8, Math.max(124, Math.round(text.length * charW + 24)));
-    let cy: number;
-    if (activeWhisker) {
-      const aboveWhisker = Math.min(activePoint.y - 28, activeWhisker.yLo - 18);
-      const belowWhisker = Math.max(activePoint.y + 28, activeWhisker.yHi + 18);
-      if (aboveWhisker - pillH / 2 >= 2) cy = aboveWhisker;
-      else if (belowWhisker + pillH / 2 <= height - 2) cy = belowWhisker;
-      else cy = activePoint.y - 28 - pillH / 2 < 2 ? activePoint.y + 28 : activePoint.y - 28;
-    } else {
-      const aboveY = activePoint.y - 28;
-      cy = aboveY - pillH / 2 < 2 ? activePoint.y + 28 : aboveY;
-    }
+    const pillW = Math.min(width - 8, Math.max(124, Math.round(text.length * charW + 22)));
     const minCx = pillW / 2 + 4;
     const maxCx = width - pillW / 2 - 4;
     const cx = Math.max(minCx, Math.min(maxCx, activePoint.x));
+
+    const aboveY = activeWhisker ? Math.min(activePoint.y - 28, activeWhisker.yLo - 18) : activePoint.y - 28;
+    const belowY = activeWhisker ? Math.max(activePoint.y + 28, activeWhisker.yHi + 18) : activePoint.y + 28;
+    const aboveFits = aboveY - pillH / 2 >= 2;
+    const belowFits = belowY + pillH / 2 <= height - 2;
+
+    const overlappingSiblings = (candCy: number) => {
+      if (!activeTrajectory) return [];
+      const left = cx - pillW / 2 - 12;
+      const right = cx + pillW / 2 + 12;
+      const top = candCy - pillH / 2 - 14;
+      const bottom = candCy + pillH / 2 + 14;
+      return activeTrajectory.points.filter(
+        (sib) => sib.key !== activePoint.key && sib.x >= left && sib.x <= right && sib.y >= top && sib.y <= bottom,
+      );
+    };
+
+    let cy: number;
+    if (aboveFits && belowFits) {
+      cy = overlappingSiblings(belowY).length < overlappingSiblings(aboveY).length ? belowY : aboveY;
+    } else if (aboveFits) {
+      cy = aboveY;
+    } else if (belowFits) {
+      cy = belowY;
+    } else {
+      cy = activePoint.y - 28 - pillH / 2 < 2 ? activePoint.y + 28 : activePoint.y - 28;
+    }
+
+    // If the chosen placement still sits on top of a sibling effort dot, nudge below the lowest overlapped sibling when room allows.
+    const hits = overlappingSiblings(cy);
+    if (hits.length > 0) {
+      const lowestSibY = Math.max(...hits.map((s) => s.y));
+      const nudgedBelow = Math.max(cy, lowestSibY + pillH / 2 + 16);
+      if (nudgedBelow + pillH / 2 <= height - 2 && overlappingSiblings(nudgedBelow).length < hits.length) {
+        cy = nudgedBelow;
+      }
+    }
     callout = { text, pillW, pillH, cx, cy };
   }
+
+  const siblingLabels: Map<string, PlacedLabel> =
+    activeTrajectory && callout
+      ? placeLabels(
+          activeTrajectory.points
+            .filter((p) => p.key !== active && p.row.effort != null)
+            .map((p) => ({
+              id: p.key,
+              label: `${p.row.effort!}  `,
+              x: p.x,
+              y: p.y,
+              frontier: true,
+            })),
+          labelBounds,
+          compact ? 11.5 : 12,
+          activeTrajectory.points,
+          {
+            avoidSegments: activeTrajectory.avoidSegments,
+            avoidBoxes: [
+              {
+                left: callout.cx - callout.pillW / 2 - 2,
+                right: callout.cx + callout.pillW / 2 + 2,
+                top: callout.cy - callout.pillH / 2 - 2,
+                bottom: callout.cy + callout.pillH / 2 + 2,
+              },
+            ],
+            labelPad: 6,
+          },
+        )
+      : new Map();
 
   const hasBaseTick = yTicks.includes(yBottom);
 
   return (
     <div className="panel frontier-panel">
       <div className="frontier-head">
-        <span className="frontier-legend">
-          <span className="frontier-dot" aria-hidden="true" />
-          Frontier
-        </span>
+        <div className="frontier-legends">
+          <span className="frontier-legend">
+            <span className="frontier-dot" aria-hidden="true" />
+            Frontier
+          </span>
+          {trajectories.length > 0 && (
+            <span className="frontier-legend effort-legend">
+              <span className="effort-swatch" aria-hidden="true" />
+              Effort path
+            </span>
+          )}
+        </div>
         <span className="frontier-caption">Cost / game</span>
       </div>
       <div className="frontier-chart" ref={wrapRef}>
@@ -357,14 +472,32 @@ function CostFrontierChart({ rows, active, onActive }: ChartProps) {
               fill={`url(#${fillGradId})`}
               pointerEvents="none"
               initial={reducedMotion ? false : { opacity: 0 }}
-              animate={{ opacity: activePoint && !activePoint.frontier ? 0.5 : 1 }}
+              animate={{ opacity: activePoint && !activePoint.frontier ? 0.45 : 1 }}
               transition={{ duration: 0.45 }}
             />
           )}
 
+          {/* Resting / inactive same-model effort trajectories (subtle dashed paths beneath the frontier curve) */}
+          {trajectories.length > 0 && (
+            <g pointerEvents="none">
+              {trajectories.map((traj) => {
+                if (activeTrajectory && traj.guesser === activeTrajectory.guesser) return null;
+                return (
+                  <path
+                    key={traj.guesser}
+                    d={traj.path}
+                    className={`effort-trajectory${activePoint ? " is-dimmed" : ""}`}
+                    data-effort-trajectory={traj.guesser}
+                    data-active="false"
+                  />
+                );
+              })}
+            </g>
+          )}
+
           {/* Soft glow underlay + crisp monotone frontier curve */}
           {curvePath && (
-            <g className="frontier-curve-group" pointerEvents="none" style={{ opacity: activePoint && !activePoint.frontier ? 0.52 : 1 }}>
+            <g className="frontier-curve-group" pointerEvents="none" style={{ opacity: activePoint && !activePoint.frontier ? 0.48 : 1 }}>
               <motion.path
                 d={curvePath}
                 fill="none"
@@ -389,6 +522,29 @@ function CostFrontierChart({ rows, active, onActive }: ChartProps) {
                 animate={{ pathLength: 1 }}
                 transition={{ duration: 0.85, ease: "easeOut" }}
               />
+            </g>
+          )}
+
+          {/* Active multi-effort trajectory (highlighted above the frontier curve with low -> high chevrons) */}
+          {activeTrajectory && (
+            <g
+              className="effort-trajectory-active-group"
+              data-effort-trajectory={activeTrajectory.guesser}
+              data-active="true"
+              pointerEvents="none"
+            >
+              <path d={activeTrajectory.path} className="effort-trajectory is-active-glow" filter={`url(#${curveGlowId})`} />
+              <path d={activeTrajectory.path} className="effort-trajectory is-active" />
+              {activeTrajectory.segments
+                .filter((seg) => seg.length >= 18)
+                .map((seg, idx) => (
+                  <path
+                    key={idx}
+                    d="M -3.2 -2.8 L 1.6 0 L -3.2 2.8"
+                    className="effort-chevron"
+                    transform={`translate(${seg.mid.x} ${seg.mid.y}) rotate(${seg.angleDeg})`}
+                  />
+                ))}
             </g>
           )}
 
@@ -418,9 +574,10 @@ function CostFrontierChart({ rows, active, onActive }: ChartProps) {
           <g pointerEvents="none">
             {orderedPoints.map((pt) => {
               const isActive = pt.key === active;
-              const dimmed = active !== null && !isActive;
+              const isSibling = siblingKeys.has(pt.key);
+              const dimmed = active !== null && !isActive && !isSibling;
               const placed = labels.get(pt.key);
-              if (!placed || isActive) return null;
+              if (!placed || isActive || isSibling) return null;
               return (
                 <text
                   key={pt.key}
@@ -438,20 +595,32 @@ function CostFrontierChart({ rows, active, onActive }: ChartProps) {
           {/* Interactive model nodes */}
           {orderedPoints.map((pt) => {
             const isActive = pt.key === active;
-            const dimmed = active !== null && !isActive;
+            const isSibling = siblingKeys.has(pt.key);
+            const dimmed = active !== null && !isActive && !isSibling;
             const winPct = Math.round(pt.winRate * 100);
             const effortLabel = pt.row.effort ? ` (${pt.row.effort})` : "";
             const ciLabel = pt.ci95 != null ? ` ±${Math.round(pt.ci95 * 100)}%` : "";
             const aria = `${pt.fullName}${effortLabel}: ${winPct}% win rate${ciLabel}, ${formatTurns(pt.avgTurns)} average turns, ${formatCost(pt.cost)} per game${pt.frontier ? ", on cost frontier" : ""}`;
-            const coreR = isActive ? (pt.frontier ? 6.2 : 5.4) : pt.frontier ? 4.6 : 3.8;
-            const haloR = isActive ? 15 : pt.frontier ? 9.5 : 0;
+            const coreR = isActive
+              ? pt.frontier
+                ? 6.2
+                : 5.4
+              : isSibling
+                ? pt.frontier
+                  ? 5.2
+                  : 4.5
+                : pt.frontier
+                  ? 4.6
+                  : 3.8;
+            const haloR = isActive ? 15 : isSibling ? 10.5 : pt.frontier ? 9.5 : 0;
 
             return (
               <g
                 key={pt.key}
-                className={`frontier-node${pt.frontier ? " is-frontier" : " is-dominated"}${isActive ? " is-active" : ""}${dimmed ? " is-dimmed" : ""}`}
+                className={`frontier-node${pt.frontier ? " is-frontier" : " is-dominated"}${isActive ? " is-active" : ""}${isSibling ? " is-sibling" : ""}${dimmed ? " is-dimmed" : ""}`}
                 data-row-key={pt.key}
                 data-frontier={pt.frontier ? "true" : "false"}
+                data-sibling={isSibling ? "true" : "false"}
                 role="button"
                 tabIndex={0}
                 aria-label={aria}
@@ -497,39 +666,96 @@ function CostFrontierChart({ rows, active, onActive }: ChartProps) {
                     cy={pt.y}
                     r={haloR}
                     pointerEvents="none"
-                    fill={isActive && !pt.frontier ? "rgba(243, 241, 255, 0.22)" : pt.color}
-                    fillOpacity={isActive ? 0.26 : 0.16}
-                    stroke={isActive ? (pt.frontier ? pt.color : "rgba(243, 241, 255, 0.6)") : "none"}
-                    strokeWidth={isActive ? 1.2 : 0}
-                    strokeOpacity={0.7}
+                    fill={
+                      isSibling
+                        ? "#7dd3fc"
+                        : isActive && !pt.frontier
+                          ? "rgba(243, 241, 255, 0.22)"
+                          : pt.color
+                    }
+                    fillOpacity={isActive ? 0.26 : isSibling ? 0.2 : 0.16}
+                    stroke={
+                      isActive
+                        ? pt.frontier
+                          ? pt.color
+                          : "rgba(243, 241, 255, 0.6)"
+                        : isSibling
+                          ? "rgba(125, 211, 252, 0.72)"
+                          : "none"
+                    }
+                    strokeWidth={isActive ? 1.2 : isSibling ? 1.1 : 0}
+                    strokeOpacity={0.75}
                   />
                 )}
 
-                {/* Node core */}
+                {/* Node core (visual only; hit area above enforces non-overlapping pointer targets) */}
                 <circle
                   cx={pt.x}
                   cy={pt.y}
                   r={coreR}
+                  pointerEvents="none"
                   fill={
                     pt.frontier
                       ? "#ffffff"
                       : isActive
                         ? "#f3f1ff"
-                        : "rgba(154, 156, 196, 0.34)"
+                        : isSibling
+                          ? "rgba(125, 211, 252, 0.42)"
+                          : "rgba(154, 156, 196, 0.34)"
                   }
                   stroke={
                     pt.frontier
                       ? pt.color
                       : isActive
                         ? "#c9c2ff"
-                        : "rgba(243, 241, 255, 0.45)"
+                        : isSibling
+                          ? "#7dd3fc"
+                          : "rgba(243, 241, 255, 0.45)"
                   }
-                  strokeWidth={pt.frontier ? 2.2 : isActive ? 2 : 1.3}
+                  strokeWidth={pt.frontier ? 2.2 : isActive ? 2 : isSibling ? 1.9 : 1.3}
                   filter={isActive || pt.frontier ? `url(#${nodeGlowId})` : undefined}
                 />
               </g>
             );
           })}
+
+          {/* Compact effort badges on sibling points when hovering/focusing a multi-effort model */}
+          {activeTrajectory && siblingLabels.size > 0 && (
+            <g pointerEvents="none">
+              {activeTrajectory.points.map((pt) => {
+                const placed = siblingLabels.get(pt.key);
+                if (!placed || !pt.row.effort) return null;
+                const text = pt.row.effort;
+                const pillH = 17;
+                const pillW = Math.max(30, Math.round(text.length * 6.0 + 12));
+                const rawCx =
+                  placed.anchor === "start"
+                    ? placed.x + pillW / 2 - 2
+                    : placed.anchor === "end"
+                      ? placed.x - pillW / 2 + 2
+                      : placed.x;
+                const cx = Math.max(pillW / 2 + 2, Math.min(width - pillW / 2 - 2, rawCx));
+                const cy = Math.max(pillH / 2 + 2, Math.min(height - pillH / 2 - 2, placed.y - 3.5));
+                return (
+                  <g key={pt.key} className="effort-sibling-pill" data-sibling-label={pt.key}>
+                    <rect
+                      x={cx - pillW / 2}
+                      y={cy - pillH / 2}
+                      width={pillW}
+                      height={pillH}
+                      rx={pillH / 2}
+                      fill="rgba(14, 18, 44, 0.92)"
+                      stroke="rgba(125, 211, 252, 0.58)"
+                      strokeWidth={1}
+                    />
+                    <text x={cx} y={cy + 3.5} textAnchor="middle" className="effort-sibling-text">
+                      {text}
+                    </text>
+                  </g>
+                );
+              })}
+            </g>
+          )}
 
           {/* Floating callout pill for the active model */}
           {activePoint && callout && (
@@ -583,6 +809,16 @@ export function Leaderboard({ initial, initialActive }: { initial?: Board | null
     [board],
   );
 
+  const multiEffortGuessers = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const r of sortedRows) counts.set(r.guesser, (counts.get(r.guesser) ?? 0) + 1);
+    return new Set([...counts.entries()].filter(([, n]) => n > 1).map(([g]) => g));
+  }, [sortedRows]);
+
+  const activeGuesser = activeKey
+    ? sortedRows.find((r) => rowKey(r) === activeKey)?.guesser ?? null
+    : null;
+
   const empty = board === null || (board !== undefined && sortedRows.length === 0);
   const hasRows = board !== null && board !== undefined && sortedRows.length > 0;
 
@@ -614,7 +850,9 @@ export function Leaderboard({ initial, initialActive }: { initial?: Board | null
                 (g) => g.guesser === r.guesser && (g.guesserEffort ?? undefined) === (r.effort ?? undefined),
               );
               const isActive = activeKey === key;
-              const rowClass = isActive ? "row panel active" : "row panel";
+              const isSibling =
+                !isActive && activeGuesser !== null && r.guesser === activeGuesser && multiEffortGuessers.has(r.guesser);
+              const rowClass = isActive ? "row panel active" : isSibling ? "row panel sibling" : "row panel";
               const cells = (
                 <>
                   <div className="rank">{i + 1}</div>
@@ -651,7 +889,12 @@ export function Leaderboard({ initial, initialActive }: { initial?: Board | null
                       {cells}
                     </button>
                   ) : (
-                    <div className={rowClass} data-row-key={key} {...hoverHandlers}>
+                    <div
+                      className={rowClass}
+                      data-row-key={key}
+                      onClick={() => setActiveKey((cur) => (cur === key ? null : key))}
+                      {...hoverHandlers}
+                    >
                       {cells}
                     </div>
                   )}

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { ReasoningEffort } from "../src/engine/chat";
 import type { LeaderboardRow } from "../src/engine/scoring";
 import {
+  effortSeries,
   formatAxisCost,
   formatCost,
   formatTurns,
@@ -10,15 +11,21 @@ import {
   monotoneAreaPath,
   monotoneCurvePath,
   paretoFrontier,
+  placeLabels,
   rowAvgTurns,
   rowCost,
   rowKey,
+  sampleMonotoneCurve,
   shortModelName,
+  trajectoryPath,
   turnsAxis,
 } from "../web/src/lib/frontier";
 
 const season2: { rows: LeaderboardRow[] } = JSON.parse(
   readFileSync("web/public/data/season-2/full-1/leaderboard.json", "utf8"),
+);
+const season4: { rows: LeaderboardRow[] } = JSON.parse(
+  readFileSync("web/public/data/season-4/full-1/leaderboard.json", "utf8"),
 );
 
 function row(
@@ -248,10 +255,78 @@ describe("monotoneCurvePath", () => {
 });
 
 describe("shortModelName", () => {
-  it("strips leading vendor/generation prefixes for compact mobile labels", () => {
+  it("strips leading vendor prefixes while keeping GPT and colliding sibling versions distinct", () => {
     expect(shortModelName("Gemini 4 Neon")).toBe("Neon");
     expect(shortModelName("Gemini 3.8 Flash")).toBe("Flash");
-    expect(shortModelName("GPT-5.6 Sol")).toBe("Sol");
+    expect(shortModelName("GPT-5.6 Sol")).toBe("Sol 5.6");
+    expect(shortModelName("GPT-6.2 Astra")).toBe("Astra 6.2");
+    expect(shortModelName("GPT-6.3 Astra")).toBe("Astra 6.3");
     expect(shortModelName("Claude Haiku 5.5")).toBe("Haiku 5.5");
+
+    const collidingGemini = ["Gemini 3.8 Flash", "Gemini 4 Flash", "Gemini 4 Neon"];
+    expect(shortModelName("Gemini 3.8 Flash", collidingGemini)).toBe("Flash 3.8");
+    expect(shortModelName("Gemini 4 Flash", collidingGemini)).toBe("Flash 4");
+    expect(shortModelName("Gemini 4 Neon", collidingGemini)).toBe("Neon");
+  });
+});
+
+describe("effortSeries & trajectoryPath", () => {
+  it("groups multi-effort models in reasoning effort order even when higher effort is cheaper", () => {
+    const series = effortSeries(season4.rows);
+    const byGuesser = new Map(series.map((s) => [s.guesser, s.rows.map((r) => r.effort)]));
+    expect(byGuesser.size).toBe(4);
+    expect(byGuesser.get("google/gemini-4-neon")).toEqual(["low", "medium", "high"]);
+    expect(byGuesser.get("openai/gpt-6.2-sol")).toEqual(["low", "medium", "high"]);
+    expect(byGuesser.get("anthropic/claude-opus-5.5")).toEqual(["low", "medium", "high"]);
+    expect(byGuesser.get("openai/gpt-6.3-astra")).toEqual(["low", "medium"]);
+    expect(effortSeries(season2.rows)).toEqual([]);
+  });
+
+  it("uses straight segments when unobstructed and bows smoothly around an intervening foreign dot", () => {
+    expect(trajectoryPath([]).path).toBe("");
+    expect(trajectoryPath([{ x: 10, y: 20 }]).path).toBe("");
+
+    const clear = trajectoryPath(
+      [
+        { x: 100, y: 120 },
+        { x: 150, y: 80 },
+      ],
+      [{ x: 300, y: 40 }],
+    );
+    expect(clear.path).toBe("M 100 120 L 150 80");
+    expect(clear.segments).toHaveLength(1);
+
+    const obstructed = trajectoryPath(
+      [
+        { x: 200, y: 100 },
+        { x: 200, y: 50 },
+      ],
+      [{ x: 200, y: 75 }],
+    );
+    expect(obstructed.path).toContain(" Q ");
+    expect(obstructed.segments[0]!.mid.x).not.toBe(200);
+    expect(obstructed.avoidSegments.length).toBeGreaterThan(1);
+  });
+
+  it("places labels away from avoided curve segments and callout boxes", () => {
+    const frontierPts = [
+      { x: 60, y: 120 },
+      { x: 62, y: 80 },
+      { x: 240, y: 50 },
+    ];
+    const segs = sampleMonotoneCurve(frontierPts, 6);
+    const placed = placeLabels(
+      [{ id: "pt", label: "DeepSeek V4.1", x: 62, y: 80, frontier: true }],
+      { left: 40, top: 14, right: 340, bottom: 190 },
+      10.5,
+      frontierPts,
+      {
+        avoidSegments: segs,
+        avoidBoxes: [{ left: 50, top: 55, right: 160, bottom: 78 }],
+      },
+    );
+    const label = placed.get("pt");
+    expect(label).toBeDefined();
+    expect(label!.y).toBeGreaterThan(80);
   });
 });

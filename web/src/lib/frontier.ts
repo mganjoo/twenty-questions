@@ -143,18 +143,173 @@ export function turnsAxis(minTurns: number): { yTop: number; yBottom: number; yT
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
+export type Segment = readonly [Point, Point];
+
+const EFFORT_RANK: Readonly<Record<string, number>> = {
+  none: 0,
+  low: 1,
+  medium: 2,
+  high: 3,
+  xhigh: 4,
+};
+
+export interface EffortSeries<T extends CostRow> {
+  guesser: string;
+  rows: T[];
+}
+
 /**
- * Fritsch–Carlson monotone cubic Hermite spline (with Brodlie weighted harmonic interior tangents)
- * converted to an SVG cubic Bézier path. Never overshoots or dips non-monotonically.
+ * Groups plottable rows by model (`guesser`) and returns series for models with
+ * at least 2 configs, ordered from lowest to highest reasoning effort
+ * (`none → low → medium → high → xhigh`, tie-breaking by cost ascending).
  */
-export function monotoneCurvePath(points: readonly Point[]): string {
-  const n = points.length;
-  if (n < 2) return "";
-  if (n === 2) {
-    const a = points[0]!;
-    const b = points[1]!;
-    return `M ${r2(a.x)} ${r2(a.y)} L ${r2(b.x)} ${r2(b.y)}`;
+export function effortSeries<T extends CostRow>(rows: readonly T[]): EffortSeries<T>[] {
+  const byGuesser = new Map<string, T[]>();
+  for (const r of rows) {
+    const c = rowCost(r);
+    if (!Number.isFinite(c) || c <= 0 || !Number.isFinite(r.winRate)) continue;
+    const list = byGuesser.get(r.guesser);
+    if (list) list.push(r);
+    else byGuesser.set(r.guesser, [r]);
   }
+
+  const series: EffortSeries<T>[] = [];
+  for (const [guesser, list] of byGuesser) {
+    if (list.length < 2) continue;
+    const ordered = [...list].sort((a, b) => {
+      const ra = a.effort != null && Object.hasOwn(EFFORT_RANK, a.effort) ? EFFORT_RANK[a.effort]! : 99;
+      const rb = b.effort != null && Object.hasOwn(EFFORT_RANK, b.effort) ? EFFORT_RANK[b.effort]! : 99;
+      return ra - rb || rowCost(a) - rowCost(b);
+    });
+    series.push({ guesser, rows: ordered });
+  }
+  return series;
+}
+
+export interface TrajectorySegment {
+  from: Point;
+  to: Point;
+  mid: Point;
+  angleDeg: number;
+  length: number;
+}
+
+export interface TrajectoryResult {
+  path: string;
+  segments: TrajectorySegment[];
+  avoidSegments: Segment[];
+}
+
+function pointToSegmentDist(p: Point, a: Point, b: Point): { dist: number; t: number } {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len2 = dx * dx + dy * dy;
+  if (len2 <= 1e-9) return { dist: Math.hypot(p.x - a.x, p.y - a.y), t: 0 };
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2));
+  return { dist: Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy)), t };
+}
+
+function quadPoint(a: Point, c: Point, b: Point, t: number): Point {
+  const mt = 1 - t;
+  return {
+    x: mt * mt * a.x + 2 * mt * t * c.x + t * t * b.x,
+    y: mt * mt * a.y + 2 * mt * t * c.y + t * t * b.y,
+  };
+}
+
+/**
+ * Builds an SVG path connecting a model's effort levels in order (low -> medium -> high).
+ * Uses straight segments by default, gently bowing with a quadratic Bézier around any
+ * unrelated point that sits directly on a segment's interior so it never appears to pass
+ * through another model's dot.
+ */
+export function trajectoryPath(points: readonly Point[], obstacles?: readonly Point[]): TrajectoryResult {
+  if (points.length < 2) return { path: "", segments: [], avoidSegments: [] };
+
+  const foreign = (obstacles ?? []).filter((o) => !points.some((p) => Math.hypot(o.x - p.x, o.y - p.y) < 1));
+  let path = `M ${r2(points[0]!.x)} ${r2(points[0]!.y)}`;
+  const segments: TrajectorySegment[] = [];
+  const avoidSegments: Segment[] = [];
+
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i]!;
+    const b = points[i + 1]!;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 0.5) continue;
+
+    const blocked = foreign.some((o) => {
+      const { dist, t } = pointToSegmentDist(o, a, b);
+      return t > 0.08 && t < 0.92 && dist < 8.5;
+    });
+
+    const angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+    if (!blocked) {
+      path += ` L ${r2(b.x)} ${r2(b.y)}`;
+      segments.push({
+        from: a,
+        to: b,
+        mid: { x: r2((a.x + b.x) / 2), y: r2((a.y + b.y) / 2) },
+        angleDeg: r2(angleDeg),
+        length: r2(len),
+      });
+      avoidSegments.push([a, b]);
+      continue;
+    }
+
+    const nx = -dy / len;
+    const ny = dx / len;
+    const bow = Math.min(20, Math.max(12, len * 0.45));
+    const mx = (a.x + b.x) / 2;
+    const my = (a.y + b.y) / 2;
+    const cPos: Point = { x: mx + nx * bow, y: my + ny * bow };
+    const cNeg: Point = { x: mx - nx * bow, y: my - ny * bow };
+
+    const minClearance = (ctrl: Point) => {
+      let minD = Infinity;
+      for (const s of [0.25, 0.5, 0.75]) {
+        const pt = quadPoint(a, ctrl, b, s);
+        for (const o of foreign) {
+          const d = Math.hypot(o.x - pt.x, o.y - pt.y);
+          if (d < minD) minD = d;
+        }
+      }
+      return minD;
+    };
+
+    const ctrl = minClearance(cPos) >= minClearance(cNeg) ? cPos : cNeg;
+    path += ` Q ${r2(ctrl.x)} ${r2(ctrl.y)} ${r2(b.x)} ${r2(b.y)}`;
+    const mid = quadPoint(a, ctrl, b, 0.5);
+    segments.push({
+      from: a,
+      to: b,
+      mid: { x: r2(mid.x), y: r2(mid.y) },
+      angleDeg: r2(angleDeg),
+      length: r2(len),
+    });
+
+    let prev = a;
+    for (let step = 1; step <= 4; step++) {
+      const next = quadPoint(a, ctrl, b, step / 4);
+      avoidSegments.push([prev, next]);
+      prev = next;
+    }
+  }
+
+  return { path, segments, avoidSegments };
+}
+
+interface CubicSpan {
+  p0: Point;
+  c1: Point;
+  c2: Point;
+  p1: Point;
+}
+
+function monotoneHermiteCubics(points: readonly Point[]): CubicSpan[] {
+  const n = points.length;
+  if (n < 3) return [];
 
   const h: number[] = [];
   const d: number[] = [];
@@ -197,18 +352,62 @@ export function monotoneCurvePath(points: readonly Point[]): string {
     }
   }
 
-  let path = `M ${r2(points[0]!.x)} ${r2(points[0]!.y)}`;
+  const spans: CubicSpan[] = [];
   for (let i = 0; i < n - 1; i++) {
     const p0 = points[i]!;
     const p1 = points[i + 1]!;
     const step = h[i]! / 3;
-    const cx1 = p0.x + step;
-    const cy1 = p0.y + step * m[i]!;
-    const cx2 = p1.x - step;
-    const cy2 = p1.y - step * m[i + 1]!;
-    path += ` C ${r2(cx1)} ${r2(cy1)} ${r2(cx2)} ${r2(cy2)} ${r2(p1.x)} ${r2(p1.y)}`;
+    spans.push({
+      p0,
+      c1: { x: p0.x + step, y: p0.y + step * m[i]! },
+      c2: { x: p1.x - step, y: p1.y - step * m[i + 1]! },
+      p1,
+    });
+  }
+  return spans;
+}
+
+/**
+ * Fritsch–Carlson monotone cubic Hermite spline (with Brodlie weighted harmonic interior tangents)
+ * converted to an SVG cubic Bézier path. Never overshoots or dips non-monotonically.
+ */
+export function monotoneCurvePath(points: readonly Point[]): string {
+  const n = points.length;
+  if (n < 2) return "";
+  if (n === 2) {
+    const a = points[0]!;
+    const b = points[1]!;
+    return `M ${r2(a.x)} ${r2(a.y)} L ${r2(b.x)} ${r2(b.y)}`;
+  }
+
+  const spans = monotoneHermiteCubics(points);
+  let path = `M ${r2(points[0]!.x)} ${r2(points[0]!.y)}`;
+  for (const s of spans) {
+    path += ` C ${r2(s.c1.x)} ${r2(s.c1.y)} ${r2(s.c2.x)} ${r2(s.c2.y)} ${r2(s.p1.x)} ${r2(s.p1.y)}`;
   }
   return path;
+}
+
+/** Samples polyline segments along a monotone frontier curve for label collision avoidance. */
+export function sampleMonotoneCurve(points: readonly Point[], stepsPerSpan = 6): Segment[] {
+  if (points.length < 2) return [];
+  if (points.length === 2) return [[points[0]!, points[1]!]];
+
+  const segs: Segment[] = [];
+  for (const s of monotoneHermiteCubics(points)) {
+    let prev = s.p0;
+    for (let step = 1; step <= stepsPerSpan; step++) {
+      const t = step / stepsPerSpan;
+      const mt = 1 - t;
+      const next: Point = {
+        x: mt ** 3 * s.p0.x + 3 * mt ** 2 * t * s.c1.x + 3 * mt * t ** 2 * s.c2.x + t ** 3 * s.p1.x,
+        y: mt ** 3 * s.p0.y + 3 * mt ** 2 * t * s.c1.y + 3 * mt * t ** 2 * s.c2.y + t ** 3 * s.p1.y,
+      };
+      segs.push([prev, next]);
+      prev = next;
+    }
+  }
+  return segs;
 }
 
 /** Closed area path beneath a monotone curve down to `baselineY`. */
@@ -240,13 +439,32 @@ export function logTicks(minLog: number, maxLog: number): number[] {
   return fine;
 }
 
-/** Shortens display names on compact/mobile charts (e.g. "Gemini 4 Neon" -> "Neon", "Claude Fable 5.2" -> "Fable 5.2", "DeepSeek V4.1 Flash" -> "DeepSeek V4.1"). */
-export function shortModelName(name: string): string {
+function baseShortModelName(name: string): string {
+  const gpt = name.match(/^GPT-(\d+(?:\.\d+)?)\s+(.+)$/i);
+  if (gpt) return `${gpt[2]!.trim()} ${gpt[1]!}`;
   const stripped = name
-    .replace(/^(?:Gemini\s+\d+(?:\.\d+)?|GPT-\d+(?:\.\d+)?|Claude)\s+/i, "")
+    .replace(/^(?:Gemini\s+\d+(?:\.\d+)?|Claude)\s+/i, "")
     .replace(/^(DeepSeek\s+\S+)\s+Flash$/i, "$1")
     .trim();
   return stripped || name;
+}
+
+/**
+ * Shortens display names on compact/mobile charts while keeping sibling versions
+ * distinct (e.g. "GPT-6.2 Astra" -> "Astra 6.2", "GPT-6.3 Astra" -> "Astra 6.3",
+ * "Gemini 4 Neon" -> "Neon", "Claude Fable 5.2" -> "Fable 5.2", "DeepSeek V4.1 Flash" -> "DeepSeek V4.1").
+ * When `allNames` is provided, also restores version numbers on any remaining collision (e.g. two Gemini Flash versions).
+ */
+export function shortModelName(name: string, allNames?: readonly string[]): string {
+  const base = baseShortModelName(name);
+  if (allNames) {
+    const collides = allNames.some((other) => other !== name && baseShortModelName(other) === base);
+    if (collides) {
+      const gemini = name.match(/^Gemini\s+(\d+(?:\.\d+)?)\s+(.+)$/i);
+      if (gemini) return `${gemini[2]!.trim()} ${gemini[1]!}`;
+    }
+  }
+  return base;
 }
 
 interface Candidate {
@@ -256,23 +474,26 @@ interface Candidate {
 }
 
 const FRONTIER_CANDIDATES: readonly Candidate[] = [
-  { dx: -11, dy: -8, anchor: "end" },
-  { dx: -12, dy: 4, anchor: "end" },
+  { dx: -11, dy: -9, anchor: "end" },
   { dx: 0, dy: -13, anchor: "middle" },
-  { dx: 11, dy: -8, anchor: "start" },
+  { dx: 11, dy: -9, anchor: "start" },
+  { dx: -12, dy: 4, anchor: "end" },
   { dx: 12, dy: 4, anchor: "start" },
-  { dx: 10, dy: 16, anchor: "start" },
+  { dx: 12, dy: 11, anchor: "start" },
+  { dx: 11, dy: 16, anchor: "start" },
   { dx: 0, dy: 18, anchor: "middle" },
-  { dx: -10, dy: 16, anchor: "end" },
+  { dx: -11, dy: 16, anchor: "end" },
 ];
 
 const DOMINATED_CANDIDATES: readonly Candidate[] = [
-  { dx: 10, dy: 4, anchor: "start" },
-  { dx: 9, dy: 15, anchor: "start" },
-  { dx: 0, dy: 17, anchor: "middle" },
-  { dx: -9, dy: 15, anchor: "end" },
-  { dx: 10, dy: -8, anchor: "start" },
-  { dx: -10, dy: 4, anchor: "end" },
+  { dx: 11, dy: 4, anchor: "start" },
+  { dx: -11, dy: 4, anchor: "end" },
+  { dx: 10, dy: 16, anchor: "start" },
+  { dx: 0, dy: 18, anchor: "middle" },
+  { dx: -10, dy: 16, anchor: "end" },
+  { dx: 10, dy: -9, anchor: "start" },
+  { dx: -10, dy: -9, anchor: "end" },
+  { dx: 0, dy: -13, anchor: "middle" },
 ];
 
 function boxFor(x: number, y: number, anchor: "start" | "middle" | "end", width: number, height: number): Rect {
@@ -284,21 +505,65 @@ function overlaps(a: Rect, b: Rect, pad = 4): boolean {
   return a.left - pad < b.right && a.right + pad > b.left && a.top - pad < b.bottom && a.bottom + pad > b.top;
 }
 
+function segmentIntersectsRect(a: Point, b: Point, r: Rect, pad = 2): boolean {
+  const minX = r.left - pad;
+  const maxX = r.right + pad;
+  const minY = r.top - pad;
+  const maxY = r.bottom + pad;
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  let t0 = 0;
+  let t1 = 1;
+  const checks: Array<[number, number]> = [
+    [-dx, a.x - minX],
+    [dx, maxX - a.x],
+    [-dy, a.y - minY],
+    [dy, maxY - a.y],
+  ];
+  for (const [p, q] of checks) {
+    if (Math.abs(p) <= 1e-9) {
+      if (q < 0) return false;
+    } else {
+      const t = q / p;
+      if (p < 0) {
+        if (t > t1) return false;
+        if (t > t0) t0 = t;
+      } else {
+        if (t < t0) return false;
+        if (t < t1) t1 = t;
+      }
+    }
+  }
+  return t0 <= t1;
+}
+
+export interface PlaceLabelsOptions {
+  /** Curve / connector segments that labels should steer clear of (e.g. Pareto frontier, effort paths). */
+  avoidSegments?: readonly Segment[];
+  /** Additional static bounding boxes to avoid (e.g. floating active callout pill). */
+  avoidBoxes?: readonly Rect[];
+  /** Padding between placed labels in px (default 6). */
+  labelPad?: number;
+}
+
 /**
  * Greedy collision-free label placement for scatter/frontier points.
  * Places frontier labels first (preferring outside/upper-left of the curve),
- * then dominated labels (preferring right/below), avoiding bounds clipping,
- * point circles, and previously placed labels.
+ * then dominated labels (preferring clear left/right/below), avoiding bounds clipping,
+ * point circles, curve segments, and previously placed labels.
  */
 export function placeLabels(
   items: readonly LabelInput[],
   bounds: Rect,
   fontSize = 11.5,
   allPoints?: readonly Point[],
+  options?: PlaceLabelsOptions,
 ): Map<string, PlacedLabel> {
   const placed = new Map<string, PlacedLabel>();
-  const boxes: Rect[] = [];
+  const boxes: Rect[] = [...(options?.avoidBoxes ?? [])];
   const obstacles = allPoints ?? items;
+  const avoidSegments = options?.avoidSegments ?? [];
+  const labelPad = options?.labelPad ?? 6;
   const charW = fontSize * 0.57;
   const lineH = fontSize + 3;
 
@@ -321,17 +586,25 @@ export function placeLabels(
         score += 10_000;
       }
       for (const other of boxes) {
-        if (overlaps(box, other, 4)) score += 600;
+        if (overlaps(box, other, labelPad)) score += 600;
       }
       for (const pt of obstacles) {
-        const ptBox: Rect = { left: pt.x - 8, right: pt.x + 8, top: pt.y - 8, bottom: pt.y + 8 };
+        const ptBox: Rect = { left: pt.x - 6, right: pt.x + 6, top: pt.y - 6, bottom: pt.y + 6 };
         if (overlaps(box, ptBox, 2)) score += 450;
+      }
+      if (avoidSegments.length > 0) {
+        for (const [sa, sb] of avoidSegments) {
+          if (segmentIntersectsRect(sa, sb, box, 4)) {
+            score += 500;
+            break;
+          }
+        }
       }
 
       if (!best || score < best.score) best = { cand, box, score };
     }
 
-    // If a dominated label still collides heavily with another label or clips, omit it at rest (still shown on hover).
+    // If a dominated label still collides heavily with another label, dot, curve, or clips, omit it at rest (still shown on hover).
     if (best && (item.frontier || best.score < 450)) {
       placed.set(item.id, { x: r2(item.x + best.cand.dx), y: r2(item.y + best.cand.dy), anchor: best.cand.anchor });
       boxes.push(best.box);

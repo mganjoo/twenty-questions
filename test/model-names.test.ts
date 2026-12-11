@@ -77,19 +77,21 @@ describe("Season 3 models and display names", () => {
     expect(modelName("toString")).toBe("toString");
   });
 
-  it("shortens existing and Season 3 display names cleanly for compact charts", () => {
+  it("shortens existing and Season 4 display names cleanly without version collisions", () => {
     expect(shortModelName("Gemini 4 Neon")).toBe("Neon");
     expect(shortModelName("Gemini 4 Hydrogen")).toBe("Hydrogen");
     expect(shortModelName("Gemini 3.8 Flash")).toBe("Flash");
-    expect(shortModelName("GPT-5.6 Sol")).toBe("Sol");
+    expect(shortModelName("GPT-5.6 Sol")).toBe("Sol 5.6");
     expect(shortModelName("Claude Haiku 5.5")).toBe("Haiku 5.5");
 
     expect(shortModelName("Claude Fable 5.2")).toBe("Fable 5.2");
     expect(shortModelName("Claude Sonnet 5.5")).toBe("Sonnet 5.5");
-    expect(shortModelName("GPT-6.2 Astra")).toBe("Astra");
-    expect(shortModelName("GPT-6.2 Sol")).toBe("Sol");
-    expect(shortModelName("GPT-6.1 Terra")).toBe("Terra");
-    expect(shortModelName("GPT-6 Luna")).toBe("Luna");
+    expect(shortModelName("GPT-6.2 Astra")).toBe("Astra 6.2");
+    expect(shortModelName("GPT-6.3 Astra")).toBe("Astra 6.3");
+    expect(shortModelName("GPT-6.2 Astra")).not.toBe(shortModelName("GPT-6.3 Astra"));
+    expect(shortModelName("GPT-6.2 Sol")).toBe("Sol 6.2");
+    expect(shortModelName("GPT-6.1 Terra")).toBe("Terra 6.1");
+    expect(shortModelName("GPT-6 Luna")).toBe("Luna 6");
     expect(shortModelName("Grok 4.7")).toBe("Grok 4.7");
     expect(shortModelName("Muse Wonder")).toBe("Muse Wonder");
     expect(shortModelName("Muse Ember")).toBe("Muse Ember");
