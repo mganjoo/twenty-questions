@@ -182,10 +182,50 @@ export function headStatus(turns: TurnView[], result: GameResult | null): HeadSt
   return { kind: "playing", left: MAX_TURNS - done.reduce((n, t) => Math.max(n, t.turn), 0) };
 }
 
+export function questionsLeftLabel(left: number): string {
+  return left === 1 ? "question left" : "questions left";
+}
+
 export function statusText(s: HeadStatus): string {
-  if (s.kind === "playing") return `${s.left} left of ${MAX_TURNS}`;
+  if (s.kind === "playing") return `${s.left} ${questionsLeftLabel(s.left)}`;
   if (s.kind === "won") return `✓ Got it in ${s.turns}`;
   return s.text;
+}
+
+/** True when a scrollable conversation container is at (or within `threshold` px of) its bottom. */
+export function isNearBottom({
+  scrollTop,
+  clientHeight,
+  scrollHeight,
+  threshold = 48,
+}: {
+  scrollTop: number;
+  clientHeight: number;
+  scrollHeight: number;
+  threshold?: number;
+}): boolean {
+  return scrollHeight - (scrollTop + clientHeight) <= threshold;
+}
+
+/**
+ * Target scrollTop inside `.convo` when following a live game.
+ * Scrolls to the bottom, but never so far that the newest turn slides above the
+ * top of `.convo` (for example when a tall EndCard arrives on a short screen).
+ */
+export function convoFollowTop({
+  scrollHeight,
+  clientHeight,
+  lastTurnTop,
+  pad = 8,
+}: {
+  scrollHeight: number;
+  clientHeight: number;
+  lastTurnTop?: number;
+  pad?: number;
+}): number {
+  const maxTop = Math.max(0, scrollHeight - clientHeight);
+  if (lastTurnTop === undefined) return maxTop;
+  return Math.max(0, Math.min(maxTop, lastTurnTop - pad));
 }
 
 // The end card's recap: its text, null while it's coming, undefined when there's none.

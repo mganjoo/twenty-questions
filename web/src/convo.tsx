@@ -1,10 +1,100 @@
 import { motion } from "motion/react";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { ANSWER_TEXT } from "../../src/engine/rules";
-import { headStatus, sendReport, stripCells, wikiUrl, type TurnView, type WatchSide } from "./lib/watch";
+import { convoFollowTop, headStatus, isNearBottom, questionsLeftLabel, sendReport, stripCells, wikiUrl, type TurnView, type WatchSide } from "./lib/watch";
+import { navigate } from "./lib/nav";
 import type { GameResult, TargetCategory } from "../../src/engine/types";
 import { parseReasoning } from "./reasoning";
-import { categoryColor } from "./ui";
+import { HomeIcon, LeaveGuardStateContext, categoryColor, handleWordmarkClick } from "./ui";
+
+/**
+ * Manages internal scrolling for `.convo` inside the boxed game container:
+ * - Follows new turns smoothly when pinned to the bottom, without pushing the latest turn
+ *   above the top when a tall EndCard lands.
+ * - Preserves reading position when the user scrolls up or expands an earlier turn's details.
+ * - Keeps the latest answer visible when the container shrinks (e.g., mobile keyboard opening).
+ */
+export function useConvoFollow(
+  convoRef: RefObject<HTMLDivElement | null>,
+  { enabled, deps }: { enabled: boolean; deps: readonly unknown[] },
+) {
+  const pinnedRef = useRef(true);
+  const lastScrollTopRef = useRef(0);
+  const programmaticUntilRef = useRef(0);
+
+  const onScroll = useCallback(() => {
+    const el = convoRef.current;
+    if (!el) return;
+    if (isNearBottom(el)) {
+      pinnedRef.current = true;
+    } else if (el.scrollTop < lastScrollTopRef.current - 2) {
+      pinnedRef.current = false;
+    } else if (Date.now() > programmaticUntilRef.current) {
+      pinnedRef.current = false;
+    }
+    lastScrollTopRef.current = el.scrollTop;
+  }, [convoRef]);
+
+  const onInspectClick = useCallback(
+    (e: MouseEvent<HTMLDivElement>) => {
+      const el = convoRef.current;
+      if (!el || !(e.target instanceof Element)) return;
+      const toggle = e.target.closest("[data-think], [data-info]");
+      if (!toggle) return;
+      const turnEl = toggle.closest(".turn");
+      const turns = el.querySelectorAll(".turn");
+      const lastTurn = turns[turns.length - 1];
+      if (turnEl && lastTurn && turnEl !== lastTurn) {
+        pinnedRef.current = false;
+      }
+    },
+    [convoRef],
+  );
+
+  const pinToBottom = useCallback(() => {
+    pinnedRef.current = true;
+  }, []);
+
+  // Follow new live events when pinned to the bottom.
+  useEffect(() => {
+    if (!enabled || !pinnedRef.current) return;
+    const el = convoRef.current;
+    if (!el) return;
+    const turns = el.querySelectorAll<HTMLElement>(".turn");
+    const lastTurn = turns[turns.length - 1];
+    const target = convoFollowTop({
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+      lastTurnTop: lastTurn ? lastTurn.offsetTop : undefined,
+    });
+    if (target > el.scrollTop + 1) {
+      const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+      programmaticUntilRef.current = Date.now() + 700;
+      el.scrollTo({ top: target, behavior: reduced ? "auto" : "smooth" });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enabled, ...deps]);
+
+  // Keep the latest answer visible when `.convo` shrinks (e.g., mobile keyboard opens).
+  useEffect(() => {
+    const el = convoRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let prevHeight = el.clientHeight;
+    const ro = new ResizeObserver(() => {
+      const nextHeight = el.clientHeight;
+      if (nextHeight < prevHeight && pinnedRef.current) {
+        programmaticUntilRef.current = Date.now() + 200;
+        el.scrollTop = Math.max(0, el.scrollHeight - nextHeight);
+        lastScrollTopRef.current = el.scrollTop;
+      }
+      prevHeight = nextHeight;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [convoRef]);
+
+  return { onScroll, onInspectClick, pinToBottom };
+}
 
 export const Dots = () => (
   <span className="dots" aria-label="thinking">
@@ -13,6 +103,32 @@ export const Dots = () => (
     <i />
   </span>
 );
+
+export function ThoughtBubbleIcon({ open }: { open?: boolean }) {
+  return (
+    <svg
+      className="think-icon"
+      width="20"
+      height="20"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path
+        className="think-cloud"
+        d="M8.5 16.5h7.2a4.3 4.3 0 0 0 .8-8.52A5.5 5.5 0 0 0 5.9 9.1a3.9 3.9 0 0 0 2.6 7.4Z"
+        fill={open ? "currentColor" : "none"}
+        fillOpacity={open ? 0.22 : 0}
+      />
+      <circle cx="6.2" cy="19.1" r="1.15" fill={open ? "currentColor" : "none"} fillOpacity={open ? 0.35 : 0} />
+      <circle cx="3.8" cy="21.1" r="0.65" fill={open ? "currentColor" : "none"} fillOpacity={open ? 0.45 : 0} />
+    </svg>
+  );
+}
 
 export const SecretPill = ({ title, category }: { title: string; category?: TargetCategory }) => {
   const c = category ? categoryColor(category) : null;
@@ -23,11 +139,15 @@ export const SecretPill = ({ title, category }: { title: string; category?: Targ
       href={wikiUrl(title)}
       target="_blank"
       rel="noopener"
-      title="Open on Wikipedia"
+      title={`${title} — Open on Wikipedia`}
     >
-      {!category && "🤫 "}
-      {title}{" "}
-      <span className="out" style={c ? { color: c } : undefined}>
+      {!category && (
+        <span className="secret-pill-emoji" aria-hidden="true">
+          🤫
+        </span>
+      )}
+      <span className="secret-pill-title">{title}</span>
+      <span className="out" style={c ? { color: c } : undefined} aria-hidden="true">
         ↗
       </span>
     </a>
@@ -38,73 +158,11 @@ export const MysteryPill = ({ category }: { category: TargetCategory }) => {
   const c = categoryColor(category);
   return (
     <span className="mystery-pill" style={{ color: c, borderColor: `${c}66`, background: `${c}1a` }}>
-      🤫 {category}
+      <span aria-hidden="true">🤫</span>
+      <span>{category}</span>
     </span>
   );
 };
-
-const MOBILE = "(max-width: 640px)";
-
-// On a phone the full header takes ~115px, so once the conversation starts
-// scrolling under it, it shrinks to the strip and the count.
-function useCompact(head: React.RefObject<HTMLElement | null>) {
-  const [compact, setCompact] = useState(false);
-  useEffect(() => {
-    const el = head.current;
-    if (!el) return;
-    const mq = matchMedia(MOBILE);
-    const on = () => {
-      const top = el.parentElement!.getBoundingClientRect().top + scrollY;
-      setCompact(mq.matches && scrollY > top + el.offsetHeight);
-    };
-    on();
-    addEventListener("scroll", on, { passive: true });
-    mq.addEventListener("change", on);
-    return () => {
-      removeEventListener("scroll", on);
-      mq.removeEventListener("change", on);
-    };
-  }, [head]);
-  return compact;
-}
-
-// The header floats a few px below the viewport top with rounded corners, so whatever
-// scrolls past it would show in that gap. Fade the content below the header out
-// above the header's rounded top instead of trying to paint over the animated sky.
-export function peekMask(headTop: number, radius: number, elTop: number): string | null {
-  const cut = headTop + radius - elTop;
-  return cut > 0 ? `linear-gradient(to bottom, transparent ${cut}px, #000 ${cut + 8}px)` : null;
-}
-
-function usePeekMask(head: React.RefObject<HTMLElement | null>) {
-  useEffect(() => {
-    const el = head.current;
-    if (!el) return;
-    let frame = 0;
-    const apply = () => {
-      frame = 0;
-      const h = el.getBoundingClientRect();
-      const radius = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;
-      for (let sib = el.nextElementSibling; sib; sib = sib.nextElementSibling) {
-        if (!(sib instanceof HTMLElement) || getComputedStyle(sib).position === "fixed") continue;
-        const m = peekMask(h.top, radius, sib.getBoundingClientRect().top) ?? "";
-        sib.style.setProperty("mask-image", m);
-        sib.style.setProperty("-webkit-mask-image", m);
-      }
-    };
-    const on = () => {
-      if (!frame) frame = requestAnimationFrame(apply);
-    };
-    apply();
-    addEventListener("scroll", on, { passive: true });
-    addEventListener("resize", on);
-    return () => {
-      cancelAnimationFrame(frame);
-      removeEventListener("scroll", on);
-      removeEventListener("resize", on);
-    };
-  });
-}
 
 export function WatchHeader({
   guesser,
@@ -112,43 +170,112 @@ export function WatchHeader({
   turns,
   result,
   secret,
+  subnav,
+  guarded,
+  initialConfirming = false,
+  onNavigate = navigate,
 }: {
   guesser: string | WatchSide;
   answerer: string | WatchSide;
   turns: TurnView[];
   result: GameResult | null;
   secret: ReactNode;
+  subnav?: ReactNode;
+  guarded?: boolean;
+  initialConfirming?: boolean;
+  onNavigate?: (to: string) => void;
 }) {
   const head = useRef<HTMLElement>(null);
-  const full = useRef(0);
-  const compact = useCompact(head);
-  usePeekMask(head);
-  // Keep the header's footprint when it shrinks, so the conversation doesn't jump up.
-  useLayoutEffect(() => {
-    const el = head.current;
-    if (!el) return;
-    el.style.marginBottom = "";
-    if (!compact) full.current = el.offsetHeight;
-    else el.style.marginBottom = `${parseFloat(getComputedStyle(el).marginBottom) + Math.max(0, full.current - el.offsetHeight)}px`;
-  });
+  const ctxGuarded = useContext(LeaveGuardStateContext);
+  const activeGuard = guarded ?? ctxGuarded;
+  const [confirming, setConfirming] = useState(initialConfirming && activeGuard);
+
+  useEffect(() => {
+    if (!activeGuard) setConfirming(false);
+  }, [activeGuard]);
+
+  useEffect(() => {
+    if (!confirming) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setConfirming(false);
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (head.current && e.target instanceof Node && !head.current.contains(e.target)) {
+        setConfirming(false);
+      }
+    };
+    addEventListener("keydown", onKey);
+    addEventListener("pointerdown", onPointerDown);
+    return () => {
+      removeEventListener("keydown", onKey);
+      removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [confirming]);
+
+  const showConfirm = activeGuard && confirming;
+
+  function onHomeClick(e: MouseEvent<HTMLAnchorElement>) {
+    handleWordmarkClick(e, {
+      guarded: activeGuard,
+      onPrompt: () => setConfirming((open) => !open),
+      onNavigate,
+    });
+  }
+
+  function onConfirmLeave() {
+    setConfirming(false);
+    onNavigate("/");
+  }
 
   const gSide: WatchSide = typeof guesser === "string" ? { role: "Guesser", label: guesser } : guesser;
   const aSide: WatchSide = typeof answerer === "string" ? { role: "Answerer", label: answerer } : answerer;
   const done = turns.filter((t) => t.answer !== null);
   const cells = stripCells(done, !!result);
   const st = headStatus(turns, result);
+
   return (
-    <header ref={head} className={`wh ${compact ? "compact" : ""}`}>
-      <div className="wh-sides">
-        <div>
-          {gSide.role && <div className="wh-role">{gSide.role}</div>}
-          <div className="wh-model">{gSide.label}</div>
+    <header ref={head} className="wh">
+      {subnav && <div className="wh-subnav">{subnav}</div>}
+      <div className="wh-top">
+        <div className="wh-left">
+          <a
+            className={`home-btn ${showConfirm ? "on" : ""}`}
+            href="/"
+            aria-label="Home"
+            title="Home"
+            aria-expanded={activeGuard ? showConfirm : undefined}
+            onClick={onHomeClick}
+          >
+            <HomeIcon />
+          </a>
+          <span className="wh-sep" aria-hidden="true" />
+          <div className="wh-status">
+            {st.kind === "playing" ? (
+              <>
+                <b className="wh-count">{st.left}</b> <span className="wh-unit">{questionsLeftLabel(st.left)}</span>
+              </>
+            ) : st.kind === "won" ? (
+              <>
+                <span className="ok">✓</span> <b className="wh-end">Got it in {st.turns}</b>
+              </>
+            ) : (
+              <b className="wh-end">{st.text}</b>
+            )}
+          </div>
         </div>
-        <div className="wh-a">
-          {aSide.role && <div className="wh-role">{aSide.role}</div>}
-          <div className="wh-model">{aSide.label}</div>
-        </div>
+        {secret && <div className="wh-secret">{secret}</div>}
       </div>
+      {showConfirm && (
+        <div className="leave-confirm rise" role="group" aria-label="Confirm leaving game">
+          <span>Leave game?</span>
+          <button type="button" className="btn small" onClick={() => setConfirming(false)}>
+            Cancel
+          </button>
+          <button type="button" className="btn small danger" onClick={onConfirmLeave}>
+            Leave
+          </button>
+        </div>
+      )}
       <div className="strip">
         {cells.map((c, i) => (
           <div key={i} className={`cell c-${c}`} data-cell={c}>
@@ -156,21 +283,15 @@ export function WatchHeader({
           </div>
         ))}
       </div>
-      <div className="wh-under">
-        <div className="wh-status">
-          {st.kind === "playing" ? (
-            <>
-              <b>{st.left} left</b> of 20
-            </>
-          ) : st.kind === "won" ? (
-            <>
-              <span className="ok">✓</span> <b>Got it in {st.turns}</b>
-            </>
-          ) : (
-            <b>{st.text}</b>
-          )}
+      <div className="wh-sides">
+        <div className="wh-side">
+          {gSide.role && <div className="wh-role">{gSide.role}</div>}
+          <div className="wh-model">{gSide.label}</div>
         </div>
-        <div className="wh-secret">{secret}</div>
+        <div className="wh-side wh-a">
+          {aSide.role && <div className="wh-role">{aSide.role}</div>}
+          <div className="wh-model">{aSide.label}</div>
+        </div>
       </div>
     </header>
   );
@@ -181,6 +302,7 @@ function Thought({ text }: { text: string }) {
   const sections = parseReasoning(text);
   return (
     <div className="thought rise">
+      <div className="thought-role">Guesser's thinking</div>
       {(all ? sections : sections.slice(0, 1)).map((s, i) => (
         <section key={i}>
           {s.title && <b>{s.title}</b>}
@@ -190,7 +312,7 @@ function Thought({ text }: { text: string }) {
         </section>
       ))}
       {!all && sections.length > 1 && (
-        <button className="more" onClick={() => setAll(true)}>
+        <button type="button" className="more" onClick={() => setAll(true)}>
           {sections.length - 1} more
         </button>
       )}
@@ -202,7 +324,8 @@ const answerWord = (a: NonNullable<TurnView["answer"]>) => (a === "correct" ? "�
 
 const RetryNote = ({ right }: { right?: boolean }) => <div className={`retry-note rise ${right ? "right" : ""}`}>Model is busy, trying again…</div>;
 
-// One exchange: the guesser's message on the left, the answer on the right.
+// One exchange: the guesser's message on the left, the answer aligned on the right,
+// and independently expandable thinking (lavender) and article evidence (mint) below.
 export function Turn({ t }: { t: TurnView }) {
   const [think, setThink] = useState(false);
   const [info, setInfo] = useState(false);
@@ -211,25 +334,41 @@ export function Turn({ t }: { t: TurnView }) {
   const liftedOnMount = useRef(t.text !== null && t.pending === "answer").current;
   const thinking = think && !!t.thinking;
   const note = info && !!t.note;
+  const detailsMode = thinking && note ? "both" : thinking ? "only-thought" : note ? "only-note" : null;
+
   return (
-    <div className={`turn ${liftedOnMount ? "send-lift" : "rise"} ${thinking ? "open" : ""}`} data-turn={t.turn}>
+    <div className={`turn ${liftedOnMount ? "send-lift" : "rise"} ${t.text === null ? "turn-wait" : ""}`} data-turn={t.turn}>
       <div className="turn-num">{t.text === null ? "" : t.turn}</div>
       <div className="q-row">
         <div className={t.text === null ? "q-bubble wait" : "q-bubble"}>
           {t.text === null ? <Dots /> : t.kind === "guess" && !t.verbatim ? `Is it ${t.text}?` : t.text}
         </div>
         {t.thinking && (
-          <button className={`think-btn ${think ? "on" : ""}`} data-think={t.turn} onClick={() => setThink(!think)} aria-label="Guesser's thinking" title="Guesser's thinking">
-            💭
+          <button
+            type="button"
+            className={`think-btn ${think ? "on" : ""}`}
+            data-think={t.turn}
+            onClick={() => setThink(!think)}
+            aria-label="Guesser's thinking"
+            aria-expanded={think}
+            title="Guesser's thinking"
+          >
+            <ThoughtBubbleIcon open={think} />
           </button>
         )}
       </div>
-      {t.retrying && t.pending === "question" && <RetryNote />}
-      {thinking && <Thought text={t.thinking!} />}
       {(t.answer || t.pending === "answer") && (
         <div className="ans-slot">
           {t.note && (
-            <button className={`info-btn ${info ? "on" : ""}`} data-info={t.turn} onClick={() => setInfo(!info)} aria-label="From the article" title="From the article">
+            <button
+              type="button"
+              className={`info-btn ${info ? "on" : ""}`}
+              data-info={t.turn}
+              onClick={() => setInfo(!info)}
+              aria-label="From the article"
+              aria-expanded={info}
+              title="From the article"
+            >
               i
             </button>
           )}
@@ -244,11 +383,17 @@ export function Turn({ t }: { t: TurnView }) {
           )}
         </div>
       )}
+      {t.retrying && t.pending === "question" && <RetryNote />}
       {t.retrying && t.pending === "answer" && <RetryNote right />}
-      {note && (
-        <div className="ans-note rise">
-          <div className="ans-note-role">From the article</div>
-          {t.note}
+      {detailsMode && (
+        <div className={`turn-details ${detailsMode}`}>
+          {thinking && <Thought text={t.thinking!} />}
+          {note && (
+            <div className="ans-note rise">
+              <div className="ans-note-role">From the article</div>
+              <p>{t.note}</p>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -413,7 +558,7 @@ export function ReportError({ gameId, turns }: { gameId: string; turns: TurnView
         ))}
         <option value="whole">Whole game</option>
       </select>
-      <textarea ref={box} value={text} onChange={(e) => setText(e.target.value)} placeholder="What's wrong?" maxLength={MAX_REPORT} rows={3} required />
+      <textarea ref={box} value={text} onChange={(e) => setText(e.target.value)} placeholder="What's wrong?" maxLength={MAX_REPORT} rows={2} required />
       {error && <p className="report-error">{error}</p>}
       <div className="report-actions">
         <button type="button" className="btn small" onClick={() => setState("closed")} disabled={state === "sending"}>

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import { WatchHeader } from "../web/src/convo";
 import { shouldGuardLeave } from "../web/src/screens/Play";
 import { Topbar, handleWordmarkClick } from "../web/src/ui";
 
@@ -118,10 +119,11 @@ describe("Topbar", () => {
     expect(home).not.toContain("leave-confirm");
   });
 
-  it("wires LeaveGuardContext in main.tsx and defines mobile tap-target rules after base CSS", () => {
+  it("wires LeaveGuardContext in main.tsx, limits Topbar to utility routes, and defines mobile tap-target rules after base CSS", () => {
     const main = readFileSync(new URL("../web/src/main.tsx", import.meta.url), "utf8");
     expect(main).toContain("LeaveGuardContext.Provider");
-    expect(main).toContain("<Topbar guarded={guarded} route={route} />");
+    expect(main).toContain("LeaveGuardStateContext.Provider");
+    expect(main).toContain("{isUtility && <Topbar guarded={guarded} route={route} />}");
 
     const css = readFileSync(new URL("../web/src/styles.css", import.meta.url), "utf8");
     const baseIdx = css.indexOf(".leave-confirm {");
@@ -129,5 +131,37 @@ describe("Topbar", () => {
     expect(baseIdx).toBeGreaterThan(-1);
     expect(mediaIdx).toBeGreaterThan(baseIdx);
     expect(css).toContain(".leave-confirm .btn.small:not(.danger)");
+  });
+});
+
+describe("WatchHeader guarded home icon", () => {
+  const baseProps = {
+    guesser: { label: "You" },
+    answerer: { label: "AI" },
+    turns: [],
+    result: null,
+    secret: null,
+  };
+
+  it("renders a plain home icon link without confirmation markup when unguarded", () => {
+    const html = renderToStaticMarkup(createElement(WatchHeader, { ...baseProps, guarded: false }));
+    expect(html).toContain('class="home-btn "');
+    expect(html).toContain('href="/"');
+    expect(html).toContain('aria-label="Home"');
+    expect(html).not.toContain("aria-expanded");
+    expect(html).not.toContain("leave-confirm");
+  });
+
+  it("renders inline confirmation inside the game header when guarded and confirming", () => {
+    const idle = renderToStaticMarkup(createElement(WatchHeader, { ...baseProps, guarded: true }));
+    expect(idle).toContain('aria-expanded="false"');
+    expect(idle).not.toContain("leave-confirm");
+
+    const open = renderToStaticMarkup(createElement(WatchHeader, { ...baseProps, guarded: true, initialConfirming: true }));
+    expect(open).toContain('aria-expanded="true"');
+    expect(open).toContain('class="leave-confirm rise"');
+    expect(open).toContain("Leave game?");
+    expect(open).toContain(">Cancel</button>");
+    expect(open).toContain('class="btn small danger">Leave</button>');
   });
 });

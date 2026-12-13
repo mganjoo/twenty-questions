@@ -118,6 +118,75 @@ export const Back = ({ to = "/" }: { to?: string }) => (
 type RegisterLeaveGuard = () => () => void;
 const noopRegister: RegisterLeaveGuard = () => () => {};
 export const LeaveGuardContext = createContext<RegisterLeaveGuard>(noopRegister);
+export const LeaveGuardStateContext = createContext<boolean>(false);
+
+export type ViewportHeightMode = "normal" | "short" | "tiny";
+
+export function viewportHeightMode(height: number): ViewportHeightMode {
+  if (height <= 300) return "tiny";
+  if (height <= 440) return "short";
+  return "normal";
+}
+
+export interface VisualViewportState {
+  height: number | null;
+  offsetTop: number;
+  mode: ViewportHeightMode;
+}
+
+/** Tracks the browser visual viewport (for mobile soft keyboards & resizes) on boxed game routes. */
+export function useVisualViewport(enabled: boolean): VisualViewportState {
+  const [state, setState] = useState<VisualViewportState>({ height: null, offsetTop: 0, mode: "normal" });
+
+  useEffect(() => {
+    if (!enabled || typeof window === "undefined") {
+      setState({ height: null, offsetTop: 0, mode: "normal" });
+      return;
+    }
+
+    let prevShort = false;
+    const read = () => {
+      const vv = window.visualViewport;
+      const height = Math.round(vv ? vv.height : window.innerHeight);
+      const rawOffset = vv ? Math.round(vv.offsetTop) : 0;
+      const kbShrunk = vv ? vv.height < window.innerHeight - 60 : false;
+      const offsetTop = kbShrunk && rawOffset > 0 ? rawOffset : 0;
+      const mode = viewportHeightMode(height);
+
+      // When a mobile soft keyboard dismisses after Safari shifted scrollY, reset cleanly.
+      if (prevShort && !kbShrunk && window.scrollY > 0) {
+        window.scrollTo(0, 0);
+      }
+      prevShort = kbShrunk;
+
+      setState((cur) => (cur.height === height && cur.offsetTop === offsetTop && cur.mode === mode ? cur : { height, offsetTop, mode }));
+    };
+
+    read();
+    const vv = window.visualViewport;
+    vv?.addEventListener("resize", read);
+    vv?.addEventListener("scroll", read);
+    window.addEventListener("resize", read);
+    window.addEventListener("orientationchange", read);
+    return () => {
+      vv?.removeEventListener("resize", read);
+      vv?.removeEventListener("scroll", read);
+      window.removeEventListener("resize", read);
+      window.removeEventListener("orientationchange", read);
+    };
+  }, [enabled]);
+
+  return state;
+}
+
+export function HomeIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 10.5L12 3l9 7.5" />
+      <path d="M5.5 9.5V20a1 1 0 0 0 1 1H10v-6h4v6h3.5a1 1 0 0 0 1-1V9.5" />
+    </svg>
+  );
+}
 
 /** Tracks whether any mounted screen wants confirmation before leaving via the topbar wordmark. */
 export function useLeaveGuardController(): { guarded: boolean; register: RegisterLeaveGuard } {

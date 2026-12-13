@@ -230,9 +230,11 @@ describe("stripCells", () => {
 
 describe("statusText", () => {
   const turns = turnViews([q(1), g(2, false), q(3)]);
-  it("counts what's left without a wrong-guess counter", () => {
-    expect(statusText(headStatus(turnViews([q(1)]), null))).toBe("19 left of 20");
-    expect(statusText(headStatus(turns, null))).toBe("17 left of 20");
+  it("counts what's left with singular/plural and without a wrong-guess counter", () => {
+    expect(statusText(headStatus(turnViews([q(1)]), null))).toBe("19 questions left");
+    expect(statusText(headStatus(turns, null))).toBe("17 questions left");
+    const nineteen = Array.from({ length: 19 }, (_, i) => q(i + 1));
+    expect(statusText(headStatus(turnViews(nineteen), null))).toBe("1 question left");
   });
   it("says how it ended without a wrong-guess counter", () => {
     expect(statusText(headStatus(turnViews([q(1)]), result("won", 20)))).toBe("✓ Got it in 20");

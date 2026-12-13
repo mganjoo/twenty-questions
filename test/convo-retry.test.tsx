@@ -190,3 +190,62 @@ describe("WatchHeader & EndCard model masking", () => {
     expect(endHtml).toContain("Gemini 4 Hydrogen looks back");
   });
 });
+
+describe("Boxed header counter & unframed thought icon", () => {
+  it("shows prominent plural and singular questions left counts in WatchHeader", () => {
+    const fiveDone = Array.from({ length: 5 }, (_, i) => ({
+      turn: i + 1,
+      kind: "question" as const,
+      text: `Q${i + 1}?`,
+      answer: "yes" as const,
+    }));
+    const html15 = renderToStaticMarkup(
+      createElement(WatchHeader, {
+        guesser: { label: "You" },
+        answerer: { label: "AI" },
+        turns: fiveDone,
+        result: null,
+        secret: null,
+      }),
+    );
+    expect(html15.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")).toContain("15 questions left");
+
+    const nineteenDone = Array.from({ length: 19 }, (_, i) => ({
+      turn: i + 1,
+      kind: "question" as const,
+      text: `Q${i + 1}?`,
+      answer: "no" as const,
+    }));
+    const html1 = renderToStaticMarkup(
+      createElement(WatchHeader, {
+        guesser: { label: "You" },
+        answerer: { label: "AI" },
+        turns: nineteenDone,
+        result: null,
+        secret: null,
+      }),
+    );
+    expect(html1.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")).toContain("1 question left");
+  });
+
+  it("renders an unframed outline thought bubble SVG (no emoji cloud) and never renders evidence without note", () => {
+    const html = renderToStaticMarkup(
+      createElement(Turn, {
+        t: {
+          turn: 1,
+          kind: "question",
+          text: "Is it in Europe?",
+          answer: "yes",
+          thinking: "**Location**\nEurope narrows it down.",
+        },
+      }),
+    );
+    expect(html).toContain('aria-label="Guesser&#x27;s thinking"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain("<svg");
+    expect(html).toContain("think-icon");
+    expect(html).not.toContain("💭");
+    expect(html).not.toContain("info-btn");
+    expect(html).not.toContain("From the article");
+  });
+});

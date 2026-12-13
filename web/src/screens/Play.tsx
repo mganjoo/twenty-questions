@@ -5,7 +5,7 @@ import { AUTO_MODEL, classify, classifyHits, fetchStats, refreshFreeStatus, stat
 import { EXHAUSTED_MESSAGE, freeGamesLabel, pickerState, roundsLeft, type FreeStatus, type PickerBeside } from "../lib/picker";
 import { coachingView, comparedAiLabel, emptyWatch, endLabel, fetchGame, finishedWatch, giveUpGame, isComparableHumanResult, liveTurns, recapView, resumeGame, sourceGameScoreLine, startComparisonGame, startGame, startHumanGame, submitHumanTurn, turnsShown, watchGame, watchLabels, watchReducer, type Asked } from "../lib/watch";
 import { Confetti, Link, Thinking, categoryColor, useLeaveGuard } from "../ui";
-import { EndCard, MysteryPill, ReportError, SecretPill, Turn, WatchHeader } from "../convo";
+import { EndCard, MysteryPill, ReportError, SecretPill, Turn, WatchHeader, useConvoFollow } from "../convo";
 import { CATEGORIES, type Category, type TargetCategory } from "../../../src/engine/types";
 import type { GameView } from "../../../src/server/events";
 import { Home } from "./Home";
@@ -50,11 +50,7 @@ function FreeRounds({ beside, rounds, id }: { beside: PickerBeside; rounds: numb
       </p>
     );
   }
-  return (
-    <p className="rounds-status" aria-hidden="true">
-      {"\u00a0"}
-    </p>
-  );
+  return null;
 }
 
 function Pick({
@@ -274,7 +270,7 @@ function Setup({ secret: picked, onStart, onBack }: { secret: Secret; onStart: (
   }
 
   return (
-    <motion.div className="secret panel" initial={{ opacity: 0, scale: 0.92 }} animate={{ opacity: 1, scale: 1 }}>
+    <motion.div className="secret" initial={{ opacity: 0, scale: 0.94 }} animate={{ opacity: 1, scale: 1 }}>
       <div className="thumb" style={secret.thumbnail ? { backgroundImage: `url(${secret.thumbnail})` } : undefined} />
       <div className="secret-title">{secret.title}</div>
       {stats && (
@@ -457,14 +453,6 @@ export function restoreFailedDraft(current: string, failed: string): string {
   return current.trim() ? current : failed;
 }
 
-// Follow the game to the bottom of the page, but never so far that the newest
-// turn slides under the sticky header (a tall end card on a short screen).
-export function followTop(scrollY: number, viewport: number, end: number, lastTurnTop: number | undefined, headBottom: number): number {
-  const toEnd = scrollY + end - viewport;
-  if (lastTurnTop === undefined) return toEnd;
-  return Math.min(toEnd, scrollY + lastTurnTop - headBottom - 12);
-}
-
 export async function sendComposerDraft({
   text,
   sending,
@@ -584,21 +572,12 @@ function Watch({ id, view }: { id: string; view: GameView }) {
   const [compareError, setCompareError] = useState<string | null>(null);
   const [seenIntro, setSeenIntro] = useState(() => hasSeenHumanIntro());
   const comparingRef = useRef(false);
-  const bottom = useRef<HTMLDivElement>(null);
   const convo = useRef<HTMLDivElement>(null);
   useEffect(() => (finished ? undefined : watchGame(id, dispatch, () => setGone(true))), [id, finished]);
-  useEffect(() => {
-    if (!finished) {
-      const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-      const end = bottom.current?.getBoundingClientRect().bottom;
-      const last = convo.current?.lastElementChild?.getBoundingClientRect().top;
-      const head = convo.current?.previousElementSibling;
-      if (end === undefined) return;
-      const headBottom = head instanceof HTMLElement ? (parseFloat(getComputedStyle(head).top) || 0) + head.offsetHeight : 0;
-      const top = followTop(scrollY, innerHeight, end, last, headBottom);
-      if (top > scrollY) scrollTo({ top, behavior: reduced ? "auto" : "smooth" });
-    }
-  }, [s.events.length, s.thinking, s.asked, pending, s.result, s.paused, finished]);
+  const { onScroll, onInspectClick, pinToBottom } = useConvoFollow(convo, {
+    enabled: !finished,
+    deps: [s.events.length, s.thinking, s.asked, pending, s.result, s.paused],
+  });
 
   const isHuman = (view.status === "live" && view.mode === "human") || s.start?.mode === "human" || s.start?.guesser === "human";
   const end = s.result ? endLabel(s.result) : gone ? { text: "Game over", win: false } : null;
@@ -627,6 +606,7 @@ function Watch({ id, view }: { id: string; view: GameView }) {
     const turn = turnsShown(s.events) + 1;
     setConfirming(false);
     setTurnError(null);
+    pinToBottom();
     setPending({ turn, kind: "question", text });
     const r = await submitHumanTurn(id, text);
     setPending(null);
@@ -648,6 +628,7 @@ function Watch({ id, view }: { id: string; view: GameView }) {
     setGivingUp(false);
     setConfirming(false);
     if ("result" in r) {
+      pinToBottom();
       dispatch({ type: "result", result: r.result });
     } else {
       setTurnError({ code: r.error, message: r.message });
@@ -687,13 +668,15 @@ function Watch({ id, view }: { id: string; view: GameView }) {
   const againHref = isHuman || sourceGame ? "/" : "/?m=ai";
 
   return (
-    <div className="watch">
-      {sourceGame && (
-        <Link className="back watch-back" href={`/game/${sourceGame.id}`}>
-          ← Your game
-        </Link>
-      )}
+    <div className="game-box watch-box watch">
       <WatchHeader
+        subnav={
+          sourceGame ? (
+            <Link className="box-back" href={`/game/${sourceGame.id}`}>
+              ← Your game
+            </Link>
+          ) : undefined
+        }
         guesser={labels.guesser}
         answerer={labels.answerer}
         turns={turns}
@@ -706,76 +689,78 @@ function Watch({ id, view }: { id: string; view: GameView }) {
           ) : null
         }
       />
-      <div className="convo" ref={convo}>
+      <div className="convo" ref={convo} onScroll={onScroll} onClick={onInspectClick}>
         {showIntro && s.start && <HumanIntro category={s.start.category} />}
         {turns.map((t) => (
           <Turn key={t.turn} t={t} />
         ))}
-      </div>
-      {canPlay && (
-        <div className="play-controls">
-          <Composer sending={busy} error={turnError} onSend={onSend} />
-          <div className="play-secondary">
-            {!confirming ? (
-              <button type="button" className="give-up-btn" onClick={() => setConfirming(true)} disabled={busy}>
-                Give up
-              </button>
-            ) : (
-              <div className="give-up-confirm rise">
-                <span>Reveal the secret?</span>
-                <button type="button" className="btn small" onClick={() => setConfirming(false)} disabled={busy}>
-                  Cancel
-                </button>
-                <button type="button" className="btn small danger" onClick={onGiveUp} disabled={busy}>
-                  Give up
-                </button>
-              </div>
-            )}
-            <ReportError gameId={id} turns={turns} />
-          </div>
-        </div>
-      )}
-      {!end && s.paused && view.status === "live" && <Paused id={id} />}
-      {end && (
-        <EndCard
-          win={end.win}
-          text={end.text}
-          title={title ?? ""}
-          showWinTitle={isHuman}
-          subtitle={sourceScore}
-          recap={recap === undefined ? undefined : { heading: labels.recapHeading, text: recap }}
-          coaching={coaching === undefined ? undefined : { heading: "How yours compared", text: coaching }}
-        >
-          <div className="end-actions">
-            <Link className="btn primary" href={againHref}>
-              Again
-            </Link>
-            {canCompare &&
-              (comparedAi ? (
-                <Link className="btn" href={`/game/${comparedAi.id}`}>
-                  {comparedAiLabel(comparedAi)}
-                </Link>
-              ) : (
-                <button type="button" className="btn" onClick={onCompare} disabled={comparing}>
-                  See how AI does
-                </button>
-              ))}
-            {sourceGame && (
-              <Link className="btn" href={`/game/${sourceGame.id}`}>
-                Your game
+        {!end && s.paused && view.status === "live" && <Paused id={id} />}
+        {end && (
+          <EndCard
+            win={end.win}
+            text={end.text}
+            title={title ?? ""}
+            showWinTitle={isHuman}
+            subtitle={sourceScore}
+            recap={recap === undefined ? undefined : { heading: labels.recapHeading, text: recap }}
+            coaching={coaching === undefined ? undefined : { heading: "How yours compared", text: coaching }}
+          >
+            <div className="end-actions">
+              <Link className="btn primary" href={againHref}>
+                Again
               </Link>
-            )}
-          </div>
-          {compareError && <div className="start-error">{compareError}</div>}
-        </EndCard>
-      )}
-      {s.start && !canPlay && (
-        <div className="watch-footer">
-          <ReportError gameId={id} turns={turns} />
+              {canCompare &&
+                (comparedAi ? (
+                  <Link className="btn" href={`/game/${comparedAi.id}`}>
+                    {comparedAiLabel(comparedAi)}
+                  </Link>
+                ) : (
+                  <button type="button" className="btn" onClick={onCompare} disabled={comparing}>
+                    See how AI does
+                  </button>
+                ))}
+              {sourceGame && (
+                <Link className="btn" href={`/game/${sourceGame.id}`}>
+                  Your game
+                </Link>
+              )}
+            </div>
+            {compareError && <div className="start-error">{compareError}</div>}
+          </EndCard>
+        )}
+      </div>
+      {(canPlay || s.start) && (
+        <div className={`box-dock ${canPlay ? "has-composer" : ""}`}>
+          {canPlay ? (
+            <div className="play-controls">
+              <Composer sending={busy} error={turnError} onSend={onSend} />
+              <div className="play-secondary">
+                {!confirming ? (
+                  <button type="button" className="give-up-btn" onClick={() => setConfirming(true)} disabled={busy}>
+                    Give up
+                  </button>
+                ) : (
+                  <div className="give-up-confirm rise">
+                    <span>Reveal the secret?</span>
+                    <button type="button" className="btn small" onClick={() => setConfirming(false)} disabled={busy}>
+                      Cancel
+                    </button>
+                    <button type="button" className="btn small danger" onClick={onGiveUp} disabled={busy}>
+                      Give up
+                    </button>
+                  </div>
+                )}
+                <ReportError gameId={id} turns={turns} />
+              </div>
+            </div>
+          ) : (
+            <div className="watch-footer">
+              <ReportError gameId={id} turns={turns} />
+            </div>
+          )}
         </div>
       )}
       {won && !finished && <Confetti />}
-      <div ref={bottom} />
     </div>
   );
 }
@@ -799,15 +784,19 @@ export function Game({ id }: { id: string }) {
   const view = loaded?.id === id ? loaded.view : undefined;
   if (view === undefined)
     return (
-      <div className="game-wait">
-        <Thinking />
+      <div className="game-box watch-box watch-state">
+        <div className="game-wait">
+          <Thinking />
+        </div>
       </div>
     );
   if (view === null || "message" in view)
     return (
-      <div className="game-missing">
-        <p>{view ? view.message : "Game not found."}</p>
-        <Link href="/">Home</Link>
+      <div className="game-box watch-box watch-state">
+        <div className="game-missing">
+          <p>{view ? view.message : "Game not found."}</p>
+          <Link href="/">Home</Link>
+        </div>
       </div>
     );
   return <Watch key={id} id={id} view={view} />;
@@ -828,7 +817,7 @@ export function Play({ route }: { route: string }) {
   }, [busy]);
 
   return (
-    <div className="play-screen">
+    <div className="game-box home-box play-screen">
       {!secret && (
         <Pick
           mode={home.mode}
