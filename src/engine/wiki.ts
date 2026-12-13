@@ -192,7 +192,7 @@ export async function searchArticles(query: string, fetchFn: Fetch = fetch, limi
   const data = await getJson(
     apiUrl({
       action: "query", generator: "prefixsearch", gpssearch: query, gpslimit: String(limit), gpsnamespace: "0", redirects: "1",
-      prop: "description|pageimages", piprop: "thumbnail", pithumbsize: "120",
+      prop: "description|pageimages", piprop: "thumbnail", pilicense: "any", pilimit: String(limit), pithumbsize: "250",
     }),
     fetchFn,
   );

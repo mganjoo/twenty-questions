@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useReducer, useRef, useState, type CSSProperties } from "react";
 import { fetchArticle, searchArticles, type SearchHit } from "../../../src/engine/wiki";
 import { AUTO_MODEL, classify, classifyHits, fetchStats, refreshFreeStatus, statsLine, useFreeStatus, type StatsPart } from "../lib/clients";
 import { EXHAUSTED_MESSAGE, freeGamesLabel, pickerState, roundsLeft, type FreeStatus, type PickerBeside } from "../lib/picker";
@@ -30,6 +30,12 @@ function EmptyHits({ text }: { text: string }) {
 }
 
 type Secret = { title: string; thumbnail?: string; category: Category };
+
+// Quote url("...") so Wikipedia image URLs with parentheses, quotes, or spaces remain valid CSS.
+export function thumbStyle(url?: string): CSSProperties | undefined {
+  if (!url) return undefined;
+  return { backgroundImage: `url("${url.replace(/["\\]/g, "\\$&")}")` };
+}
 
 // Filtering to one category leaves fewer rows, so ask for more; the server classifies up to 8 at once.
 const SEARCH_LIMIT = 8;
@@ -173,7 +179,7 @@ function Pick({
               onClick={() => choose(h)}
               disabled={!!busy}
             >
-              <div className="thumb" style={h.thumbnail ? { backgroundImage: `url(${h.thumbnail})` } : undefined} />
+              <div className="thumb" style={thumbStyle(h.thumbnail)} />
               <div className="hit-text">
                 <div style={{ fontWeight: 600 }}>{h.title}</div>
                 <div className="muted" style={{ fontSize: 14 }}>
@@ -238,7 +244,10 @@ function Setup({ secret: picked, onStart, onBack }: { secret: Secret; onStart: (
   // Opened from a URL, the article comes without its picture; look it up.
   const [thumbnail, setThumbnail] = useState(picked.thumbnail);
   useEffect(() => {
-    if (picked.thumbnail) return;
+    if (picked.thumbnail) {
+      setThumbnail(picked.thumbnail);
+      return;
+    }
     let live = true;
     searchArticles(picked.title, fetch, 3)
       .then((hits) => live && setThumbnail(hits.find((h) => h.title === picked.title)?.thumbnail))
@@ -271,7 +280,7 @@ function Setup({ secret: picked, onStart, onBack }: { secret: Secret; onStart: (
 
   return (
     <motion.div className="secret" initial={{ opacity: 0, scale: 0.94 }} animate={{ opacity: 1, scale: 1 }}>
-      <div className="thumb" style={secret.thumbnail ? { backgroundImage: `url(${secret.thumbnail})` } : undefined} />
+      <div className="thumb" style={thumbStyle(secret.thumbnail)} />
       <div className="secret-title">{secret.title}</div>
       {stats && (
         <div className="secret-stats">
