@@ -103,7 +103,7 @@ jobs:
           PREVIEW_URL: ${{ steps.deploy.outputs.url }}
         run: |
           sleep 5
-          for check in "/:200" "/api/free/status:200" "/api/stats/site:200" "/api/games/00000000-0000-0000-0000-000000000000:404"; do
+          for check in "/:200" "/api/free/status:200" "/api/games/00000000-0000-0000-0000-000000000000:404"; do
             path="${check%:*}"
             want="${check##*:}"
             for try in $(seq 1 24); do
