@@ -631,13 +631,13 @@ describe("Gemini guesser history over a long game (routed)", () => {
     return sent.map((s) => JSON.parse(s.body as string));
   }
 
-  it("re-sends reasoning text twice per turn (reasoning and reasoning_details) and each signature once", async () => {
+  it("sends Gemini reasoning once in reasoning_details alongside each signature", async () => {
     const bodies = await play();
     expect(bodies).toHaveLength(20);
     const last = bodies.at(-1)!;
     const wire = JSON.stringify(last.messages);
     for (let i = 1; i < 20; i++) {
-      expect(wire.split(`"Thought ${i}."`).length - 1).toBe(2);
+      expect(wire.split(`"Thought ${i}."`).length - 1).toBe(1);
       expect(wire.split(`"sig_tool_${i}"`).length - 1).toBe(1);
     }
     // The dropped second call takes its signature with it.
@@ -649,11 +649,21 @@ describe("Gemini guesser history over a long game (routed)", () => {
     expect(assistants[11]).toEqual({
       role: "assistant",
       content: null,
-      reasoning: "Thought 12.",
       reasoning_details: details(12, ["tool_12"]),
       tool_calls: [call("tool_12", "ask_question", { question: "Q12?" })],
     });
     expect(last.reasoning).toEqual({ effort: "low" });
+  });
+
+  it("only omits exact Gemini mirrors on the wire, leaving local messages and other providers alone", () => {
+    const message = { role: "assistant" as const, content: "", reasoning: "Thought 1.", reasoning_details: details(1, ["a"]) };
+    const messages = [message, { ...message, reasoning: "Different" }, { ...message, reasoning_details: [] }];
+    expect(buildBody({ ...googleReq, messages }).messages).toEqual([
+      { role: "assistant", content: "", reasoning_details: message.reasoning_details },
+      messages[1], messages[2],
+    ]);
+    expect(message.reasoning).toBe("Thought 1.");
+    expect(buildBody({ ...req, messages }).messages).toEqual(messages);
   });
 
   it("marks only the newest message for caching, so the marker moves each turn and the rest is append-only", async () => {

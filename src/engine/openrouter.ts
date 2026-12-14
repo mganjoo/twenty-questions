@@ -174,16 +174,26 @@ export const DISABLED_OPENROUTER_PLUGINS = [
 // Strict OpenAI-compatible upstreams (e.g. Alibaba/Qwen) reject an assistant
 // message with `content: null` and no `tool_calls` (which can happen when
 // nudging after an empty reply). Normalize those to an empty string.
-function sanitizeMessages(messages: Message[]): Message[] {
-  return messages.map((m) =>
-    m.role === "assistant" && m.content == null && !m.tool_calls?.length ? { ...m, content: "" } : m,
-  );
+function sanitizeMessages(model: string, messages: Message[]): Message[] {
+  return messages.map((m) => {
+    if (m.role !== "assistant") return m;
+    const normalized = m.content == null && !m.tool_calls?.length ? { ...m, content: "" } : m;
+    // Gemini mirrors its summary in two fields. Preserve the ordered details
+    // (including signatures) and keep the display copy in local transcripts.
+    if (model.startsWith("google/gemini-") && m.reasoning &&
+        m.reasoning_details?.some((part) => part && typeof part === "object" &&
+          "type" in part && part.type === "reasoning.text" && "text" in part && part.text === m.reasoning)) {
+      const { reasoning, ...rest } = normalized;
+      return rest;
+    }
+    return normalized;
+  });
 }
 
 export function buildBody(req: ChatRequest, provider: ProviderPin | undefined = providerFor(req.model, req.tier)): Record<string, unknown> {
   const body: Record<string, unknown> = {
     model: req.model,
-    messages: withCacheMarker(req.model, sanitizeMessages(req.messages)),
+    messages: withCacheMarker(req.model, sanitizeMessages(req.model, req.messages)),
     max_tokens: DEFAULT_OPENROUTER_MAX_TOKENS,
     plugins: DISABLED_OPENROUTER_PLUGINS.map((p) => ({ ...p })),
   };
