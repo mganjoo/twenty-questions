@@ -5,8 +5,8 @@ import { ALPHABETICAL } from "../lib/categories";
 import type { HomeMode } from "../lib/homeRoute";
 import { CATEGORY_COLORS } from "../ui";
 
-// Resting angle of each tile, in alphabetical order.
-const TILT = [-8, 5, -4, 9, -6, 4, -9, 6, -3, 7];
+// Resting angle of each tile, in alphabetical order (gentler on wider multi-word labels).
+const TILT = [-6, 3.5, -2.5, 6, -4.5, 3, -6, 4, -2.5, 5];
 const tilt = (c: Category) => TILT[ALPHABETICAL.indexOf(c)] ?? 0;
 const MOVE = { duration: 0.3, ease: [0.2, 0.85, 0.25, 1.08] as const };
 
