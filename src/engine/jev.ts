@@ -17,8 +17,14 @@ export interface JevResult {
   usage: Usage;
 }
 
+export interface JevOptions {
+  longContext?: boolean;
+  /** Tries before giving up (default 5). */
+  attempts?: number;
+}
+
 export interface JevClient {
-  decide(state: unknown, questions: Record<string, JevQuestion>, opts?: { longContext?: boolean }): Promise<JevResult>;
+  decide(state: unknown, questions: Record<string, JevQuestion>, opts?: JevOptions): Promise<JevResult>;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -30,14 +36,14 @@ export class TypeSafeJev implements JevClient {
     private readonly baseUrl = "https://api.typesafe.ai",
   ) {}
 
-  async decide(state: unknown, questions: Record<string, JevQuestion>, opts: { longContext?: boolean } = {}): Promise<JevResult> {
+  async decide(state: unknown, questions: Record<string, JevQuestion>, opts: JevOptions = {}): Promise<JevResult> {
     const headers: Record<string, string> = {
       Authorization: `Bearer ${this.apiKey}`,
       "Content-Type": "application/json",
     };
     if (opts.longContext) headers["TypeSafe-Danger-Zone-Long-Context"] = "true";
     let last = "";
-    for (let attempt = 0; attempt < 5; attempt++) {
+    for (let attempt = 0; attempt < (opts.attempts ?? 5); attempt++) {
       if (attempt) await sleep(1000 * 2 ** attempt);
       let res: Response;
       try {

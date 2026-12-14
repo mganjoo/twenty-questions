@@ -1,6 +1,6 @@
 import { CATEGORIES, type Category, type GameEvent, type Target, type Usage, emptyUsage, addUsage } from "./types";
 import { ANSWER_TEXT, JUDGE_THRESHOLD, normalizeName } from "./rules";
-import type { JevClient } from "./jev";
+import type { JevClient, JevOptions } from "./jev";
 
 export interface Verdict {
   correct: boolean;
@@ -106,6 +106,7 @@ export async function evaluateHumanTurn(
   summary: string,
   historyEvents: readonly GameEvent[],
   rawText: string,
+  opts?: JevOptions,
 ): Promise<HumanTurnEvaluation> {
   const normalized = normalizeGuessCandidate(rawText);
   if (normalized.fastPathEligible && aliasMatch(normalized.candidate, target)) {
@@ -143,6 +144,7 @@ export async function evaluateHumanTurn(
         },
       },
     },
+    opts,
   );
 
   const usage = emptyUsage();

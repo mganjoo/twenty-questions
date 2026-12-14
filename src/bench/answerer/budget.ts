@@ -1,5 +1,5 @@
 import type { ChatClient, ChatRequest, ChatResponse, RetryInfo } from "../../engine/chat";
-import type { JevClient, JevQuestion, JevResult } from "../../engine/jev";
+import type { JevClient, JevOptions, JevQuestion, JevResult } from "../../engine/jev";
 
 export type AnswererPhase = "cluster" | "classify" | "label" | "run";
 
@@ -64,7 +64,7 @@ export class AnswererBudgetTracker {
       decide: async (
         state: unknown,
         questions: Record<string, JevQuestion>,
-        opts?: { longContext?: boolean },
+        opts?: JevOptions,
       ): Promise<JevResult> => {
         this.check(phase);
         const res = await base.decide(state, questions, opts);

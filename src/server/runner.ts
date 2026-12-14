@@ -928,7 +928,8 @@ export class GameRun {
             thinking("answerer", question);
             // Only a shortcut to a win: if it fails, the answerer takes the question.
             try {
-              const evaluated = await evaluateHumanTurn(jev, target, summary, events, question);
+              // Few attempts: an outage shouldn't stall every question or use up subrequests.
+              const evaluated = await evaluateHumanTurn(jev, target, summary, events, question, { attempts: 2 });
               if (evaluated.usage) addUsage(judge.usage, evaluated.usage);
               if (evaluated.kind === "guess" && evaluated.correct) {
                 return {

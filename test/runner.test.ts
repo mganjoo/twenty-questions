@@ -2260,6 +2260,25 @@ describe("multi-alarm DO stepping", () => {
     expect(await run.result()).toMatchObject({ outcome: "won", turnsUsed: 3 });
   });
 
+  it("gives Jev 2 attempts for the question win check, and the default for guess judging", async () => {
+    const run = new GameRun(new MemoryStore());
+    await run.init({ ...config, id: "win-check-attempts" });
+    const chat = new ScriptedClient([ask("Is it in Europe?"), yes(), guess("Big Ben"), guess("Eiffel Tower")]);
+    const calls: Array<{ keys: string; attempts: number | undefined }> = [];
+    const spyJev: JevClient = {
+      async decide(_s, questions, opts) {
+        calls.push({ keys: Object.keys(questions).join(), attempts: opts?.attempts });
+        const answers = Object.fromEntries(Object.keys(questions).map((k) => [k, { type: "noul" as const, noul: 0.01 }]));
+        return { answers, usage: { ...emptyUsage(), calls: 1, cost: 0.0001 } };
+      },
+    };
+    await driveRun(run, () => ({ chat, jev: spyJev, callsPerSide: 45 }));
+    expect(calls).toEqual([
+      { keys: "is_guess,same", attempts: 2 },
+      { keys: "same", attempts: undefined },
+    ]);
+  });
+
   it("caps a looping bash answerer in live games (soft warning then forfeit without tripping failover) while leaving benchmark LlmAnswerer unbounded", async () => {
     // 1. Live game: 8 bash rounds + 1 warning -> answering on the next call succeeds cleanly.
     const storeOk = new MemoryStore();

@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CATEGORY_DEFINITIONS, JevJudge, aliasMatch, checkQuestion, classifyCategory, classifyMany, evaluateHumanTurn, formatHumanHistory, normalizeGuessCandidate } from "../src/engine/judge";
-import type { JevClient, JevQuestion } from "../src/engine/jev";
+import { TypeSafeJev, type JevClient, type JevQuestion } from "../src/engine/jev";
+import { InfraError } from "../src/engine/chat";
 import { CATEGORIES, emptyUsage, type GameEvent } from "../src/engine/types";
 
 const target = { title: "Ibn Battuta", redirects: ["Ibn Battutah", "Ibn Batuta"], category: "person" as const };
@@ -285,5 +286,24 @@ describe("evaluateHumanTurn", () => {
     const sameCriteria = (seenQuestions!.same as { criteria: Record<string, string> }).criteria.true;
     expect(isGuessCriteria).toMatch(/typos.*misspellings.*transcription mistakes/i);
     expect(sameCriteria).toMatch(/typos.*misspellings.*transcription mistakes/i);
+  });
+});
+
+describe("TypeSafeJev attempts", () => {
+  it.each([
+    [undefined, 5],
+    [2, 2],
+  ])("tries %s attempts (%i fetches) then throws InfraError", async (attempts, fetches) => {
+    vi.useFakeTimers();
+    try {
+      const fetchFn = vi.fn(async () => new Response("down", { status: 503 }));
+      const jev = new TypeSafeJev("key", fetchFn as unknown as typeof fetch);
+      const failed = expect(jev.decide({}, {}, attempts ? { attempts } : {})).rejects.toBeInstanceOf(InfraError);
+      await vi.runAllTimersAsync();
+      await failed;
+      expect(fetchFn).toHaveBeenCalledTimes(fetches);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
