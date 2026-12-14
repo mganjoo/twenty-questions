@@ -90,6 +90,23 @@ describe("GameRun", () => {
     expect(events[5]).toMatchObject({ side: "judge", text: "the Eiffel Tower" });
   });
 
+  it("lets the answerer take the question when the question win check throws", async () => {
+    const { run } = await newGame();
+    const chat = new ScriptedClient([ask("Is it in Europe?"), yes(), guess("the Eiffel Tower")]);
+    const down: JevClient = {
+      async decide() {
+        throw new Error("jev unavailable");
+      },
+    };
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    await run.run(() => ({ chat, jev: down, callsPerSide: 45 }));
+
+    expect(await run.result()).toMatchObject({ outcome: "won", turnsUsed: 2, events: [{ type: "question", answer: "yes" }, { type: "guess" }] });
+    expect(chat.requests.map((r) => r.model)).toEqual([config.guesser, config.answerer, config.guesser]);
+    expect(log).toHaveBeenCalledWith("question win check failed", { game: "g1", error: "jev unavailable" });
+    log.mockRestore();
+  });
+
   it("charges every call to the daily budget and ends with error when it runs out", async () => {
     const { run } = await newGame();
     const caps = new Caps({ dailyBudget: 0.0025, gamesPerVisitor: 5, callsPerGame: 45, judgeCallsPerVisitor: 10, reportsPerVisitor: 10 });

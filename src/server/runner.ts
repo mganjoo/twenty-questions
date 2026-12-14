@@ -635,14 +635,19 @@ export class GameRun {
           },
           checkQuestionWin: async (question, events) => {
             thinking("answerer", question);
-            const evaluated = await evaluateHumanTurn(jev, target, summary, events, question);
-            if (evaluated.usage) addUsage(judge.usage, evaluated.usage);
-            if (evaluated.kind === "guess" && evaluated.correct) {
-              return {
-                guess: evaluated.guess,
-                method: evaluated.method,
-                ...(evaluated.probability !== undefined ? { probability: evaluated.probability } : {}),
-              };
+            // Only a shortcut to a win: if it fails, the answerer takes the question.
+            try {
+              const evaluated = await evaluateHumanTurn(jev, target, summary, events, question);
+              if (evaluated.usage) addUsage(judge.usage, evaluated.usage);
+              if (evaluated.kind === "guess" && evaluated.correct) {
+                return {
+                  guess: evaluated.guess,
+                  method: evaluated.method,
+                  ...(evaluated.probability !== undefined ? { probability: evaluated.probability } : {}),
+                };
+              }
+            } catch (e) {
+              console.error("question win check failed", { game: config.id, error: (e as Error).message });
             }
             return null;
           },
