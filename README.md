@@ -84,6 +84,8 @@ pnpm bench repeats --play --budget 3      # play that plan
 pnpm bench upload --run full-1           # upload private/results/<season>/full-1 into D1 (bench_games) for /debug Bench
 ```
 
+For a benchmark with independent guesser requests, pass `--fresh-turns` with a new `--run` name. Each move starts with the same rules and the public transcript of questions, answers and guesses. The guesser still calls a tool to play the current move. Prior tool calls, signatures and reasoning stay out of the next prompt. This changes what the guesser remembers, so compare it separately from the default continuous tool loop. Dry-run prices use historical games.
+
 `run` skips games that already have a result, so rerunning after a crash or a budget stop picks up where it left off. It stops starting new games once `--budget` dollars are spent (direct-provider calls count their nominal USD list cost toward `--budget`).
 
 `repeats` finds targets where its arms (`--arms`, `model@effort`) split between a win and a loss in `--run` (default `full-1`), and prints the trial numbers still to play for `--repeats` extra games each, a cost estimate from past games, and warnings if the answerer, rules, articles or prompt code have changed since. It plays nothing unless given `--play --budget N` (also takes `--concurrency` and `--route`); rerunning after a crash or budget stop plays only what's missing. Repeats belong in a separate run (`--into`, default `<run>-repeats`) so they stay off the leaderboard; `--score` compares the arms on the games in that run.

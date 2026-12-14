@@ -177,6 +177,8 @@ export interface GameResult {
   guesserEffort?: ReasoningEffort;
   // Optional bench-only turn-based reasoning effort schedule (e.g. "medium>high@10").
   guesserEffortSchedule?: string;
+  // Bench only. Each move starts from the public question/answer transcript.
+  freshTurns?: boolean;
   // True when an AI game used automatic guesser selection; `guesser` holds the resolved model id for D1/debug.
   guesserAuto?: boolean;
   answerer: string;

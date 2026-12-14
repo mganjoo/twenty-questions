@@ -2,13 +2,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { LlmAnswerer } from "../engine/answerer";
 import { type ChatClient, KeyError, type ReasoningEffort } from "../engine/chat";
 import { play } from "../engine/game";
-import { type EffortSchedule, LlmGuesser, formatEffortSchedule, normalizeEffortSchedule } from "../engine/guesser";
+import { type EffortSchedule, LlmGuesser, formatEffortSchedule, handoffBrief, normalizeEffortSchedule } from "../engine/guesser";
 import type { JevClient } from "../engine/jev";
 import { JevJudge } from "../engine/judge";
 import { MAX_TURNS } from "../engine/rules";
 import { formatGuesserKey, gameCost, parseGuesserSpec } from "../engine/scoring";
 import { firstParagraph } from "../engine/wiki";
-import type { GameResult } from "../engine/types";
+import type { GameEvent, GameResult } from "../engine/types";
 import { ANSWERER } from "./config";
 import { type StoredTarget, gameId, loadArticle, resultPath, writeJson } from "./store";
 
@@ -36,6 +36,7 @@ export interface RunMeta {
   run: string;
   maxTurns: number;
   revealCategory: boolean;
+  freshTurns?: boolean;
   answerer: string;
 }
 
@@ -49,6 +50,7 @@ export interface RunOptions {
   answerer?: string;
   revealCategory?: boolean;
   maxTurns?: number;
+  freshTurns?: boolean;
   runMetaPath?: string;
   log?: (msg: string) => void;
   loadArticle?: typeof loadArticle;
@@ -69,8 +71,14 @@ function assertRunConsistency(
   maxTurns: number,
   revealCategory: boolean,
 ): void {
+  function checkHistory(freshTurns = false) {
+    if (freshTurns !== Boolean(o.freshTurns)) {
+      throw new Error(`run "${o.run}" already uses freshTurns=${freshTurns}; pick a separate --run name`);
+    }
+  }
   if (o.runMetaPath && existsSync(o.runMetaPath)) {
     const meta = JSON.parse(readFileSync(o.runMetaPath, "utf8")) as Partial<RunMeta>;
+    checkHistory(meta.freshTurns);
     if (meta.maxTurns !== undefined && meta.maxTurns !== maxTurns) {
       throw new Error(`run "${o.run}" already uses maxTurns=${meta.maxTurns} (requested ${maxTurns}); pick a separate --run name`);
     }
@@ -83,6 +91,7 @@ function assertRunConsistency(
     if (!existsSync(file)) continue;
     const prev = JSON.parse(readFileSync(file, "utf8")) as GameResult;
     if (prev.outcome === "error") continue;
+    checkHistory(prev.freshTurns);
     const prevTurns = prev.maxTurns ?? MAX_TURNS;
     if (prevTurns !== maxTurns) {
       throw new Error(`run "${o.run}" already has games with maxTurns=${prevTurns} (requested ${maxTurns}); pick a separate --run name`);
@@ -115,13 +124,14 @@ export async function runJobs(o: RunOptions): Promise<{
   let stoppedForBudget = false;
   let keyError: KeyError | undefined;
   const abort = new AbortController();
+  const history = o.freshTurns ? { freshTurns: true } : {};
   const answererSpec = parseGuesserSpec(o.answerer ?? ANSWERER);
   const answererModel = answererSpec.model;
   const answererEffort = answererSpec.effort;
   const answererLabel = formatGuesserKey(answererModel, answererEffort);
 
   if (o.runMetaPath && !existsSync(o.runMetaPath) && queue.length > 0) {
-    save(o.runMetaPath, { run: o.run, maxTurns, revealCategory, answerer: answererLabel } satisfies RunMeta);
+    save(o.runMetaPath, { run: o.run, maxTurns, revealCategory, answerer: answererLabel, ...history } satisfies RunMeta);
   }
 
   async function one(job: Job) {
@@ -137,7 +147,9 @@ export async function runJobs(o: RunOptions): Promise<{
         return o.chat.chat(req, signal, onRetry);
       },
     };
-    const guesser = new LlmGuesser(chat, job.guesser, abort.signal, job.effort, maxTurns, schedule);
+    const makeGuesser = () => new LlmGuesser(chat, job.guesser, abort.signal, job.effort, maxTurns, schedule);
+    let guesser = makeGuesser();
+    const events: GameEvent[] = [];
     const answerer = new LlmAnswerer(
       chat,
       answererModel,
@@ -153,7 +165,18 @@ export async function runJobs(o: RunOptions): Promise<{
       result = await play({
         id,
         target: job.target,
-        guesser,
+        // A fresh request per move keeps the public game state, but no tool
+        // history or provider thinking. Retries within a move stay intact.
+        guesser: o.freshTurns ? {
+          next(input, onNudge) {
+            if (events.length) {
+              guesser = makeGuesser().carryOver(guesser);
+              input = handoffBrief(revealCategory ? job.target.category : null, events, maxTurns);
+            }
+            return guesser.next(input, onNudge);
+          },
+        } : guesser,
+        onEvent: o.freshTurns ? (event) => events.push(event) : undefined,
         answerer,
         judge,
         guesserModel: job.guesser,
@@ -185,6 +208,7 @@ export async function runJobs(o: RunOptions): Promise<{
     if (keyError && (result.outcome === "error" || result.outcome === "forfeit")) return;
     result = {
       ...result,
+      ...history,
       ...(scheduleSpec !== undefined ? { guesserEffortSchedule: scheduleSpec } : {}),
       guesserCalls: guesser.calls,
     };

@@ -213,6 +213,7 @@ export async function runBench(
     targetsFile?: string;
     revealCategory?: boolean;
     maxTurns?: number;
+    freshTurns?: boolean;
     dryRun?: boolean;
     baseline?: string;
     // Exactly these games, in place of targets × guessers × trials.
@@ -258,6 +259,13 @@ export async function runBench(
           trial,
         });
 
+  const metaPath = store.runMetaPath(args.run);
+  if (args.freshTurns) {
+    log("fresh turns: public transcript only (cost estimates use historical tool-loop games)");
+    if (args.run === "main" || store.loadResults(args.run).some((g) => !g.freshTurns)) {
+      throw new Error("Use a separate --run name for --fresh-turns");
+    }
+  }
   if (args.dryRun) {
     const routes = args.route !== undefined ? parseRouteOverrides(args.route, BENCH_ROUTES) : BENCH_ROUTES;
     const routeSummary = formatRouteSummary([...guesserSpecs.map((g) => g.model), answererSpec.model], routes);
@@ -317,11 +325,12 @@ export async function runBench(
     ...(answerer !== ANSWERER ? { answerer } : {}),
     ...(revealCategory !== true ? { revealCategory } : {}),
     ...(maxTurns !== MAX_TURNS ? { maxTurns } : {}),
+    ...(args.freshTurns ? { freshTurns: true } : {}),
+    ...(store.isExternal || args.freshTurns || existsSync(metaPath) ? { runMetaPath: metaPath } : {}),
     ...(store.isExternal
       ? {
           loadArticle: (t) => store.loadArticle(t),
           resultPath: (t, run, id) => store.resultPath(t, run, id),
-          runMetaPath: store.runMetaPath(args.run),
         }
       : {}),
   });
@@ -472,6 +481,7 @@ export function parseBenchArgs(argv: string[]) {
       baseline: { type: "string" },
       paired: { type: "boolean", default: false },
       arms: { type: "string" },
+      "fresh-turns": { type: "boolean", default: false },
       "dry-run": { type: "boolean", default: false },
       suite: { type: "string" },
       "alt-suite": { type: "string" },
@@ -540,6 +550,7 @@ async function main(argv = process.argv.slice(2)) {
         targetsFile: values["targets-file"],
         revealCategory: !values["no-reveal-category"],
         maxTurns: values["max-turns"] !== undefined ? Number(values["max-turns"]) : undefined,
+        freshTurns: values["fresh-turns"],
         dryRun,
         baseline: values.baseline,
       });
@@ -564,7 +575,7 @@ async function main(argv = process.argv.slice(2)) {
       break;
     default:
       console.log(
-        "usage: bench import --suite name --input path | snapshot [--suite name --targets-file path --classify --force] | run [--budget N | --dry-run] [--suite name --targets-file path --run name --baseline run --guessers a,b --targets x,y --trials 2 --route spec --answerer model --stratify n --max-turns N --no-reveal-category] | aggregate [--suite name --run name] | accuracy [--suite name --run name] | compare (--base run --alt run [--alt-suite name] | --paired --run name [--baseline run --arms a,b]) [--suite name] | adversarial ... | answerer ... | repeats [--run name --into name --arms a,b --repeats 3 --score | --play --budget N --concurrency N --route spec] | upload ...",
+        "usage: bench import --suite name --input path | snapshot [--suite name --targets-file path --classify --force] | run [--budget N | --dry-run] [--fresh-turns] [--suite name --targets-file path --run name --baseline run --guessers a,b --targets x,y --trials 2 --route spec --answerer model --stratify n --max-turns N --no-reveal-category] | aggregate [--suite name --run name] | accuracy [--suite name --run name] | compare (--base run --alt run [--alt-suite name] | --paired --run name [--baseline run --arms a,b]) [--suite name] | adversarial ... | answerer ... | repeats [--run name --into name --arms a,b --repeats 3 --score | --play --budget N --concurrency N --route spec] | upload ...",
       );
   }
 }

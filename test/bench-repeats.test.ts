@@ -142,6 +142,7 @@ describe("repeats command", () => {
   const store = (runs: Record<string, ReturnType<typeof game>[]>) =>
     ({
       loadResults: (run: string) => runs[run] ?? [],
+      runMetaPath: (run: string) => `/nonexistent/${run}.meta.json`,
       loadTargets: () => ["t-ab", "t-c", "t-same"].map((id) => target(id)),
     }) as unknown as BenchStore;
 
