@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { checkAnswers } from "../engine/accuracy";
 import { AnthropicClient } from "../engine/anthropic";
-import type { ChatClient } from "../engine/chat";
+import type { ChatClient, KeyError } from "../engine/chat";
 import { GoogleClient } from "../engine/google";
 import { TypeSafeJev } from "../engine/jev";
 import { classifyCategory } from "../engine/judge";
@@ -16,14 +16,34 @@ import { MAX_TURNS } from "../engine/rules";
 import { type LeaderboardRow, formatGuesserKey, leaderboard, parseGuesserSpec } from "../engine/scoring";
 import type { GameResult } from "../engine/types";
 import { annualViews, fetchArticle, fetchRedirects } from "../engine/wiki";
-import { ANSWERER, BENCH_ROUTES, GUESSERS, SEASON, paths } from "./config";
+import { ANSWERER, BENCH_ROUTES, GUESSERS, SEASON, parseBenchGuesserSpec, paths } from "./config";
 import { parseAdversarialArgs, runAdversarial } from "./adversarial";
 import { parseAnswererArgs, runAnswerer } from "./answerer";
-import { compareRuns, formatComparison } from "./compare";
+import {
+  type CostBaseline,
+  type RunCostEstimate,
+  compareRuns,
+  costBaselineFromLeaderboard,
+  costBaselineFromResults,
+  estimateRunCost,
+  formatComparison,
+  formatDryRun,
+  formatPairedEffortReport,
+  mergeResultsPreferPrimary,
+  pairedEffortReport,
+} from "./compare";
 import { parseImportArgs, runImport } from "./import";
 import { parseRepeatsArgs, runRepeats } from "./repeats";
-import { type Job, runJobs } from "./runner";
-import { type BenchScopeOpts, type BenchStore, loadTargets, resolveBenchStore, writeJson } from "./store";
+import { type Job, pendingJobs, runJobs } from "./runner";
+import {
+  type BenchScopeOpts,
+  type BenchStore,
+  loadResults,
+  loadTargets,
+  resolveBenchStore,
+  resultPath,
+  writeJson,
+} from "./store";
 import { describeSample, stratify } from "./stratify";
 import { uploadMain } from "./upload";
 
@@ -143,6 +163,41 @@ async function snapshot(opts: {
   }
 }
 
+export function loadCostBaseline(store: BenchStore, baselineRun = "full-1"): CostBaseline {
+  if (store.isExternal) {
+    const extResults = store.loadResults(baselineRun);
+    if (extResults.length > 0) {
+      return costBaselineFromResults(extResults, `${store.suite ?? "suite"}/${baselineRun} results`);
+    }
+  }
+  const seasonResults = loadResults(baselineRun);
+  if (seasonResults.length > 0) {
+    return costBaselineFromResults(seasonResults, `${SEASON}/${baselineRun} results`);
+  }
+  const lbPath = join(paths.webData, SEASON, baselineRun, "leaderboard.json");
+  if (existsSync(lbPath)) {
+    const data = JSON.parse(readFileSync(lbPath, "utf8")) as {
+      privateTargets?: number;
+      targets?: number;
+      rows: LeaderboardRow[];
+    };
+    return costBaselineFromLeaderboard(data, `${SEASON}/${baselineRun} leaderboard.json`);
+  }
+  return { source: "none", profiles: new Map() };
+}
+
+export interface RunBenchResult {
+  spent: number;
+  results: GameResult[];
+  stoppedForBudget: boolean;
+  keyError?: KeyError;
+  dryRun?: {
+    totalJobs: number;
+    pendingJobs: Job[];
+    estimate: RunCostEstimate;
+  };
+}
+
 export async function runBench(
   args: {
     run: string;
@@ -158,6 +213,8 @@ export async function runBench(
     targetsFile?: string;
     revealCategory?: boolean;
     maxTurns?: number;
+    dryRun?: boolean;
+    baseline?: string;
   },
   deps: {
     loadTargets?: typeof loadTargets;
@@ -167,8 +224,10 @@ export async function runBench(
     factories?: Partial<Record<Provider, (apiKey: string) => ChatClient>>;
     jev?: TypeSafeJev;
     log?: (msg: string) => void;
+    costBaseline?: CostBaseline;
+    resultPath?: typeof resultPath;
   } = {},
-) {
+): Promise<RunBenchResult> {
   const log = deps.log ?? console.log;
   const envMap = deps.env ?? process.env;
   const store = deps.store ?? resolveBenchStore({ suite: args.suite, targetsFile: args.targetsFile });
@@ -182,7 +241,53 @@ export async function runBench(
   const listed = args.targets ? args.targets.split(",").map((id) => all.find((t) => t.id === id) ?? fail(`unknown target ${id}`)) : all;
   const targets = args.stratify !== undefined ? stratify(listed, args.stratify) : listed;
   if (args.stratify !== undefined) for (const line of describeSample(targets)) log(line);
-  const guesserSpecs = (args.guessers ? args.guessers.split(",") : [...GUESSERS]).map(parseGuesserSpec);
+  const guesserSpecs = (args.guessers ? args.guessers.split(",") : [...GUESSERS]).map(parseBenchGuesserSpec);
+  const jobs: Job[] = [];
+  for (let trial = 1; trial <= args.trials; trial++)
+    for (const target of targets)
+      for (const g of guesserSpecs)
+        jobs.push({
+          target,
+          guesser: g.model,
+          ...(g.effort !== undefined ? { effort: g.effort } : {}),
+          ...(g.effortSchedule !== undefined ? { effortSchedule: g.effortSchedule } : {}),
+          trial,
+        });
+
+  if (args.dryRun) {
+    const routes = args.route !== undefined ? parseRouteOverrides(args.route, BENCH_ROUTES) : BENCH_ROUTES;
+    const routeSummary = formatRouteSummary([...guesserSpecs.map((g) => g.model), answererSpec.model], routes);
+    const pathOf = deps.resultPath ?? (store.isExternal ? (t, run, id) => store.resultPath(t, run, id) : resultPath);
+    const pending = pendingJobs(args.run, jobs, pathOf);
+    const baseline = deps.costBaseline ?? loadCostBaseline(store, args.baseline ?? "full-1");
+    const projectedTargets =
+      jobs.length === 0
+        ? args.stratify !== undefined
+          ? Math.min(args.stratify, baseline.defaultTargetCount ?? args.stratify)
+          : baseline.defaultTargetCount
+        : undefined;
+    const estimate = estimateRunCost(pending, baseline, {
+      armSpecs: guesserSpecs,
+      trials: args.trials,
+      maxTurns,
+      ...(projectedTargets ? { projectionTargets: projectedTargets } : {}),
+    });
+    for (const line of formatDryRun({
+      run: args.run,
+      totalJobs: jobs.length,
+      pendingJobs: pending,
+      estimate,
+      trials: args.trials,
+      answerer,
+      routeSummary,
+      ...(args.budget > 0 ? { budget: args.budget } : {}),
+      maxTurns,
+    })) {
+      log(line);
+    }
+    return { spent: 0, results: [], stoppedForBudget: false, dryRun: { totalJobs: jobs.length, pendingJobs: pending, estimate } };
+  }
+
   const { chat, summary } = createBenchChat({
     models: [...guesserSpecs.map((g) => g.model), answererSpec.model],
     route: args.route,
@@ -191,10 +296,6 @@ export async function runBench(
   });
   const jevKey = envMap.JEV_API_KEY;
   const jev = deps.jev ?? new TypeSafeJev(jevKey || fail("JEV_API_KEY is not set"));
-  const jobs: Job[] = [];
-  for (let trial = 1; trial <= args.trials; trial++)
-    for (const target of targets)
-      for (const g of guesserSpecs) jobs.push({ target, guesser: g.model, ...(g.effort !== undefined ? { effort: g.effort } : {}), trial });
   log(`${jobs.length} games, budget $${args.budget}, concurrency ${args.concurrency}`);
   log(`routes: ${summary}`);
   if (store.isExternal) log(`suite: ${store.suite ?? store.targetsFile}`);
@@ -234,10 +335,11 @@ function fail(msg: string): never {
 }
 
 export function buildReplaySummaries(publicGames: GameResult[]) {
-  return publicGames.map(({ id, guesser, guesserEffort, target, outcome, turnsUsed }) => ({
+  return publicGames.map(({ id, guesser, guesserEffort, guesserEffortSchedule, target, outcome, turnsUsed }) => ({
     id,
     guesser,
     ...(guesserEffort !== undefined ? { guesserEffort } : {}),
+    ...(guesserEffortSchedule !== undefined ? { guesserEffortSchedule } : {}),
     target,
     outcome,
     turnsUsed,
@@ -245,7 +347,7 @@ export function buildReplaySummaries(publicGames: GameResult[]) {
 }
 
 export function formatLeaderboardLine(r: LeaderboardRow): string {
-  const label = formatGuesserKey(r.guesser, r.effort);
+  const label = formatGuesserKey(r.guesser, r.effort, r.effortSchedule);
   const ci = r.winRateCi95 !== null ? ` ±${Math.round(r.winRateCi95 * 100)}%`.padEnd(6) : "      ";
   return `${label.padEnd(34)} win ${(r.winRate * 100).toFixed(0).padStart(3)}%${ci}  turns ${r.avgTurns.toFixed(1).padStart(4)}  $${r.guesserCostPerGame.toFixed(3)}/game  forfeits ${r.forfeits} errors ${r.errors}`;
 }
@@ -304,6 +406,19 @@ function compare(base: string, alt: string, baseStore: BenchStore, altStore: Ben
   }
 }
 
+export function comparePaired(
+  opts: { run: string; baseline?: string; arms?: string },
+  store: BenchStore,
+  log: (msg: string) => void = console.log,
+) {
+  const primary = store.loadResults(opts.run);
+  const combined = opts.baseline ? mergeResultsPreferPrimary(primary, store.loadResults(opts.baseline)) : primary;
+  const requestedArms = opts.arms ? opts.arms.split(",").map((s) => s.trim()).filter(Boolean) : undefined;
+  const report = pairedEffortReport(combined, requestedArms);
+  for (const line of formatPairedEffortReport(report)) log(line);
+  return report;
+}
+
 async function accuracy(runName: string, fraction: number, store: BenchStore) {
   const results = store.loadResults(runName).filter((r) => r.outcome !== "error");
   const targets = new Map(store.loadTargets().map((t) => [t.id, t]));
@@ -332,6 +447,10 @@ export function parseBenchArgs(argv: string[]) {
       stratify: { type: "string" },
       base: { type: "string" },
       alt: { type: "string" },
+      baseline: { type: "string" },
+      paired: { type: "boolean", default: false },
+      arms: { type: "string" },
+      "dry-run": { type: "boolean", default: false },
       suite: { type: "string" },
       "alt-suite": { type: "string" },
       "targets-file": { type: "string" },
@@ -382,13 +501,14 @@ async function main(argv = process.argv.slice(2)) {
       });
       break;
     case "run": {
-      if (!values.budget) fail("--budget is required");
+      const dryRun = values["dry-run"]!;
+      if (!dryRun && !values.budget) fail("--budget is required");
       const r = await runBench({
         run: values.run!,
         guessers: values.guessers,
         targets: values.targets,
         trials: Number(values.trials),
-        budget: Number(values.budget),
+        budget: values.budget !== undefined ? Number(values.budget) : 0,
         concurrency: Number(values.concurrency),
         route: values.route,
         answerer: values.answerer,
@@ -397,12 +517,18 @@ async function main(argv = process.argv.slice(2)) {
         targetsFile: values["targets-file"],
         revealCategory: !values["no-reveal-category"],
         maxTurns: values["max-turns"] !== undefined ? Number(values["max-turns"]) : undefined,
+        dryRun,
+        baseline: values.baseline,
       });
-      if (r.keyError) process.exitCode = 1;
+      if ("keyError" in r && r.keyError) process.exitCode = 1;
       break;
     }
     case "compare": {
-      if (!values.base || !values.alt) fail("--base and --alt are required");
+      if (values.paired) {
+        comparePaired({ run: values.run!, baseline: values.baseline, arms: values.arms }, store);
+        break;
+      }
+      if (!values.base || !values.alt) fail("--base and --alt are required (or pass --paired --run name)");
       const altStore = values["alt-suite"] ? resolveBenchStore({ suite: values["alt-suite"] }) : store;
       compare(values.base, values.alt, store, altStore);
       break;
@@ -415,7 +541,7 @@ async function main(argv = process.argv.slice(2)) {
       break;
     default:
       console.log(
-        "usage: bench import --suite name --input path | snapshot [--suite name --targets-file path --classify --force] | run --budget N [--suite name --targets-file path --run name --guessers a,b --targets x,y --trials 2 --route spec --answerer model --stratify n --max-turns N --no-reveal-category] | aggregate [--suite name --run name] | accuracy [--suite name --run name] | compare --base run --alt run [--suite name --alt-suite name] | adversarial ... | answerer ... | repeats [--run name --into name --arms a,b --repeats 3 --score] | upload ...",
+        "usage: bench import --suite name --input path | snapshot [--suite name --targets-file path --classify --force] | run [--budget N | --dry-run] [--suite name --targets-file path --run name --baseline run --guessers a,b --targets x,y --trials 2 --route spec --answerer model --stratify n --max-turns N --no-reveal-category] | aggregate [--suite name --run name] | accuracy [--suite name --run name] | compare (--base run --alt run [--alt-suite name] | --paired --run name [--baseline run --arms a,b]) [--suite name] | adversarial ... | answerer ... | repeats [--run name --into name --arms a,b --repeats 3 --score] | upload ...",
       );
   }
 }

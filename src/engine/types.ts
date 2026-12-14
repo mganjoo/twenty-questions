@@ -175,6 +175,8 @@ export interface GameResult {
   target: Pick<Target, "id" | "title" | "category" | "revid">;
   guesser: string;
   guesserEffort?: ReasoningEffort;
+  // Optional bench-only turn-based reasoning effort schedule (e.g. "medium>high@10").
+  guesserEffortSchedule?: string;
   // True when an AI game used automatic guesser selection; `guesser` holds the resolved model id for D1/debug.
   guesserAuto?: boolean;
   answerer: string;

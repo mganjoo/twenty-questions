@@ -1,10 +1,52 @@
 import { join } from "node:path";
+import type { ReasoningEffort } from "../engine/chat";
+import { type EffortSchedule, formatEffortSchedule, parseEffortSchedule } from "../engine/guesser";
 import type { RouteTable } from "../engine/router";
+import { formatGuesserKey, parseGuesserSpec } from "../engine/scoring";
 
 export const ROOT = join(import.meta.dirname, "../..");
 export const SEASON = "season-4";
 
 export const ANSWERER = "anthropic/claude-opus-5.5@low";
+
+export const EFFORT_EXPERIMENT_DEFAULT_MODEL = "google/gemini-4-neon";
+export const EFFORT_EXPERIMENT_DEFAULT_SCHEDULE = "medium>high@10";
+export const EFFORT_EXPERIMENT_ARMS = [
+  `${EFFORT_EXPERIMENT_DEFAULT_MODEL}@medium`,
+  `${EFFORT_EXPERIMENT_DEFAULT_MODEL}@high`,
+  `${EFFORT_EXPERIMENT_DEFAULT_MODEL}@${EFFORT_EXPERIMENT_DEFAULT_SCHEDULE}`,
+] as const;
+
+export interface BenchGuesserSpec {
+  model: string;
+  effort?: ReasoningEffort;
+  effortSchedule?: EffortSchedule;
+}
+
+// Bench-only guesser spec parser: accepts bare models, fixed `model@effort`,
+// and turn-based schedules like `google/gemini-4-neon@medium>high@10`.
+export function parseBenchGuesserSpec(spec: string): BenchGuesserSpec {
+  const trimmed = spec.trim();
+  if (!trimmed) throw new Error("guesser spec cannot be empty");
+  const at = trimmed.indexOf("@");
+  if (at !== -1) {
+    const model = trimmed.slice(0, at);
+    const suffix = trimmed.slice(at + 1);
+    if (!model) throw new Error(`invalid guesser spec "${spec}": missing model before "@"`);
+    if (suffix.includes(">")) {
+      return { model, effortSchedule: parseEffortSchedule(suffix) };
+    }
+  }
+  return parseGuesserSpec(trimmed);
+}
+
+export function formatBenchGuesserSpec(spec: BenchGuesserSpec): string {
+  return formatGuesserKey(
+    spec.model,
+    spec.effort,
+    spec.effortSchedule ? formatEffortSchedule(spec.effortSchedule) : undefined,
+  );
+}
 
 export const GUESSERS = [
   "anthropic/claude-fable-5.2@medium",

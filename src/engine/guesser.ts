@@ -1,6 +1,124 @@
 import { ANSWER_TEXT, MALFORMED_CALL, MAX_NUDGES, MAX_TURNS, NUDGE } from "./rules";
-import { type ChatClient, type Message, ModelError, type ReasoningEffort, type Tool, buildCallTelemetry } from "./chat";
+import {
+  REASONING_EFFORTS,
+  type ChatClient,
+  type Message,
+  ModelError,
+  type ReasoningEffort,
+  type Tool,
+  buildCallTelemetry,
+  isReasoningEffort,
+} from "./chat";
 import { emptyUsage, addUsage, type GameEvent, type GuesserCall, type GuesserCallKind, type NudgeEvent, type Usage } from "./types";
+
+export interface EffortStep {
+  // 1-indexed turn number where `effort` takes effect (must be integer >= 2).
+  fromTurn: number;
+  effort: ReasoningEffort;
+}
+
+export interface EffortSchedule {
+  initial: ReasoningEffort;
+  steps: readonly EffortStep[];
+}
+
+// Parses a turn-based reasoning effort schedule like "medium>high@10" or "low>medium@6>high@12".
+// Semantics: `initial` applies for turns < steps[0].fromTurn; each step applies from `fromTurn` onward.
+export function parseEffortSchedule(raw: string): EffortSchedule {
+  const trimmed = raw.trim();
+  if (!trimmed) throw new Error("effort schedule cannot be empty");
+  const parts = trimmed.split(">");
+  if (parts.length < 2) {
+    throw new Error(`invalid effort schedule "${raw}": expected "<effort>><effort>@<turn>" (e.g. "medium>high@10")`);
+  }
+  const initial = parts[0]!.trim();
+  if (!isReasoningEffort(initial)) {
+    throw new Error(
+      `invalid initial reasoning effort "${initial}" in schedule "${raw}" (expected one of: ${REASONING_EFFORTS.join(", ")})`,
+    );
+  }
+  const steps: EffortStep[] = [];
+  let prevTurn = 1;
+  let prevEffort: ReasoningEffort = initial;
+  for (const part of parts.slice(1)) {
+    const seg = part.trim();
+    const match = /^([a-z]+)@(\d+)$/.exec(seg);
+    if (!match) {
+      throw new Error(`invalid effort schedule step "${seg}" in "${raw}" (expected "<effort>@<turn>", e.g. "high@10")`);
+    }
+    const effort = match[1]!;
+    const fromTurn = Number(match[2]!);
+    if (!isReasoningEffort(effort)) {
+      throw new Error(
+        `invalid reasoning effort "${effort}" in schedule "${raw}" (expected one of: ${REASONING_EFFORTS.join(", ")})`,
+      );
+    }
+    if (!Number.isInteger(fromTurn) || fromTurn < 2) {
+      throw new Error(`invalid switch turn ${fromTurn} in schedule "${raw}" (must be an integer >= 2)`);
+    }
+    if (fromTurn <= prevTurn) {
+      throw new Error(`schedule "${raw}" switch turns must be strictly increasing (got @${fromTurn} after @${prevTurn})`);
+    }
+    if (effort === prevEffort) {
+      throw new Error(`schedule "${raw}" has redundant transition to "${effort}" at turn ${fromTurn}`);
+    }
+    steps.push({ fromTurn, effort });
+    prevTurn = fromTurn;
+    prevEffort = effort;
+  }
+  return { initial, steps };
+}
+
+export function normalizeEffortSchedule(schedule: EffortSchedule | string): EffortSchedule {
+  if (typeof schedule === "string") return parseEffortSchedule(schedule);
+  if (!isReasoningEffort(schedule.initial)) {
+    throw new Error(`invalid initial reasoning effort "${String(schedule.initial)}" in effort schedule`);
+  }
+  if (!Array.isArray(schedule.steps) || schedule.steps.length === 0) {
+    throw new Error("effort schedule must include at least one turn transition step");
+  }
+  const steps: EffortStep[] = [];
+  let prevTurn = 1;
+  let prevEffort: ReasoningEffort = schedule.initial;
+  for (const s of schedule.steps) {
+    if (!isReasoningEffort(s.effort)) {
+      throw new Error(`invalid reasoning effort "${String(s.effort)}" in effort schedule`);
+    }
+    if (!Number.isInteger(s.fromTurn) || s.fromTurn < 2) {
+      throw new Error(`invalid switch turn ${String(s.fromTurn)} in effort schedule (must be an integer >= 2)`);
+    }
+    if (s.fromTurn <= prevTurn) {
+      throw new Error(`effort schedule switch turns must be strictly increasing (got @${s.fromTurn} after @${prevTurn})`);
+    }
+    if (s.effort === prevEffort) {
+      throw new Error(`effort schedule has redundant transition to "${s.effort}" at turn ${s.fromTurn}`);
+    }
+    steps.push({ fromTurn: s.fromTurn, effort: s.effort });
+    prevTurn = s.fromTurn;
+    prevEffort = s.effort;
+  }
+  return { initial: schedule.initial, steps };
+}
+
+export function formatEffortSchedule(schedule: EffortSchedule | string): string {
+  const s = normalizeEffortSchedule(schedule);
+  return `${s.initial}${s.steps.map((step) => `>${step.effort}@${step.fromTurn}`).join("")}`;
+}
+
+// Filesystem- and shell-safe injective slug for gameId / result filenames.
+export function effortScheduleSlug(schedule: EffortSchedule | string): string {
+  const s = normalizeEffortSchedule(schedule);
+  return `sched-${s.initial}-${s.steps.map((step) => `t${step.fromTurn}-${step.effort}`).join("-")}`;
+}
+
+export function resolveScheduledEffort(schedule: EffortSchedule, turn: number): ReasoningEffort {
+  let effort = schedule.initial;
+  for (const step of schedule.steps) {
+    if (turn >= step.fromTurn) effort = step.effort;
+    else break;
+  }
+  return effort;
+}
 
 export type GuesserAction =
   | { kind: "question"; text: string; reasoning?: string }
@@ -126,13 +244,22 @@ export class LlmGuesser implements Guesser {
     return this;
   }
 
+  readonly effortSchedule?: EffortSchedule;
+
   constructor(
     private readonly client: ChatClient,
     readonly model: string,
     private readonly signal?: AbortSignal,
     readonly effort?: ReasoningEffort,
     readonly maxTurns = MAX_TURNS,
+    effortSchedule?: EffortSchedule | string,
   ) {
+    if (effort !== undefined && effortSchedule !== undefined) {
+      throw new Error("LlmGuesser cannot specify both a fixed effort and an effortSchedule");
+    }
+    if (effortSchedule !== undefined) {
+      this.effortSchedule = normalizeEffortSchedule(effortSchedule);
+    }
     this.messages = [{ role: "system", content: guesserSystem(maxTurns) }];
   }
 
@@ -144,6 +271,7 @@ export class LlmGuesser implements Guesser {
       this.messages.push({ role: "user", content: input });
     }
     const turn = this.turn + 1;
+    const turnEffort = this.effortSchedule ? resolveScheduledEffort(this.effortSchedule, turn) : this.effort;
     let nextKind: GuesserCallKind = "turn";
     for (let nudges = 0; ; nudges++) {
       const startedAt = Date.now();
@@ -153,7 +281,7 @@ export class LlmGuesser implements Guesser {
           messages: this.messages,
           tools: GUESSER_TOOLS,
           parallelToolCalls: false,
-          ...(this.effort !== undefined ? { reasoningEffort: this.effort } : {}),
+          ...(turnEffort !== undefined ? { reasoningEffort: turnEffort } : {}),
         },
         this.signal,
       );

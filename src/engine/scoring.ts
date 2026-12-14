@@ -22,13 +22,15 @@ export function parseGuesserSpec(spec: string): GuesserSpec {
   return { model, effort };
 }
 
-export function formatGuesserKey(model: string, effort?: ReasoningEffort): string {
+export function formatGuesserKey(model: string, effort?: ReasoningEffort, effortSchedule?: string): string {
+  if (effortSchedule) return `${model}@${effortSchedule}`;
   return effort ? `${model}@${effort}` : model;
 }
 
 export interface LeaderboardRow {
   guesser: string;
   effort?: ReasoningEffort;
+  effortSchedule?: string;
   games: number;
   wins: number;
   winRate: number;
@@ -105,7 +107,7 @@ export function guesserStandardCost(g: GameResult): number {
 export function leaderboard(results: GameResult[]): LeaderboardRow[] {
   const byKey = new Map<string, GameResult[]>();
   for (const r of results) {
-    const key = formatGuesserKey(r.guesser, r.guesserEffort);
+    const key = formatGuesserKey(r.guesser, r.guesserEffort, r.guesserEffortSchedule);
     const list = byKey.get(key);
     if (list) list.push(r);
     else byKey.set(key, [r]);
@@ -118,6 +120,7 @@ export function leaderboard(results: GameResult[]): LeaderboardRow[] {
     rows.push({
       guesser: first.guesser,
       ...(first.guesserEffort !== undefined ? { effort: first.guesserEffort } : {}),
+      ...(first.guesserEffortSchedule !== undefined ? { effortSchedule: first.guesserEffortSchedule } : {}),
       games: scored.length,
       wins: wins.length,
       winRate: scored.length ? wins.length / scored.length : 0,

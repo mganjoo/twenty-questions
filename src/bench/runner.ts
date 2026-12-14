@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { LlmAnswerer } from "../engine/answerer";
 import { type ChatClient, KeyError, type ReasoningEffort } from "../engine/chat";
 import { play } from "../engine/game";
-import { LlmGuesser } from "../engine/guesser";
+import { type EffortSchedule, LlmGuesser, formatEffortSchedule, normalizeEffortSchedule } from "../engine/guesser";
 import type { JevClient } from "../engine/jev";
 import { JevJudge } from "../engine/judge";
 import { MAX_TURNS } from "../engine/rules";
@@ -16,7 +16,20 @@ export interface Job {
   target: StoredTarget;
   guesser: string;
   effort?: ReasoningEffort;
+  effortSchedule?: EffortSchedule | string;
   trial: number;
+}
+
+export function jobGameId(j: Job): string {
+  return gameId(j.guesser, j.target.id, j.trial, j.effort, j.effortSchedule);
+}
+
+export function jobGuesserKey(j: Job): string {
+  return formatGuesserKey(
+    j.guesser,
+    j.effort,
+    j.effortSchedule !== undefined ? formatEffortSchedule(j.effortSchedule) : undefined,
+  );
 }
 
 export interface RunMeta {
@@ -45,7 +58,7 @@ export interface RunOptions {
 
 export function pendingJobs(run: string, jobs: Job[], pathOf: typeof resultPath = resultPath): Job[] {
   return jobs.filter((j) => {
-    const file = pathOf(j.target, run, gameId(j.guesser, j.target.id, j.trial, j.effort));
+    const file = pathOf(j.target, run, jobGameId(j));
     return !existsSync(file) || (JSON.parse(readFileSync(file, "utf8")) as GameResult).outcome === "error";
   });
 }
@@ -66,7 +79,7 @@ function assertRunConsistency(
     }
   }
   for (const j of o.jobs) {
-    const file = pathOf(j.target, o.run, gameId(j.guesser, j.target.id, j.trial, j.effort));
+    const file = pathOf(j.target, o.run, jobGameId(j));
     if (!existsSync(file)) continue;
     const prev = JSON.parse(readFileSync(file, "utf8")) as GameResult;
     if (prev.outcome === "error") continue;
@@ -112,7 +125,9 @@ export async function runJobs(o: RunOptions): Promise<{
   }
 
   async function one(job: Job) {
-    const id = gameId(job.guesser, job.target.id, job.trial, job.effort);
+    const schedule = job.effortSchedule !== undefined ? normalizeEffortSchedule(job.effortSchedule) : undefined;
+    const scheduleSpec = schedule ? formatEffortSchedule(schedule) : undefined;
+    const id = jobGameId(job);
     const article = load(job.target);
     let activeModel = job.guesser;
     const chat: ChatClient = {
@@ -122,7 +137,7 @@ export async function runJobs(o: RunOptions): Promise<{
         return o.chat.chat(req, signal, onRetry);
       },
     };
-    const guesser = new LlmGuesser(chat, job.guesser, abort.signal, job.effort, maxTurns);
+    const guesser = new LlmGuesser(chat, job.guesser, abort.signal, job.effort, maxTurns, schedule);
     const answerer = new LlmAnswerer(
       chat,
       answererModel,
@@ -168,7 +183,11 @@ export async function runJobs(o: RunOptions): Promise<{
     if (spent > o.budget * 1.15) abort.abort();
     // Never write a forfeit/error caused while winding down after a KeyError abort.
     if (keyError && (result.outcome === "error" || result.outcome === "forfeit")) return;
-    result = { ...result, guesserCalls: guesser.calls };
+    result = {
+      ...result,
+      ...(scheduleSpec !== undefined ? { guesserEffortSchedule: scheduleSpec } : {}),
+      guesserCalls: guesser.calls,
+    };
     save(pathOf(job.target, o.run, id), result);
     results.push(result);
     const outcome = result.outcome === "forfeit" ? `forfeit (${result.forfeitBy})` : result.outcome;
@@ -187,7 +206,7 @@ export async function runJobs(o: RunOptions): Promise<{
       try {
         await one(job);
       } catch (e) {
-        log(`crashed ${formatGuesserKey(job.guesser, job.effort)} ${job.target.id}: ${(e as Error).message}`);
+        log(`crashed ${jobGuesserKey(job)} ${job.target.id}: ${(e as Error).message}`);
       }
     }
   });

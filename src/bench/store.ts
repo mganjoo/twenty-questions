@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { ReasoningEffort } from "../engine/chat";
+import { type EffortSchedule, effortScheduleSlug } from "../engine/guesser";
 import type { GameResult, Target } from "../engine/types";
 import { ROOT, SEASON, paths } from "./config";
 
@@ -100,8 +101,20 @@ export function loadArticle(t: StoredTarget): string {
   return readFileSync(articlePath(t), "utf8");
 }
 
-export const gameId = (guesser: string, targetId: string, trial: number, effort?: ReasoningEffort) => {
+export const gameId = (
+  guesser: string,
+  targetId: string,
+  trial: number,
+  effort?: ReasoningEffort,
+  effortSchedule?: EffortSchedule | string,
+) => {
+  if (effort !== undefined && effortSchedule !== undefined) {
+    throw new Error("gameId cannot specify both fixed effort and effortSchedule");
+  }
   const slug = guesser.replace(/[^a-z0-9.]+/gi, "-");
+  if (effortSchedule !== undefined) {
+    return `${slug}--${effortScheduleSlug(effortSchedule)}__${targetId}__t${trial}`;
+  }
   return `${effort ? `${slug}--${effort}` : slug}__${targetId}__t${trial}`;
 };
 
