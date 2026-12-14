@@ -21,6 +21,7 @@ import { parseAdversarialArgs, runAdversarial } from "./adversarial";
 import { parseAnswererArgs, runAnswerer } from "./answerer";
 import { compareRuns, formatComparison } from "./compare";
 import { parseImportArgs, runImport } from "./import";
+import { parseRepeatsArgs, runRepeats } from "./repeats";
 import { type Job, runJobs } from "./runner";
 import { type BenchScopeOpts, type BenchStore, loadTargets, resolveBenchStore, writeJson } from "./store";
 import { describeSample, stratify } from "./stratify";
@@ -355,6 +356,10 @@ async function main(argv = process.argv.slice(2)) {
     await runAnswerer(ansArgs, { createBenchChat });
     return;
   }
+  if (argv[0] === "repeats") {
+    runRepeats(parseRepeatsArgs(argv.slice(1)));
+    return;
+  }
   if (argv[0] === "upload") {
     await uploadMain(argv.slice(1));
     return;
@@ -410,7 +415,7 @@ async function main(argv = process.argv.slice(2)) {
       break;
     default:
       console.log(
-        "usage: bench import --suite name --input path | snapshot [--suite name --targets-file path --classify --force] | run --budget N [--suite name --targets-file path --run name --guessers a,b --targets x,y --trials 2 --route spec --answerer model --stratify n --max-turns N --no-reveal-category] | aggregate [--suite name --run name] | accuracy [--suite name --run name] | compare --base run --alt run [--suite name --alt-suite name] | adversarial ... | answerer ... | upload ...",
+        "usage: bench import --suite name --input path | snapshot [--suite name --targets-file path --classify --force] | run --budget N [--suite name --targets-file path --run name --guessers a,b --targets x,y --trials 2 --route spec --answerer model --stratify n --max-turns N --no-reveal-category] | aggregate [--suite name --run name] | accuracy [--suite name --run name] | compare --base run --alt run [--suite name --alt-suite name] | adversarial ... | answerer ... | repeats [--run name --into name --arms a,b --repeats 3 --score] | upload ...",
       );
   }
 }
