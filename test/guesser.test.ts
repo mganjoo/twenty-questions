@@ -23,6 +23,18 @@ describe("LlmGuesser", () => {
     expect(assistant.tool_calls).toHaveLength(1);
   });
 
+  it("keeps reasoning and reasoning_details on the assistant message as returned, through a snapshot", async () => {
+    const ask = toolCall("ask_question", { question: "Is it alive?" });
+    const details = [{ text: "Hmm.", thought: true }, { functionCall: { name: "ask_question", args: { question: "Is it alive?" } }, thoughtSignature: "sig" }];
+    const client = new ScriptedClient([{ ...reply(null, [ask]), message: { role: "assistant", content: null, tool_calls: [ask], reasoning: "Hmm.", reasoning_details: details } }]);
+    const g = new LlmGuesser(client, "m");
+    expect(await g.next("Start")).toMatchObject({ kind: "question", reasoning: "Hmm." });
+    const restored = new LlmGuesser(client, "m").restore(JSON.parse(JSON.stringify(g.snapshot())));
+    expect(restored.messages.filter((m) => m.role === "assistant")).toEqual([
+      { role: "assistant", content: null, tool_calls: [ask], reasoning: "Hmm.", reasoning_details: details },
+    ]);
+  });
+
   it("nudges a guesser that chats instead of playing, without using a turn", async () => {
     const nudges: string[] = [];
     const client = new ScriptedClient([reply("Hmm, let me think."), reply(null, [toolCall("make_guess", { guess: "Tiger" })])]);

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { AnthropicClient } from "../src/engine/anthropic";
 import { InfraError, KeyError, ModelError, REASONING_EFFORTS, type RetryInfo, UnavailableError, retryAfterMs } from "../src/engine/chat";
 import { GoogleClient } from "../src/engine/google";
+import { LlmGuesser } from "../src/engine/guesser";
 import { OpenAIClient } from "../src/engine/openai";
 import { DEFAULT_OPENROUTER_MAX_TOKENS, DISABLED_OPENROUTER_PLUGINS, OpenRouterClient, buildBody } from "../src/engine/openrouter";
 import { providerFor } from "../src/engine/providers";
@@ -588,5 +589,87 @@ describe("providerFor", () => {
     expect(providerFor("openai/gpt-5.6-sol", "standard")).toEqual({ order: ["openai"], allow_fallbacks: false });
     expect(providerFor("anthropic/claude-opus-5.5", "standard")).toEqual({ order: ["anthropic"], allow_fallbacks: false });
     expect(providerFor("unknown/model", "standard")).toBeUndefined();
+  });
+});
+
+describe("Gemini guesser history over a long game (routed)", () => {
+  // OpenRouter's Gemini replies: thought summary in `reasoning`, the same text plus the
+  // thought signature in `reasoning_details`. Turn 12 returns two calls; the guesser keeps one.
+  const details = (i: number, ids: string[]) => [
+    { type: "reasoning.text", text: `Thought ${i}.`, format: "google-gemini-v1", index: 0 },
+    ...ids.map((id) => ({ type: "reasoning.encrypted", data: `sig_${id}`, id, format: "google-gemini-v1", index: 0 })),
+  ];
+  const call = (id: string, name: string, args: Record<string, unknown>) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });
+  const resp = (i: number, calls: ReturnType<typeof call>[]) =>
+    ok({
+      choices: [
+        {
+          finish_reason: "tool_calls",
+          message: { role: "assistant", content: null, reasoning: `Thought ${i}.`, reasoning_details: details(i, calls.map((c) => c.id)), tool_calls: calls },
+        },
+      ],
+      usage: { prompt_tokens: 100, completion_tokens: 10, cost: 0.0001 },
+    });
+  const script = () => {
+    const out: Response[] = [];
+    for (let i = 1; i <= 20; i++) {
+      const calls = [i === 20 ? call(`tool_${i}`, "make_guess", { guess: "Paris" }) : call(`tool_${i}`, "ask_question", { question: `Q${i}?` })];
+      if (i === 12) calls.push(call("tool_12b", "ask_question", { question: "Extra?" }));
+      out.push(resp(i, calls));
+    }
+    return out;
+  };
+
+  async function play() {
+    const { fn, sent } = fakeFetch(script());
+    const g = new LlmGuesser(client(fn), "google/gemini-4-hydrogen", undefined, "low");
+    let input = "I'm thinking of a place. Start asking.";
+    for (let turn = 1; turn <= 20; turn++) {
+      await g.next(input);
+      input = turn % 3 ? "Yes." : "No.";
+    }
+    return sent.map((s) => JSON.parse(s.body as string));
+  }
+
+  it("re-sends reasoning text twice per turn (reasoning and reasoning_details) and each signature once", async () => {
+    const bodies = await play();
+    expect(bodies).toHaveLength(20);
+    const last = bodies.at(-1)!;
+    const wire = JSON.stringify(last.messages);
+    for (let i = 1; i < 20; i++) {
+      expect(wire.split(`"Thought ${i}."`).length - 1).toBe(2);
+      expect(wire.split(`"sig_tool_${i}"`).length - 1).toBe(1);
+    }
+    // The dropped second call's tool_call is gone, but its signature still rides in reasoning_details.
+    expect(wire).not.toContain("Extra?");
+    expect(wire.split('"sig_tool_12b"').length - 1).toBe(1);
+
+    const assistants = last.messages.filter((m: { role: string }) => m.role === "assistant");
+    expect(assistants).toHaveLength(19);
+    expect(assistants[11]).toEqual({
+      role: "assistant",
+      content: null,
+      reasoning: "Thought 12.",
+      reasoning_details: details(12, ["tool_12", "tool_12b"]),
+      tool_calls: [call("tool_12", "ask_question", { question: "Q12?" })],
+    });
+    expect(last.reasoning).toEqual({ effort: "low" });
+  });
+
+  it("marks only the newest message for caching, so the marker moves each turn and the rest is append-only", async () => {
+    const bodies = await play();
+    for (const b of bodies) {
+      expect(JSON.stringify(b).split('"cache_control"').length - 1).toBe(1);
+      expect(b.messages.at(-1).content).toEqual([{ type: "text", text: expect.any(String), cache_control: { type: "ephemeral" } }]);
+    }
+    for (let k = 1; k < bodies.length; k++) {
+      const prev = bodies[k - 1]!.messages;
+      const next = bodies[k]!.messages;
+      const n = prev.length;
+      expect(next.slice(0, n - 1)).toEqual(prev.slice(0, n - 1));
+      // Last turn's marked message comes back as a plain string.
+      expect(next[n - 1]).toEqual({ ...prev[n - 1], content: prev[n - 1].content[0].text });
+      expect(bodies[k]!.tools).toEqual(bodies[0]!.tools);
+    }
   });
 });

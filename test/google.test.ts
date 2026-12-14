@@ -10,8 +10,10 @@ import {
   type Tool,
   UnavailableError,
 } from "../src/engine/chat";
-import { GoogleClient, buildBody, toUsage } from "../src/engine/google";
+import { type GeminiContent, GoogleClient, buildBody, toUsage } from "../src/engine/google";
+import { LlmGuesser } from "../src/engine/guesser";
 import { directSpecFor } from "../src/engine/models";
+import { NUDGE } from "../src/engine/rules";
 
 const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
 
@@ -688,5 +690,88 @@ describe("GoogleClient errors, retries, safety refusals, and key scrubbing", () 
     const { client, waits } = fastClient(fn);
     await expect(client.chat(req, ac.signal)).rejects.toThrow("user cancelled");
     expect(waits).toHaveLength(0);
+  });
+});
+
+describe("Gemini guesser history over a long game (direct)", () => {
+  // Turn 7 first chats (nudge), turn 12 returns two calls (guesser keeps one), turn 20 guesses.
+  const part = (i: number, extra: Record<string, unknown> = {}) => ({
+    functionCall: { ...(i % 2 === 0 ? { id: `fc_${i}` } : {}), name: "ask_question", args: { question: `Q${i}?` } },
+    thoughtSignature: `sig_${i}`,
+    ...extra,
+  });
+  const resp = (parts: unknown[]) =>
+    ok({ candidates: [{ content: { role: "model", parts }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 10 } });
+  const script = (): Response[] => {
+    const out: Response[] = [];
+    for (let i = 1; i <= 20; i++) {
+      const thought = { text: `Thought ${i}.`, thought: true };
+      if (i === 7) out.push(resp([{ text: "Chatting 7.", thought: true }, { text: "Let me think.", thoughtSignature: "sig_7_text" }]));
+      if (i === 12) out.push(resp([thought, part(i), { functionCall: { name: "ask_question", args: { question: "Extra?" } } }]));
+      else if (i === 20) out.push(resp([thought, { functionCall: { name: "make_guess", args: { guess: "Paris" } }, thoughtSignature: "sig_20" }]));
+      else out.push(resp([thought, part(i)]));
+    }
+    return out;
+  };
+
+  async function play(restoreAt?: number) {
+    const { fn, sent } = fakeFetch(script());
+    const { client } = fastClient(fn);
+    let g = new LlmGuesser(client, HYDROGEN, undefined, "low");
+    let input = "I'm thinking of a place. Start asking.";
+    for (let turn = 1; turn <= 20; turn++) {
+      if (turn === restoreAt) g = new LlmGuesser(client, HYDROGEN, undefined, "low").restore(JSON.parse(JSON.stringify(g.snapshot())));
+      await g.next(input);
+      input = turn % 3 ? "Yes." : "No.";
+    }
+    return sent.map((s) => s.body);
+  }
+
+  it("re-sends each turn's thought and signature exactly once, aligned with tool results", async () => {
+    const bodies = await play();
+    expect(bodies).toHaveLength(21);
+    const last = bodies.at(-1)!;
+    const wire = JSON.stringify(last);
+    for (let i = 1; i < 20; i++) {
+      expect(wire.split(`"Thought ${i}."`).length - 1).toBe(1);
+      expect(wire.split(`"sig_${i}"`).length - 1).toBe(1);
+    }
+    expect(wire.split('"sig_7_text"').length - 1).toBe(1);
+    expect(wire).not.toContain("Extra?");
+    expect(wire).not.toContain('"reasoning"');
+
+    const contents = last.contents as GeminiContent[];
+    expect(contents.map((c) => c.role)).toEqual(contents.map((_, i) => (i % 2 ? "model" : "user")));
+    const calls = contents.flatMap((c) => c.parts.filter((p) => p.functionCall));
+    const results = contents.flatMap((c) => c.parts.filter((p) => p.functionResponse));
+    expect(calls).toHaveLength(19);
+    expect(results.map((p) => p.functionResponse!.name)).toEqual(calls.map((p) => p.functionCall!.name));
+    expect(results.map((p) => p.functionResponse!.id)).toEqual(calls.map((p) => p.functionCall!.id));
+
+    // The nudge turn: model text with its signature, then the nudge as a user turn.
+    const nudged = contents.findIndex((c) => c.parts.some((p) => p.thoughtSignature === "sig_7_text"));
+    expect(contents[nudged]!.parts).toEqual([{ text: "Chatting 7.", thought: true }, { text: "Let me think.", thoughtSignature: "sig_7_text" }]);
+    expect(contents[nudged + 1]!.parts).toEqual([{ text: NUDGE }]);
+  });
+
+  it("only appends to the request: every body is a prefix of the next, with fixed system, tools and config", async () => {
+    const bodies = await play();
+    for (let k = 1; k < bodies.length; k++) {
+      const prev = bodies[k - 1]!;
+      const next = bodies[k]!;
+      expect(next.systemInstruction).toEqual(prev.systemInstruction);
+      expect(next.tools).toEqual(prev.tools);
+      expect(next.generationConfig).toEqual({ thinkingConfig: { thinkingLevel: "LOW", includeThoughts: true } });
+      const n = prev.contents.length;
+      // The previous request's last user turn gains no parts; new turns only follow it.
+      expect(next.contents.slice(0, n)).toEqual(prev.contents);
+      expect(next.contents.length).toBeGreaterThan(n);
+    }
+  });
+
+  it("sends the same bytes after a checkpoint restore mid-game", async () => {
+    const straight = await play();
+    const restored = await play(11);
+    expect(restored.map((b) => JSON.stringify(b))).toEqual(straight.map((b) => JSON.stringify(b)));
   });
 });
