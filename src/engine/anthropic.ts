@@ -9,6 +9,7 @@ import {
   type RetryInfo,
   type RetryOptions,
   type ToolCall,
+  buildCallTelemetry,
   classifyKeyProblem,
   retryAfterMs,
   runWithRetries,
@@ -203,7 +204,7 @@ export class AnthropicClient implements ChatClient {
 
     return runWithRetries(
       withPatience(this.opts, req.patienceMs),
-      async ({ signal: attemptSignal, now, scrub }) => {
+      async ({ signal: attemptSignal, now, scrub, attempt, startedAt }) => {
         let res: Response;
         let text: string;
         try {
@@ -302,19 +303,25 @@ export class AnthropicClient implements ChatClient {
         }
 
         const reasoning = thinkingParts.length ? thinkingParts.join("\n\n") : undefined;
+        const message: Extract<Message, { role: "assistant" }> = {
+          role: "assistant",
+          content: textParts.length ? textParts.join("") : null,
+          ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
+          ...(reasoning ? { reasoning } : {}),
+          ...(reasoningDetails.length ? { reasoning_details: reasoningDetails } : {}),
+        };
+        const usage = toUsage(parsed.usage, spec.pricing);
 
         return {
           ok: true,
           value: {
-            message: {
-              role: "assistant",
-              content: textParts.length ? textParts.join("") : null,
-              ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
-              ...(reasoning ? { reasoning } : {}),
-              ...(reasoningDetails.length ? { reasoning_details: reasoningDetails } : {}),
-            },
+            message,
             finishReason: parsed.stop_reason ?? null,
-            usage: toUsage(parsed.usage, spec.pricing),
+            usage,
+            telemetry: buildCallTelemetry(usage, message, {
+              latencyMs: now() - startedAt,
+              attempts: attempt,
+            }),
           },
         };
       },

@@ -1,6 +1,6 @@
 import { ANSWER_TEXT, MALFORMED_CALL, MAX_NUDGES, MAX_TURNS, NUDGE } from "./rules";
-import { type ChatClient, type Message, ModelError, type ReasoningEffort, type Tool } from "./chat";
-import { emptyUsage, addUsage, type GameEvent, type NudgeEvent, type Usage } from "./types";
+import { type ChatClient, type Message, ModelError, type ReasoningEffort, type Tool, buildCallTelemetry } from "./chat";
+import { emptyUsage, addUsage, type GameEvent, type GuesserCall, type GuesserCallKind, type NudgeEvent, type Usage } from "./types";
 
 export type GuesserAction =
   | { kind: "question"; text: string; reasoning?: string }
@@ -87,25 +87,42 @@ export interface GuesserSnapshot {
   usage: Usage;
   messages: Message[];
   pendingCallId: string | null;
+  calls?: GuesserCall[];
+  turn?: number;
 }
 
 export class LlmGuesser implements Guesser {
   usage = emptyUsage();
+  calls: GuesserCall[] = [];
   messages: Message[];
+  turn = 0;
   private pendingCallId: string | null = null;
 
   snapshot(): GuesserSnapshot {
-    return structuredClone({ usage: this.usage, messages: this.messages, pendingCallId: this.pendingCallId });
+    return structuredClone({
+      usage: this.usage,
+      messages: this.messages,
+      pendingCallId: this.pendingCallId,
+      calls: this.calls,
+      turn: this.turn,
+    });
   }
 
   restore(s: GuesserSnapshot): this {
-    ({ usage: this.usage, messages: this.messages, pendingCallId: this.pendingCallId } = structuredClone(s));
+    const cloned = structuredClone(s);
+    this.usage = cloned.usage;
+    this.messages = cloned.messages;
+    this.pendingCallId = cloned.pendingCallId;
+    this.calls = cloned.calls ?? [];
+    this.turn = cloned.turn ?? 0;
     return this;
   }
 
   // Carries on another guesser's usage; the game so far goes in as handoffBrief.
-  carryOver(from: Pick<GuesserSnapshot, "usage">): this {
+  carryOver(from: Pick<GuesserSnapshot, "usage" | "calls" | "turn">): this {
     this.usage = structuredClone(from.usage);
+    this.calls = from.calls ? structuredClone(from.calls) : [];
+    this.turn = from.turn ?? 0;
     return this;
   }
 
@@ -126,7 +143,10 @@ export class LlmGuesser implements Guesser {
     } else {
       this.messages.push({ role: "user", content: input });
     }
+    const turn = this.turn + 1;
+    let nextKind: GuesserCallKind = "turn";
     for (let nudges = 0; ; nudges++) {
+      const startedAt = Date.now();
       const res = await this.client.chat(
         {
           model: this.model,
@@ -138,6 +158,26 @@ export class LlmGuesser implements Guesser {
         this.signal,
       );
       addUsage(this.usage, res.usage);
+      const telemetry =
+        res.telemetry ??
+        buildCallTelemetry(res.usage, res.message, {
+          latencyMs: Date.now() - startedAt,
+          attempts: 1,
+        });
+      const kind: GuesserCallKind = nextKind === "turn" && (telemetry.attempts ?? 1) > 1 ? "retry" : nextKind;
+      this.calls.push({
+        turn,
+        kind,
+        promptTokens: res.usage.promptTokens,
+        completionTokens: res.usage.completionTokens,
+        cachedTokens: res.usage.cachedTokens,
+        ...(telemetry.reasoningTokens !== undefined ? { reasoningTokens: telemetry.reasoningTokens } : {}),
+        cost: res.usage.cost,
+        latencyMs: telemetry.latencyMs,
+        toolCallArgsBytes: telemetry.toolCallArgsBytes,
+        reasoningTextBytes: telemetry.reasoningTextBytes,
+        reasoningDetailsBytes: telemetry.reasoningDetailsBytes,
+      });
       const calls = res.message.tool_calls ?? [];
       const keep = calls.slice(0, 1);
       this.messages.push({ ...res.message, ...(calls.length ? { tool_calls: keep } : {}) });
@@ -147,15 +187,19 @@ export class LlmGuesser implements Guesser {
         const args = parseArgs(call.function.arguments);
         this.pendingCallId = call.id;
         if (call.function.name === "ask_question" && typeof args.question === "string") {
+          this.turn = turn;
           return { kind: "question", text: args.question, reasoning };
         }
         if (call.function.name === "make_guess" && typeof args.guess === "string") {
+          this.turn = turn;
           return { kind: "guess", text: args.guess, reasoning };
         }
         this.messages.push({ role: "tool", tool_call_id: call.id, content: MALFORMED_CALL });
         this.pendingCallId = null;
+        nextKind = "retry";
       } else {
         this.messages.push({ role: "user", content: NUDGE });
+        nextKind = "nudge";
       }
       onNudge?.({ type: "nudge", text: res.message.content ?? "" });
       if (nudges + 1 >= MAX_NUDGES) throw new ModelError("guesser stopped calling its tools");

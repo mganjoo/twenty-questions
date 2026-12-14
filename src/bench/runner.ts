@@ -168,6 +168,7 @@ export async function runJobs(o: RunOptions): Promise<{
     if (spent > o.budget * 1.15) abort.abort();
     // Never write a forfeit/error caused while winding down after a KeyError abort.
     if (keyError && (result.outcome === "error" || result.outcome === "forfeit")) return;
+    result = { ...result, guesserCalls: guesser.calls };
     save(pathOf(job.target, o.run, id), result);
     results.push(result);
     const outcome = result.outcome === "forfeit" ? `forfeit (${result.forfeitBy})` : result.outcome;

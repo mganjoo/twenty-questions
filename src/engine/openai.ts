@@ -10,7 +10,9 @@ import {
   type RetryInfo,
   type RetryOptions,
   type ToolCall,
+  buildCallTelemetry,
   classifyKeyProblem,
+  optionalTokenCount,
   retryAfterMs,
   runWithRetries,
   withPatience,
@@ -104,7 +106,7 @@ export function toOpenAIUsage(u: any, spec: DirectSpec, serviceTier: unknown): U
   };
 }
 
-function toResponse(data: any, spec: DirectSpec): ChatResponse {
+function toResponse(data: any, spec: DirectSpec, meta: { latencyMs: number; attempts: number }): ChatResponse {
   const text: string[] = [];
   const toolCalls: ToolCall[] = [];
   const summaries: string[] = [];
@@ -126,16 +128,24 @@ function toResponse(data: any, spec: DirectSpec): ChatResponse {
   if (incomplete === "content_filter") throw new ModelError("refused (content_filter)");
   const content = text.length ? text.join("") : null;
   const reasoning = summaries.join("\n\n");
+  const message: Extract<Message, { role: "assistant" }> = {
+    role: "assistant",
+    content,
+    ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
+    ...(reasoning ? { reasoning } : {}),
+    ...(reasoningItems.length ? { reasoning_details: reasoningItems } : {}),
+  };
+  const usage = toOpenAIUsage(data.usage, spec, data.service_tier);
+  const reasoningTokens = optionalTokenCount(data.usage?.output_tokens_details?.reasoning_tokens);
   return {
-    message: {
-      role: "assistant",
-      content,
-      ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
-      ...(reasoning ? { reasoning } : {}),
-      ...(reasoningItems.length ? { reasoning_details: reasoningItems } : {}),
-    },
+    message,
     finishReason: incomplete === "max_output_tokens" ? "length" : toolCalls.length ? "tool_calls" : incomplete ?? "stop",
-    usage: toOpenAIUsage(data.usage, spec, data.service_tier),
+    usage,
+    telemetry: buildCallTelemetry(usage, message, {
+      reasoningTokens,
+      latencyMs: meta.latencyMs,
+      attempts: meta.attempts,
+    }),
   };
 }
 
@@ -167,7 +177,7 @@ export class OpenAIClient implements ChatClient {
 
     return runWithRetries(
       withPatience(this.opts, req.patienceMs),
-      async ({ signal: attemptSignal, now, scrub }) => {
+      async ({ signal: attemptSignal, now, scrub, attempt, startedAt }) => {
         let res: Response;
         let text: string;
         try {
@@ -237,7 +247,7 @@ export class OpenAIClient implements ChatClient {
           if (code === "server_error" || code === "rate_limit_exceeded") return { ok: false, status, body };
           throw new ModelError(`${status}: ${scrub(body).slice(0, 300)}`);
         }
-        return { ok: true, value: toResponse(data, spec) };
+        return { ok: true, value: toResponse(data, spec, { latencyMs: now() - startedAt, attempts: attempt }) };
       },
       signal,
       onRetry,

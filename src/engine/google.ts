@@ -10,7 +10,9 @@ import {
   type RetryInfo,
   type RetryOptions,
   type ToolCall,
+  buildCallTelemetry,
   classifyKeyProblem,
+  optionalTokenCount,
   retryAfterMs,
   runWithRetries,
   withPatience,
@@ -258,7 +260,7 @@ export class GoogleClient implements ChatClient {
 
     return runWithRetries(
       withPatience(this.opts, req.patienceMs),
-      async ({ signal: attemptSignal, now, scrub }) => {
+      async ({ signal: attemptSignal, now, scrub, attempt, startedAt }) => {
         let res: Response;
         let text: string;
         try {
@@ -368,19 +370,27 @@ export class GoogleClient implements ChatClient {
         }
 
         const reasoning = thoughtParts.length ? thoughtParts.join("\n\n") : undefined;
+        const message: Extract<Message, { role: "assistant" }> = {
+          role: "assistant",
+          content: textParts.length ? textParts.join("") : null,
+          ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
+          ...(reasoning ? { reasoning } : {}),
+          ...(hasReasoningMeta ? { reasoning_details: rawParts } : {}),
+        };
+        const usage = toUsage(parsed.usageMetadata, spec.pricing);
+        const reasoningTokens = optionalTokenCount(parsed.usageMetadata?.thoughtsTokenCount);
 
         return {
           ok: true,
           value: {
-            message: {
-              role: "assistant",
-              content: textParts.length ? textParts.join("") : null,
-              ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
-              ...(reasoning ? { reasoning } : {}),
-              ...(hasReasoningMeta ? { reasoning_details: rawParts } : {}),
-            },
+            message,
             finishReason,
-            usage: toUsage(parsed.usageMetadata, spec.pricing),
+            usage,
+            telemetry: buildCallTelemetry(usage, message, {
+              reasoningTokens,
+              latencyMs: now() - startedAt,
+              attempts: attempt,
+            }),
           },
         };
       },

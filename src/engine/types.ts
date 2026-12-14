@@ -33,6 +33,97 @@ export function addUsage(into: Usage, u: Partial<Usage>): void {
   into.cost += u.cost ?? 0;
 }
 
+export type GuesserCallKind = "turn" | "nudge" | "retry";
+
+export interface CallTelemetry {
+  promptTokens: number;
+  completionTokens: number;
+  cachedTokens: number;
+  // Omitted when the provider does not report reasoning/thinking tokens; never coerced to 0.
+  reasoningTokens?: number;
+  cost: number;
+  latencyMs: number;
+  toolCallArgsBytes: number;
+  reasoningTextBytes: number;
+  reasoningDetailsBytes: number;
+  // Total transport attempts taken by the client before succeeding (1 on first try, >1 after retries).
+  attempts?: number;
+}
+
+export interface GuesserCall {
+  turn: number;
+  kind: GuesserCallKind;
+  promptTokens: number;
+  completionTokens: number;
+  cachedTokens: number;
+  // Omitted when the provider does not report reasoning/thinking tokens; never coerced to 0.
+  reasoningTokens?: number;
+  cost: number;
+  latencyMs: number;
+  toolCallArgsBytes: number;
+  reasoningTextBytes: number;
+  reasoningDetailsBytes: number;
+}
+
+export interface CumulativeTurnUsage {
+  turn: number;
+  calls: number;
+  promptTokens: number;
+  completionTokens: number;
+  cachedTokens: number;
+  // Present only when every call up through this turn reported reasoningTokens; never coerced from undefined to 0.
+  reasoningTokens?: number;
+  cost: number;
+  latencyMs: number;
+}
+
+export function cumulativeByTurn(calls: readonly GuesserCall[] = []): CumulativeTurnUsage[] {
+  if (!calls.length) return [];
+  const byTurn = new Map<number, GuesserCall[]>();
+  for (const call of calls) {
+    const list = byTurn.get(call.turn);
+    if (list) list.push(call);
+    else byTurn.set(call.turn, [call]);
+  }
+  const turns = [...byTurn.keys()].sort((a, b) => a - b);
+  const out: CumulativeTurnUsage[] = [];
+  let totalCalls = 0;
+  let promptTokens = 0;
+  let completionTokens = 0;
+  let cachedTokens = 0;
+  let reasoningTokens = 0;
+  let allHaveReasoning = true;
+  let cost = 0;
+  let latencyMs = 0;
+
+  for (const turn of turns) {
+    for (const c of byTurn.get(turn)!) {
+      totalCalls += 1;
+      promptTokens += c.promptTokens;
+      completionTokens += c.completionTokens;
+      cachedTokens += c.cachedTokens;
+      if (c.reasoningTokens === undefined) {
+        allHaveReasoning = false;
+      } else {
+        reasoningTokens += c.reasoningTokens;
+      }
+      cost += c.cost;
+      latencyMs += c.latencyMs;
+    }
+    out.push({
+      turn,
+      calls: totalCalls,
+      promptTokens,
+      completionTokens,
+      cachedTokens,
+      ...(allHaveReasoning ? { reasoningTokens } : {}),
+      cost,
+      latencyMs,
+    });
+  }
+  return out;
+}
+
 export interface Command {
   command: string;
   output: string;
@@ -99,6 +190,8 @@ export interface GameResult {
   // `recap` (the guesser's look-back) and `coaching` (comparison against a linked human game)
   // are site-game extras; `notes` is legacy from archived games.
   usage: Record<Side | "judge", Usage> & { notes?: Usage; recap?: Usage; coaching?: Usage };
+  // Optional per-call guesser telemetry recorded on benchmark games.
+  guesserCalls?: GuesserCall[];
   durationMs: number;
   startedAt: string;
   // The guesser looking back on a won or lost site game (src/engine/recap.ts).

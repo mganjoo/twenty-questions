@@ -1,4 +1,4 @@
-import { type ChatClient, type ChatRequest, type ChatResponse, InfraError, type RetryInfo } from "./chat";
+import { type ChatClient, type ChatRequest, type ChatResponse, InfraError, type RetryInfo, buildCallTelemetry } from "./chat";
 import { type ModelPricing, type Provider, directSpecFor } from "./models";
 
 export type RouteTable = Record<string, Provider>;
@@ -97,6 +97,17 @@ export class RoutingChatClient implements ChatClient {
     if (!client) {
       throw new InfraError(`model "${req.model}" is routed to "${provider}", but no "${provider}" client is configured`);
     }
-    return client.chat(req, signal, onRetry);
+    const startedAt = Date.now();
+    return client.chat(req, signal, onRetry).then((res) =>
+      res.telemetry
+        ? res
+        : {
+            ...res,
+            telemetry: buildCallTelemetry(res.usage, res.message, {
+              latencyMs: Date.now() - startedAt,
+              attempts: 1,
+            }),
+          },
+    );
   }
 }

@@ -1,4 +1,4 @@
-import type { Usage } from "./types";
+import type { CallTelemetry, Usage } from "./types";
 
 export interface ToolCall {
   id: string;
@@ -49,6 +49,52 @@ export interface ChatResponse {
   message: Extract<Message, { role: "assistant" }>;
   finishReason: string | null;
   usage: Usage;
+  telemetry?: CallTelemetry;
+}
+
+const utf8Encoder = new TextEncoder();
+
+export function utf8ByteLength(text: string): number {
+  return utf8Encoder.encode(text).byteLength;
+}
+
+export function optionalTokenCount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+export function buildCallTelemetry(
+  usage: Usage,
+  message: Extract<Message, { role: "assistant" }>,
+  extra: {
+    reasoningTokens?: number;
+    latencyMs: number;
+    attempts?: number;
+  },
+): CallTelemetry {
+  let toolCallArgsBytes = 0;
+  for (const tc of message.tool_calls ?? []) {
+    if (typeof tc.function?.arguments === "string") {
+      toolCallArgsBytes += utf8ByteLength(tc.function.arguments);
+    }
+  }
+  const reasoningTextBytes =
+    typeof message.reasoning === "string" && message.reasoning.length > 0 ? utf8ByteLength(message.reasoning) : 0;
+  const reasoningDetailsBytes =
+    Array.isArray(message.reasoning_details) && message.reasoning_details.length > 0
+      ? utf8ByteLength(JSON.stringify(message.reasoning_details))
+      : 0;
+  return {
+    promptTokens: usage.promptTokens,
+    completionTokens: usage.completionTokens,
+    cachedTokens: usage.cachedTokens,
+    ...(extra.reasoningTokens !== undefined ? { reasoningTokens: extra.reasoningTokens } : {}),
+    cost: usage.cost,
+    latencyMs: Math.max(0, Math.round(extra.latencyMs)),
+    toolCallArgsBytes,
+    reasoningTextBytes,
+    reasoningDetailsBytes,
+    ...(extra.attempts !== undefined ? { attempts: extra.attempts } : {}),
+  };
 }
 
 export interface ChatClient {
@@ -181,6 +227,8 @@ export interface AttemptContext {
   signal: AbortSignal;
   now: () => number;
   scrub: (text: string) => string;
+  attempt: number;
+  startedAt: number;
 }
 
 const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -217,7 +265,8 @@ export async function runWithRetries<T>(
   const now = opts.now ?? Date.now;
   const random = opts.random ?? Math.random;
   const patience = opts.patienceMs;
-  const deadline = patience === undefined ? 0 : now() + patience;
+  const startedAt = now();
+  const deadline = patience === undefined ? 0 : startedAt + patience;
   const scrub = (text: string) => scrubKey(text, opts.apiKey);
 
   const attempts: Attempt[] = [];
@@ -252,7 +301,13 @@ export async function runWithRetries<T>(
     retryAfter = null;
     const timeout = AbortSignal.timeout(timeoutMs);
     const attemptSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
-    const res = await attempt({ signal: attemptSignal, now, scrub });
+    const res = await attempt({
+      signal: attemptSignal,
+      now,
+      scrub,
+      attempt: attempts.length + 1,
+      startedAt,
+    });
     if (res.ok) return res.value;
     fail(res.status, res.body);
     retryAfter = res.retryAfterMs ?? null;

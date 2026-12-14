@@ -13,7 +13,9 @@ import {
   type Tool,
   type ToolCall,
   UnavailableError,
+  buildCallTelemetry,
   classifyKeyProblem,
+  optionalTokenCount,
   retryAfterMs,
   runWithRetries,
   withPatience,
@@ -222,7 +224,7 @@ export class OpenRouterClient implements ChatClient {
 
     return runWithRetries(
       withPatience(this.opts, req.patienceMs),
-      async ({ signal: attemptSignal, now, scrub }) => {
+      async ({ signal: attemptSignal, now, scrub, attempt, startedAt }) => {
         let res: Response;
         let text: string;
         try {
@@ -298,18 +300,26 @@ export class OpenRouterClient implements ChatClient {
         }
 
         const m = choice.message ?? {};
+        const message: Extract<Message, { role: "assistant" }> = {
+          role: "assistant",
+          content: m.content ?? null,
+          ...(m.tool_calls?.length ? { tool_calls: m.tool_calls } : {}),
+          ...(m.reasoning ? { reasoning: m.reasoning } : {}),
+          ...(m.reasoning_details?.length ? { reasoning_details: m.reasoning_details } : {}),
+        };
+        const usage = toUsage(data.usage, req.model);
+        const reasoningTokens = optionalTokenCount(data.usage?.completion_tokens_details?.reasoning_tokens);
         return {
           ok: true,
           value: {
-            message: {
-              role: "assistant",
-              content: m.content ?? null,
-              ...(m.tool_calls?.length ? { tool_calls: m.tool_calls } : {}),
-              ...(m.reasoning ? { reasoning: m.reasoning } : {}),
-              ...(m.reasoning_details?.length ? { reasoning_details: m.reasoning_details } : {}),
-            },
+            message,
             finishReason: choice.finish_reason ?? null,
-            usage: toUsage(data.usage, req.model),
+            usage,
+            telemetry: buildCallTelemetry(usage, message, {
+              reasoningTokens,
+              latencyMs: now() - startedAt,
+              attempts: attempt,
+            }),
           },
         };
       },
