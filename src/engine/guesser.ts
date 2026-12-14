@@ -6,6 +6,7 @@ import {
   ModelError,
   type ReasoningEffort,
   type Tool,
+  type ToolCall,
   buildCallTelemetry,
   isReasoningEffort,
 } from "./chat";
@@ -201,6 +202,15 @@ function parseArgs(raw: string): Record<string, unknown> {
   }
 }
 
+// Routed Gemini signs each tool call in its own reasoning_details entry, so a
+// discarded call's entry goes too. Matching the discarded ids, not the kept ones,
+// leaves other entries with ids of their own (OpenAI reasoning items) alone.
+function dropDetails(message: Message, dropped: readonly ToolCall[]): void {
+  if (message.role !== "assistant" || !message.reasoning_details) return;
+  const ids = new Set<unknown>(dropped.map((c) => c.id));
+  message.reasoning_details = message.reasoning_details.filter((d) => !ids.has((d as { id?: unknown } | null)?.id));
+}
+
 export interface GuesserSnapshot {
   usage: Usage;
   messages: Message[];
@@ -309,6 +319,7 @@ export class LlmGuesser implements Guesser {
       const calls = res.message.tool_calls ?? [];
       const keep = calls.slice(0, 1);
       this.messages.push({ ...res.message, ...(calls.length ? { tool_calls: keep } : {}) });
+      if (calls.length > 1) dropDetails(this.messages.at(-1)!, calls.slice(1));
       const call = keep[0];
       const reasoning = res.message.reasoning ?? undefined;
       if (call) {

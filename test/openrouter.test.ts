@@ -640,9 +640,9 @@ describe("Gemini guesser history over a long game (routed)", () => {
       expect(wire.split(`"Thought ${i}."`).length - 1).toBe(2);
       expect(wire.split(`"sig_tool_${i}"`).length - 1).toBe(1);
     }
-    // The dropped second call's tool_call is gone, but its signature still rides in reasoning_details.
+    // The dropped second call takes its signature with it.
     expect(wire).not.toContain("Extra?");
-    expect(wire.split('"sig_tool_12b"').length - 1).toBe(1);
+    expect(wire).not.toContain("sig_tool_12b");
 
     const assistants = last.messages.filter((m: { role: string }) => m.role === "assistant");
     expect(assistants).toHaveLength(19);
@@ -650,7 +650,7 @@ describe("Gemini guesser history over a long game (routed)", () => {
       role: "assistant",
       content: null,
       reasoning: "Thought 12.",
-      reasoning_details: details(12, ["tool_12", "tool_12b"]),
+      reasoning_details: details(12, ["tool_12"]),
       tool_calls: [call("tool_12", "ask_question", { question: "Q12?" })],
     });
     expect(last.reasoning).toEqual({ effort: "low" });

@@ -23,6 +23,16 @@ describe("LlmGuesser", () => {
     expect(assistant.tool_calls).toHaveLength(1);
   });
 
+  it("drops only the discarded call's reasoning_details entry", async () => {
+    const first = toolCall("ask_question", { question: "A?" });
+    const second = toolCall("ask_question", { question: "B?" });
+    const kept = [{ type: "reasoning.text", text: "Hmm." }, { type: "reasoning", id: "rs_1", encrypted_content: "x" }, { type: "reasoning.encrypted", id: first.id }];
+    const message = { role: "assistant" as const, content: null, tool_calls: [first, second], reasoning_details: [...kept, { type: "reasoning.encrypted", id: second.id }] };
+    const g = new LlmGuesser(new ScriptedClient([{ ...reply(null, [first]), message }]), "m");
+    await g.next("Start");
+    expect(g.messages.at(-1)).toEqual({ role: "assistant", content: null, tool_calls: [first], reasoning_details: kept });
+  });
+
   it("keeps reasoning and reasoning_details on the assistant message as returned, through a snapshot", async () => {
     const ask = toolCall("ask_question", { question: "Is it alive?" });
     const details = [{ text: "Hmm.", thought: true }, { functionCall: { name: "ask_question", args: { question: "Is it alive?" } }, thoughtSignature: "sig" }];
