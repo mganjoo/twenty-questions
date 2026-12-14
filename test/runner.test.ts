@@ -4,10 +4,10 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { pendingJobs, runJobs, type Job } from "../src/bench/runner";
 import { gameId, type StoredTarget } from "../src/bench/store";
-import { answererSystem } from "../src/engine/answerer";
+import { MAX_BASH_ROUNDS, answererSystem } from "../src/engine/answerer";
 import { COACHING_SYSTEM } from "../src/engine/coaching";
 import type { JevClient } from "../src/engine/jev";
-import { type ChatClient, type ChatRequest, type ChatResponse, KeyError, ModelError, UnavailableError } from "../src/engine/chat";
+import { type ChatClient, type ChatRequest, type ChatResponse, KeyError, ModelError, SubrequestBudgetError, UnavailableError } from "../src/engine/chat";
 import { ANSWERER_TIERS, GUESSER_TIERS } from "../src/engine/models";
 import { OpenRouterClient } from "../src/engine/openrouter";
 import { RECAP_SYSTEM } from "../src/engine/recap";
@@ -19,7 +19,7 @@ import { FAILOVER_PATIENCE_MS } from "../src/server/failover";
 import { type GameConfig, GameRun, HUMAN_MAX_MS, type RunDeps, hashPlayToken } from "../src/server/runner";
 import type { Transcript } from "../src/engine/types";
 import { FakeUpstream } from "./fake-upstream";
-import { MemoryStore, ScriptedClient, reply, toolCall } from "./helpers";
+import { MemoryStore, ScriptedClient, driveRun, reply, toolCall } from "./helpers";
 
 const jev: JevClient = {
   async decide(_s, questions) {
@@ -66,7 +66,7 @@ describe("GameRun", () => {
   it("plays a game to a result and streams every step", async () => {
     const { run } = await newGame();
     const chat = new ScriptedClient([ask("Is it in Europe?"), yes(), guess("the Eiffel Tower")]);
-    await run.run(() => ({ chat, jev, callsPerSide: 45 }));
+    await driveRun(run, () => ({ chat, jev, callsPerSide: 45 }));
 
     const result = await run.result();
     expect(result).toMatchObject({ id: "g1", outcome: "won", turnsUsed: 2, guesser: config.guesser, answerer: config.answerer });
@@ -99,7 +99,7 @@ describe("GameRun", () => {
       },
     };
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    await run.run(() => ({ chat, jev: down, callsPerSide: 45 }));
+    await driveRun(run, () => ({ chat, jev: down, callsPerSide: 45 }));
 
     expect(await run.result()).toMatchObject({ outcome: "won", turnsUsed: 2, events: [{ type: "question", answer: "yes" }, { type: "guess" }] });
     expect(chat.requests.map((r) => r.model)).toEqual([config.guesser, config.answerer, config.guesser]);
@@ -111,7 +111,7 @@ describe("GameRun", () => {
     const { run } = await newGame();
     const caps = new Caps({ dailyBudget: 0.0025, gamesPerVisitor: 5, callsPerGame: 45, judgeCallsPerVisitor: 10, reportsPerVisitor: 10 });
     const chat = new ScriptedClient([ask("Q1?"), yes(), ask("Q2?"), yes(), ask("Q3?")]);
-    await run.run(() => ({ chat, jev, budget: caps, callsPerSide: 45 }));
+    await driveRun(run, () => ({ chat, jev, budget: caps, callsPerSide: 45 }));
 
     expect(await run.result()).toMatchObject({ outcome: "error", reason: "free games are out of budget for today", turnsUsed: 2 });
     expect(chat.requests).toHaveLength(3);
@@ -121,7 +121,7 @@ describe("GameRun", () => {
   it("caps model calls per side", async () => {
     const { run } = await newGame();
     const chat = new ScriptedClient([ask("Q1?"), yes(), ask("Q2?"), yes()]);
-    await run.run(() => ({ chat, jev, callsPerSide: 1 }));
+    await driveRun(run, () => ({ chat, jev, callsPerSide: 1 }));
     expect(await run.result()).toMatchObject({ outcome: "error", reason: "guesser went over 1 calls" });
   });
 
@@ -137,7 +137,7 @@ describe("GameRun", () => {
         return script.shift()!;
       },
     };
-    const playing = run.run(() => ({ chat, jev, callsPerSide: 45 }));
+    const playing = driveRun(run, () => ({ chat, jev, callsPerSide: 45 }));
     while (n < 3) await new Promise((r) => setTimeout(r, 1));
 
     const late = run.stream(-1);
@@ -153,7 +153,8 @@ describe("GameRun", () => {
 
   it("replays a finished game from storage after the object restarts", async () => {
     const { run, store } = await newGame();
-    await run.run(() => ({ chat: new ScriptedClient([guess("Eiffel Tower")]), jev, callsPerSide: 45 }));
+    const chat = new ScriptedClient([guess("Eiffel Tower")]);
+    await driveRun(run, () => ({ chat, jev, callsPerSide: 45 }));
     const fresh = new GameRun(store);
     const events = await readSse((await fresh.stream(-1))!);
     expect(events.at(-1)!.event).toMatchObject({ type: "result", result: { outcome: "won", turnsUsed: 1 } });
@@ -216,7 +217,8 @@ describe("GameRun", () => {
     const store = new MemoryStore();
     const run = new GameRun(store);
     await run.init(config);
-    await run.run(() => ({ chat: new ScriptedClient([guess("Eiffel Tower")]), jev, callsPerSide: 45 }));
+    const chat = new ScriptedClient([guess("Eiffel Tower")]);
+    await driveRun(run, () => ({ chat, jev, callsPerSide: 45 }));
 
     const dump = JSON.stringify([...store.data.entries()]);
     expect(dump).not.toContain('"visitor"');
@@ -248,7 +250,7 @@ describe("GameRun", () => {
       answererAuto: true,
     });
     const aiChat = new ScriptedClient([ask("Is it in Europe?"), yes(), guess("Eiffel Tower")]);
-    await aiRun.run(() => ({ chat: aiChat, jev, budget: aiCaps, callsPerSide: 45 }));
+    await driveRun(aiRun, () => ({ chat: aiChat, jev, budget: aiCaps, callsPerSide: 45 }));
 
     const aiEvents = (await readSse((await aiRun.stream(-1))!)).map((m) => m.event);
     expect(aiEvents[0]).toMatchObject({ type: "start", id: "ai-auto", guesser: "auto", answerer: "auto" });
@@ -403,7 +405,7 @@ describe("mid-game model failover", () => {
       [`answerer:${OPUS}`]: [yes(), outOfCredit()],
       [`answerer:${HYDROGEN}`]: [yes(), yes()],
     });
-    await run.run(() => freeDeps(chat, caps));
+    await driveRun(run, () => freeDeps(chat, caps));
 
     const result = await run.result();
     expect(result).toMatchObject({ outcome: "won", turnsUsed: 5, guesser: HYDROGEN, answerer: HYDROGEN, answererAuto: true });
@@ -439,7 +441,7 @@ describe("mid-game model failover", () => {
       [`answerer:${OPUS}`]: [new ModelError("refused (content_filter)")],
       [`answerer:${HYDROGEN}`]: [yes()],
     });
-    await run.run(() => freeDeps(chat, caps));
+    await driveRun(run, () => freeDeps(chat, caps));
 
     expect(await run.result()).toMatchObject({ outcome: "won", answerer: HYDROGEN });
     expect(caps.modelUsable(OPUS)).toBe(true);
@@ -458,7 +460,7 @@ describe("mid-game model failover", () => {
       [`guesser:${OPUS}`]: [ask("Is it tall?"), guess("the Eiffel Tower")],
       [`answerer:${OPUS}`]: [yes(), yes()],
     });
-    await run.run(() => freeDeps(chat, caps));
+    await driveRun(run, () => freeDeps(chat, caps));
 
     const result = await run.result();
     expect(result).toMatchObject({ outcome: "won", turnsUsed: 3, guesser: OPUS, answerer: OPUS });
@@ -495,7 +497,7 @@ describe("mid-game model failover", () => {
       [`answerer:${HYDROGEN}`]: [outOfCredit()],
       [`answerer:${HAIKU}`]: [outOfCredit()],
     });
-    await run.run(() => freeDeps(chat, caps));
+    await driveRun(run, () => freeDeps(chat, caps));
 
     expect(await run.result()).toMatchObject({ outcome: "error", reason: "no answerer model left to fall back to", turnsUsed: 1 });
     expect(chat.calls("answerer")).toEqual([OPUS, HYDROGEN, HAIKU]);
@@ -510,7 +512,7 @@ describe("mid-game model failover", () => {
       [`guesser:${HYDROGEN}`]: [outage()],
       [`guesser:${HAIKU}`]: [guess("the Eiffel Tower")],
     });
-    await run.run(() => freeDeps(chat, caps));
+    await driveRun(run, () => freeDeps(chat, caps));
 
     expect(await run.result()).toMatchObject({ outcome: "won", guesser: HAIKU });
     expect(chat.calls("guesser")).toEqual([HYDROGEN, HAIKU]);
@@ -523,7 +525,7 @@ describe("mid-game model failover", () => {
       [`guesser:${HYDROGEN}`]: [ask("Is it in Europe?")],
       [`answerer:${OPUS}`]: [outOfCredit()],
     });
-    await run.run(() => freeDeps(chat, caps));
+    await driveRun(run, () => freeDeps(chat, caps));
 
     expect(await run.result()).toMatchObject({ outcome: "error", answerer: OPUS });
     expect(chat.calls("answerer")).toEqual([OPUS]);
@@ -625,7 +627,8 @@ describe("mid-game model failover", () => {
         [`answerer:${OPUS}`]: [yes(), outOfCredit()],
         [`answerer:${HYDROGEN}`]: [yes()],
       });
-      await aiRun.run(() => freeDeps(aiChat, new Caps()));
+      const aiCaps = new Caps();
+      await driveRun(aiRun, () => freeDeps(aiChat, aiCaps));
       expect(await aiRun.result()).toMatchObject({ outcome: "won", answerer: HYDROGEN });
 
       const aiAnsReqs = aiChat.requests.filter((r) => r.role === "answerer");
@@ -652,7 +655,7 @@ describe("mid-game model failover", () => {
         [`guesser:${HAIKU}`]: [ask("Is it in Europe?"), guess("the Eiffel Tower")],
         [`answerer:${HAIKU}`]: [yes()],
       });
-      await run.run(() => freeDeps(chat, caps));
+      await driveRun(run, () => freeDeps(chat, caps));
       expect(await run.result()).toMatchObject({ outcome: "won", guesser: HAIKU, answerer: HAIKU });
 
       expect(chat.requests.filter((r) => r.role === "guesser").map((r) => [r.model, r.patienceMs])).toEqual([
@@ -671,7 +674,8 @@ describe("mid-game model failover", () => {
         [`answerer:${HYDROGEN}`]: [outage()],
         [`answerer:${HAIKU}`]: [yes(), yes()],
       });
-      await ansRun.run(() => freeDeps(ansChat, new Caps()));
+      const ansCaps = new Caps();
+      await driveRun(ansRun, () => freeDeps(ansChat, ansCaps));
       expect(await ansRun.result()).toMatchObject({ outcome: "won", guesser: HYDROGEN, answerer: HAIKU });
       expect(ansChat.requests.filter((r) => r.role === "answerer").map((r) => [r.model, r.patienceMs])).toEqual([
         [OPUS, FAILOVER_PATIENCE_MS],
@@ -686,7 +690,8 @@ describe("mid-game model failover", () => {
         [`guesser:${HYDROGEN}`]: [ask("Is it in Europe?"), guess("the Eiffel Tower")],
         [`answerer:${OPUS}`]: [yes()],
       });
-      await nonAuto.run(() => freeDeps(nonAutoChat, new Caps()));
+      const nonAutoCaps = new Caps();
+      await driveRun(nonAuto, () => freeDeps(nonAutoChat, nonAutoCaps));
       expect(nonAutoChat.requests.every((r) => !("patienceMs" in r))).toBe(true);
 
       // 4. When all other candidates are already tripped before the turn starts, patienceMs is omitted.
@@ -697,7 +702,7 @@ describe("mid-game model failover", () => {
       const lastChat = new RoleClient({
         [`guesser:${HYDROGEN}`]: [guess("the Eiffel Tower")],
       });
-      await lastOnly.run(() => freeDeps(lastChat, trippedCaps));
+      await driveRun(lastOnly, () => freeDeps(lastChat, trippedCaps));
       expect(lastChat.requests).toHaveLength(1);
       expect("patienceMs" in lastChat.requests[0]!).toBe(false);
     } finally {
@@ -743,7 +748,8 @@ describe("mid-game model failover", () => {
         },
       };
       const { run: aiRun } = await autoGame({ id: "ai-fast-fo" });
-      await aiRun.run(() => freeDeps(trackingAiClient, new Caps()));
+      const aiFastCaps = new Caps();
+      await driveRun(aiRun, () => freeDeps(trackingAiClient, aiFastCaps));
       expect(await aiRun.result()).toMatchObject({ outcome: "won", guesser: OPUS, answerer: OPUS });
       expect(elapsedByModel[HYDROGEN]).toBe(FAILOVER_PATIENCE_MS);
 
@@ -759,7 +765,7 @@ describe("mid-game model failover", () => {
         sleep: async (ms) => void (tNoFo += ms),
       });
       const { run: noFoRun } = await autoGame({ id: "ai-full-patience", guesserAuto: false, answererAuto: false });
-      await noFoRun.run(() => ({ chat: noFoClient, jev, callsPerSide: 45 }));
+      await driveRun(noFoRun, () => ({ chat: noFoClient, jev, callsPerSide: 45 }));
       expect(tNoFo).toBe(120_000);
 
       // 3. Human (Me) mode: Opus hits 429 -> caps at 15s and hands off to Hydrogen;
@@ -1242,7 +1248,7 @@ describe("GameRun debugSnapshot and start logging", () => {
       },
     };
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-    const playing = run.run(() => ({ chat, jev, callsPerSide: 45 }), () => t0 + 5000);
+    const playing = driveRun(run, () => ({ chat, jev, callsPerSide: 45 }), () => t0 + 5000);
     while (calls < 3) await new Promise((r) => setTimeout(r, 1));
 
     const running = await run.debugSnapshot(() => t0 + 10_000);
@@ -1552,7 +1558,7 @@ describe("post-game strategy coaching", () => {
     const run = new GameRun(store, { save: async (_c, r) => void saved.push(r) });
     const cfg = comparisonConfig();
     await run.init(cfg);
-    await run.run(() => ({ chat, jev, budget: caps, callsPerSide: 45, recap: true }));
+    await driveRun(run, () => ({ chat, jev, budget: caps, callsPerSide: 45, recap: true }));
 
     // Both calls ran concurrently, using the finishing guesser model.
     expect(maxInFlight).toBe(2);
@@ -1596,7 +1602,7 @@ describe("post-game strategy coaching", () => {
       const saved1: GameResult[] = [];
       const run1 = new GameRun(new MemoryStore(), { save: async (_c, r) => void saved1.push(r) });
       await run1.init(comparisonConfig({ id: "cmp-coach-timeout" }));
-      await run1.run(() => ({ chat: chat1, jev, callsPerSide: 45, recap: true, coachingTimeoutMs: 20 }));
+      await driveRun(run1, () => ({ chat: chat1, jev, callsPerSide: 45, recap: true, coachingTimeoutMs: 20 }));
 
       const events1 = (await readSse((await run1.stream(-1))!)).map((m) => m.event);
       expect(events1.at(-1)).toEqual({ type: "recap", text: RECAP_TEXT });
@@ -1617,7 +1623,7 @@ describe("post-game strategy coaching", () => {
       const saved2: GameResult[] = [];
       const run2 = new GameRun(new MemoryStore(), { save: async (_c, r) => void saved2.push(r) });
       await run2.init(comparisonConfig({ id: "cmp-recap-fail" }));
-      await run2.run(() => ({ chat: chat2, jev, callsPerSide: 45, recap: true }));
+      await driveRun(run2, () => ({ chat: chat2, jev, callsPerSide: 45, recap: true }));
 
       const events2 = (await readSse((await run2.stream(-1))!)).map((m) => m.event);
       expect(events2.at(-1)).toEqual({ type: "recap", coaching: COACHING_TEXT });
@@ -1652,7 +1658,7 @@ describe("post-game strategy coaching", () => {
         sourceEvents: [],
       }),
     );
-    await run.run(() => ({ chat, jev, callsPerSide: 45, recap: true }));
+    await driveRun(run, () => ({ chat, jev, callsPerSide: 45, recap: true }));
 
     expect(seenSystems).toEqual([RECAP_SYSTEM]);
     const events = (await readSse((await run.stream(-1))!)).map((m) => m.event);
@@ -1726,7 +1732,7 @@ describe("live AI ask_question short-circuit", () => {
     });
     const caps = new Caps();
     await run.init(penguinConfig);
-    await run.run(() => ({ chat, jev: countingJev, budget: caps, callsPerSide: 45, recap: true }));
+    await driveRun(run, () => ({ chat, jev: countingJev, budget: caps, callsPerSide: 45, recap: true }));
 
     const result = (await run.result())!;
     expect(result.outcome).toBe("won");
@@ -1812,7 +1818,7 @@ describe("live AI ask_question short-circuit", () => {
       },
     });
     await run.init(alexConfig);
-    await run.run(() => ({ chat, jev: alexJev, budget: caps, callsPerSide: 45 }));
+    await driveRun(run, () => ({ chat, jev: alexJev, budget: caps, callsPerSide: 45 }));
 
     const result = (await run.result())!;
     expect(result.outcome).toBe("won");
@@ -1869,7 +1875,7 @@ describe("live AI ask_question short-circuit", () => {
       },
     });
     await run.init(parisConfig);
-    await run.run(() => ({ chat, jev: parisJev, callsPerSide: 45 }));
+    await driveRun(run, () => ({ chat, jev: parisJev, callsPerSide: 45 }));
 
     const result = (await run.result())!;
     expect(result.outcome).toBe("won");
@@ -1880,5 +1886,583 @@ describe("live AI ask_question short-circuit", () => {
     expect(debugTranscript(savedTranscript!, result).answerer.turns).toEqual([
       expect.objectContaining({ turn: 1, question: "Is it in Paris?", answer: "yes" }),
     ]);
+  });
+});
+
+describe("multi-alarm DO stepping", () => {
+  it("completes a 20-turn game with bash tool calls, Jev checkQuestionWin, recap & coaching well under 50 subrequests per alarm, preserving SSE continuity and releaseGame timing", async () => {
+    const RECAP_TEXT = "Narrowed down by geography and landmarks, ran out of turns just shy of the tower.";
+    const COACHING_TEXT = "Your region split on turn 1 was sharp; save specific landmark guesses for the last few turns.";
+    const stepConfig: GameConfig = {
+      ...config,
+      id: "step-20",
+      guesserAuto: true,
+      answererAuto: true,
+      sourceGame: { id: "human-20", outcome: "lost", turnsUsed: 20 },
+      sourceEvents: [
+        {
+          type: "question",
+          turn: 1,
+          question: "Is it in Europe?",
+          answer: "yes",
+          reason: "Paris is in Europe [L3].",
+          rejectedReplies: [],
+          commands: [],
+          cited: [3],
+          citedUnseen: [],
+        },
+      ],
+    };
+
+    // Script 20 questions, where every answerer turn runs a bash tool call before answering.
+    const script: ChatResponse[] = [];
+    for (let i = 1; i <= 20; i++) {
+      script.push(ask(`Is it question ${i}?`));
+      script.push(reply(null, [toolCall("bash", { command: "cat -n /article.md" })]));
+      script.push(yes());
+    }
+
+    let subrequestsThisAlarm = 0;
+    const subrequestsPerAlarm: number[] = [];
+    const releasedOnAlarm: number[] = [];
+    let alarmIndex = 0;
+
+    const chat: ChatClient = {
+      async chat(req) {
+        subrequestsThisAlarm++;
+        const sys = req.messages[0]?.content;
+        if (sys === RECAP_SYSTEM) return reply(RECAP_TEXT, undefined, 0.002);
+        if (sys === COACHING_SYSTEM) return reply(COACHING_TEXT, undefined, 0.003);
+        const next = script.shift();
+        if (!next) throw new Error("script exhausted");
+        return next;
+      },
+    };
+    const countingJev: JevClient = {
+      async decide(_s, questions) {
+        subrequestsThisAlarm++;
+        const answers = Object.fromEntries(Object.keys(questions).map((k) => [k, { type: "noul" as const, noul: 0.02 }]));
+        return { answers, usage: { ...emptyUsage(), calls: 1, cost: 0.0001 } };
+      },
+    };
+    const caps = new Caps();
+    const budget = {
+      budgetLeft: () => (subrequestsThisAlarm++, caps.budgetLeft()),
+      addCost: (d: number, m?: string) => (subrequestsThisAlarm++, caps.addCost(d, m)),
+      releaseGame: (id: string) => {
+        subrequestsThisAlarm++;
+        releasedOnAlarm.push(alarmIndex);
+        caps.releaseGame(id);
+      },
+      modelUsable: (m: string) => (subrequestsThisAlarm++, caps.modelUsable(m)),
+      markModelUnavailable: (m: string, r: "key" | "outage") => (subrequestsThisAlarm++, caps.markModelUnavailable(m, r)),
+    };
+
+    const saved: GameResult[] = [];
+    const store = new MemoryStore();
+    const run = new GameRun(store, { save: async (_c, r) => void saved.push(r) }, "v-step");
+    let clock = 1_700_000_000_000;
+    const now = () => (clock += 500);
+    await run.init(stepConfig, now);
+
+    // Connect a live SSE viewer BEFORE the first alarm fires and keep it open across all alarms.
+    const liveStream = (await run.stream(-1))!;
+    const streamPromise = readSse(liveStream);
+
+    const deps = (): RunDeps => ({
+      chat,
+      jev: countingJev,
+      budget,
+      callsPerSide: 45,
+      recap: true,
+      fallback: { guesser: GUESSER_TIERS, answerer: ANSWERER_TIERS },
+    });
+
+    let midStepSnap: Awaited<ReturnType<GameRun["debugSnapshot"]>> = null;
+    for (;;) {
+      alarmIndex++;
+      subrequestsThisAlarm = 0;
+      const again = await run.run(deps, now);
+      subrequestsPerAlarm.push(subrequestsThisAlarm);
+      if (alarmIndex === 10) {
+        // Between Turn 5 answerer and Turn 6 guesser, cold-rehydrated debugSnapshot stays accurate.
+        midStepSnap = await new GameRun(store, undefined, "v-step").debugSnapshot(now);
+        expect(releasedOnAlarm).toEqual([]);
+      }
+      if (again === undefined) break;
+      expect(again).toBeLessThanOrEqual(clock);
+    }
+
+    // 20 guesser + 20 answerer + 1 finalization alarm = 41 alarms total.
+    expect(alarmIndex).toBe(41);
+    // Every single alarm stays well under Cloudflare Workers Free's 50-subrequest limit.
+    expect(Math.max(...subrequestsPerAlarm)).toBeLessThan(12);
+    // Concurrency slot is released ONLY on the final alarm, never between steps.
+    expect(releasedOnAlarm).toEqual([41]);
+
+    // Mid-game debugSnapshot between steps reports "running" with exact turns, usage, and transcript.
+    expect(midStepSnap).toMatchObject({
+      live: true,
+      status: "running",
+      game: { id: "step-20", turns_used: 5, outcome: null, finished_at: null },
+      result: { outcome: null, turnsUsed: 5 },
+    });
+    expect(midStepSnap!.game.cost_usd).toBeGreaterThan(0);
+    expect(midStepSnap!.transcript?.answerer.turns).toHaveLength(5);
+
+    // Live SSE viewer stayed connected across all 41 alarms with zero duplicates/gaps/spurious pauses.
+    const streamed = await streamPromise;
+    expect(streamed.map((m) => m.id)).toEqual(streamed.map((_, i) => i));
+    const events = streamed.map((m) => m.event);
+    expect(events.filter((e) => e.type === "start")).toHaveLength(1);
+    expect(events.filter((e) => e.type === "paused" || e.type === "resumed")).toEqual([]);
+    expect(events.filter((e) => e.type === "question")).toHaveLength(20);
+    expect(events.at(-2)).toMatchObject({ type: "result", recap: "pending", coaching: "pending", result: { outcome: "lost", turnsUsed: 20 } });
+    expect(events.at(-1)).toEqual({ type: "recap", text: RECAP_TEXT, coaching: COACHING_TEXT });
+
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toMatchObject({
+      outcome: "lost",
+      turnsUsed: 20,
+      recap: RECAP_TEXT,
+      coaching: COACHING_TEXT,
+    });
+    expect(saved[0]!.usage.guesser.calls).toBe(20);
+    expect(saved[0]!.usage.answerer.calls).toBe(40); // 20 bash + 20 answer
+    expect(saved[0]!.usage.judge.calls).toBe(20); // 20 checkQuestionWin calls
+  });
+
+  it("survives cold DO restarts between every alarm step with failover, wrong guesses, and recap", async () => {
+    const store = new MemoryStore();
+    let savedResult: GameResult | undefined;
+    let savedTranscript: Transcript | undefined;
+    const archive = {
+      async save(_c: GameConfig, r: GameResult, t?: Transcript) {
+        savedResult = r;
+        savedTranscript = t;
+      },
+    };
+    const cfg: GameConfig = { ...autoConfig, id: "cold-step" };
+    await new GameRun(store, archive).init(cfg);
+
+    const caps = new Caps();
+    // Turn 2 guesser trips Hydrogen (outage) -> hands off to Opus; Turn 3 answerer trips Opus (outOfCredit) -> skips tripped Hydrogen and hands off to Haiku.
+    const chat = new RoleClient({
+      [`guesser:${HYDROGEN}`]: [ask("Is it in Europe?"), outage()],
+      [`guesser:${OPUS}`]: [guess("Big Ben"), ask("Is it tall?"), guess("Eiffel Tower")],
+      [`answerer:${OPUS}`]: [yes(), outOfCredit()],
+      [`answerer:${HAIKU}`]: [yes()],
+    });
+    const chatWithRecap: ChatClient = {
+      async chat(req) {
+        if (req.messages[0]?.content === RECAP_SYSTEM) return reply("Switched models cleanly and landed on Eiffel Tower.", undefined, 0.002);
+        return chat.chat(req);
+      },
+    };
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      let steps = 0;
+      for (;;) {
+        steps++;
+        // Brand-new GameRun instance on every single alarm to simulate DO eviction between steps.
+        const fresh = new GameRun(store, archive);
+        const again = await fresh.run(() => ({ ...freeDeps(chatWithRecap, caps), recap: true }));
+        if (again === undefined) break;
+      }
+      // 4 turns = 8 play steps + 1 finalization step = 9 alarms.
+      expect(steps).toBe(9);
+    } finally {
+      errors.mockRestore();
+    }
+
+    expect(savedResult).toMatchObject({
+      outcome: "won",
+      turnsUsed: 4,
+      guesser: OPUS,
+      answerer: HAIKU,
+      recap: "Switched models cleanly and landed on Eiffel Tower.",
+    });
+    // Transcript preserves guesserPrior (Hydrogen before Opus) and answerer turns + wrong guess note.
+    expect(savedTranscript!.guesser.filter((m) => m.role === "system")).toHaveLength(2);
+    expect(savedTranscript!.answerer.turns.map((t) => t.question)).toEqual(["Is it in Europe?", "Is it tall?", "Is it tall?"]);
+    const haikuAnsReq = chat.requests.find((r) => r.role === "answerer" && r.model === HAIKU)!;
+    expect(haikuAnsReq.messages[1]).toEqual({ role: "user", content: '(The player guessed "Big Ben"; that was wrong.)\nIs it tall?' });
+
+    // Replayed SSE stream has strictly contiguous IDs and a single start event.
+    const sse = await readSse((await new GameRun(store).stream(-1))!);
+    expect(sse.map((m) => m.id)).toEqual(sse.map((_, i) => i));
+    expect(sse.filter((m) => m.event.type === "start")).toHaveLength(1);
+    expect(sse.filter((m) => m.event.type === "paused" || m.event.type === "resumed")).toEqual([]);
+  });
+
+  it("enforces cumulative GAME_TIMEOUT_MS across alarm steps, releases slot on pause, and carries on with a fresh clock after resume", async () => {
+    const store = new MemoryStore();
+    const run = new GameRun(store);
+    let clock = 1_700_000_000_000;
+    const now = () => clock;
+    await run.init({ ...config, id: "cum-timeout" }, now);
+
+    const released: number[] = [];
+    const chat = new ScriptedClient([ask("Is it in Europe?"), yes(), guess("Eiffel Tower")]);
+    const deps = (): RunDeps => ({
+      chat,
+      jev,
+      callsPerSide: 45,
+      timeoutMs: 1_000,
+      budget: {
+        budgetLeft: () => true,
+        addCost: () => {},
+        releaseGame: () => void released.push(clock),
+      },
+    });
+
+    // Step 1 (G1) at t0: succeeds, yields without releasing slot.
+    expect(await run.run(deps, now)).toBe(clock);
+    expect(released).toEqual([]);
+    // Step 2 (A1) at t0 + 600ms: succeeds, yields without releasing slot.
+    clock += 600;
+    expect(await run.run(deps, now)).toBe(clock);
+    expect(released).toEqual([]);
+    // Step 3 (G2) at t0 + 1_100ms: cumulative elapsed (1100ms) >= timeoutMs (1000ms) -> pauses without calling model.
+    clock += 500;
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const pauseUntil = await run.run(deps, now);
+      expect(pauseUntil).toBe(clock + 60 * 60_000);
+    } finally {
+      errors.mockRestore();
+    }
+    expect(await store.get("status")).toBe("paused");
+    expect(chat.requests).toHaveLength(2); // G2 was not called.
+    expect(released).toEqual([clock]);
+
+    // Resume at +5s: fresh 1000ms clock lets Turn 2 finish cleanly.
+    clock += 5_000;
+    expect(await run.resume(now)).toBe("ok");
+    expect(await driveRun(run, deps, now)).toBeUndefined();
+    expect(await run.result()).toMatchObject({ outcome: "won", turnsUsed: 2 });
+    expect(released).toEqual([1_700_000_001_100, clock]);
+  });
+
+  it("enforces cumulative callsPerSide across stepped alarms including failed failover calls", async () => {
+    const store = new MemoryStore();
+    const run = new GameRun(store);
+    await run.init({ ...autoConfig, id: "cum-calls" });
+    const caps = new Caps();
+    const chat = new RoleClient({
+      // Turn 1 guesser fails on Hydrogen (call 1) then succeeds on Opus (call 2); Turn 2 guesser hits cap (call 3 > 2).
+      [`guesser:${HYDROGEN}`]: [outage()],
+      [`guesser:${OPUS}`]: [ask("Is it in Europe?"), ask("Is it tall?")],
+      [`answerer:${OPUS}`]: [yes()],
+    });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await driveRun(run, () => ({ ...freeDeps(chat, caps), callsPerSide: 2 }));
+    } finally {
+      errors.mockRestore();
+    }
+    expect(await run.result()).toMatchObject({ outcome: "error", reason: "guesser went over 2 calls", turnsUsed: 1 });
+  });
+
+  it("distinguishes mid-turn crash recovery (interrupted) from intentional alarm yields, and preserves a completed result if finalization crashes", async () => {
+    // 1. Mid-turn crash after Turn 1 completes: preserves Turn 1 events/usage/transcript and releases slot.
+    const store1 = new MemoryStore();
+    let archived1: GameResult | undefined;
+    let transcript1: Transcript | undefined;
+    const archive1 = {
+      async save(_c: GameConfig, r: GameResult, t?: Transcript) {
+        archived1 = r;
+        transcript1 = t;
+      },
+    };
+    const released1: string[] = [];
+    const run1 = new GameRun(store1, archive1);
+    await run1.init({ ...config, id: "crash-mid" });
+    const chat1 = new ScriptedClient([ask("Is it in Europe?"), yes(), guess("Eiffel Tower")]);
+    const deps1 = (): RunDeps => ({
+      chat: chat1,
+      jev,
+      callsPerSide: 45,
+      budget: { budgetLeft: () => true, addCost: () => {}, releaseGame: (id) => void released1.push(id) },
+    });
+    // Complete Turn 1 (2 alarms -> status is "stepping").
+    expect(await run1.run(deps1)).toBeDefined();
+    expect(await run1.run(deps1)).toBeDefined();
+    expect(await store1.get("status")).toBe("stepping");
+    expect(released1).toEqual([]);
+
+    // Simulate an unexpected isolate crash during Turn 2 (status stuck at "running").
+    await store1.put("status", "running");
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const recovered = new GameRun(store1, archive1);
+      expect(await recovered.run(deps1)).toBeUndefined();
+    } finally {
+      errors.mockRestore();
+    }
+    expect(archived1).toMatchObject({ outcome: "error", reason: "interrupted", turnsUsed: 1 });
+    expect(archived1!.usage.guesser.calls).toBe(1);
+    expect(archived1!.usage.answerer.calls).toBe(1);
+    expect(transcript1!.answerer.turns).toHaveLength(1);
+    expect(released1).toEqual(["crash-mid"]);
+
+    // 2. Crash during finalization alarm (play already won, finalResult persisted): preserves the win.
+    const store2 = new MemoryStore();
+    let archived2: GameResult | undefined;
+    const archive2 = { async save(_c: GameConfig, r: GameResult) { archived2 = r; } };
+    const released2: string[] = [];
+    const run2 = new GameRun(store2, archive2);
+    await run2.init({ ...config, id: "crash-final" });
+    const chat2 = new ScriptedClient([guess("Eiffel Tower")]);
+    const deps2 = (): RunDeps => ({
+      chat: chat2,
+      jev,
+      callsPerSide: 45,
+      recap: true,
+      budget: { budgetLeft: () => true, addCost: () => {}, releaseGame: (id) => void released2.push(id) },
+    });
+    // G1 + J1 win -> yields for finalization alarm (status === "stepping" with finalResult).
+    expect(await run2.run(deps2)).toBeDefined();
+    expect(await run2.run(deps2)).toBeDefined();
+    expect(await store2.get("status")).toBe("stepping");
+    expect(released2).toEqual([]);
+
+    // Simulate crash during the finalization alarm.
+    await store2.put("status", "running");
+    const recovered2 = new GameRun(store2, archive2);
+    expect(await recovered2.run(deps2)).toBeUndefined();
+    expect(archived2).toMatchObject({ outcome: "won", turnsUsed: 1 });
+    expect(released2).toEqual(["crash-final"]);
+  });
+
+  it("fails open in checkQuestionWin across stepped alarms and still evaluates Jev on every ask_question", async () => {
+    const store = new MemoryStore();
+    const run = new GameRun(store);
+    await run.init({ ...config, id: "fail-open-step" });
+    const chat = new ScriptedClient([ask("Is it in Europe?"), yes(), ask("Is it a tower?"), yes(), guess("Eiffel Tower")]);
+    let jevAttempts = 0;
+    const flakyJev: JevClient = {
+      async decide(_s, questions) {
+        jevAttempts++;
+        if (jevAttempts === 1) throw new Error("jev 503");
+        const answers = Object.fromEntries(Object.keys(questions).map((k) => [k, { type: "noul" as const, noul: 0.01 }]));
+        return { answers, usage: { ...emptyUsage(), calls: 1, cost: 0.0001 } };
+      },
+    };
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await driveRun(run, () => ({ chat, jev: flakyJev, callsPerSide: 45 }));
+      expect(errors).toHaveBeenCalledWith("question win check failed", { game: "fail-open-step", error: "jev 503" });
+    } finally {
+      errors.mockRestore();
+    }
+    expect(jevAttempts).toBe(2); // Called on both ask_question turns (make_guess matched alias).
+    expect(await run.result()).toMatchObject({ outcome: "won", turnsUsed: 3 });
+  });
+
+  it("caps a looping bash answerer in live games (soft warning then forfeit without tripping failover) while leaving benchmark LlmAnswerer unbounded", async () => {
+    // 1. Live game: 8 bash rounds + 1 warning -> answering on the next call succeeds cleanly.
+    const storeOk = new MemoryStore();
+    const runOk = new GameRun(storeOk);
+    await runOk.init({ ...autoConfig, id: "bash-warn-ok" });
+    const capsOk = new Caps();
+    const chatOk = new RoleClient({
+      [`guesser:${HYDROGEN}`]: [ask("Is it in Europe?"), guess("Eiffel Tower")],
+      [`answerer:${OPUS}`]: [
+        ...Array.from({ length: MAX_BASH_ROUNDS + 1 }, (_, i) => reply(null, [toolCall("bash", { command: `echo r-${i}` })])),
+        yes(),
+      ],
+    });
+    await driveRun(runOk, () => freeDeps(chatOk, capsOk));
+    expect(await runOk.result()).toMatchObject({ outcome: "won", turnsUsed: 2 });
+    expect(chatOk.calls("answerer")).toHaveLength(MAX_BASH_ROUNDS + 2);
+
+    // 2. Live game: continuing to call bash after the warning forfeits cleanly without tripping failover.
+    const store = new MemoryStore();
+    const run = new GameRun(store);
+    await run.init({ ...autoConfig, id: "bash-loop" });
+    const caps = new Caps();
+    const bashCalls = Array.from({ length: MAX_BASH_ROUNDS + 5 }, (_, i) =>
+      reply(null, [toolCall("bash", { command: `echo round-${i}` })]),
+    );
+    const chat = new RoleClient({
+      [`guesser:${HYDROGEN}`]: [ask("Is it in Europe?")],
+      [`answerer:${OPUS}`]: bashCalls,
+    });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await driveRun(run, () => freeDeps(chat, caps));
+    } finally {
+      errors.mockRestore();
+    }
+    expect(await run.result()).toMatchObject({ outcome: "forfeit", forfeitBy: "answerer" });
+    // MAX_BASH_ROUNDS executed + 1 warning + 1 repeat that triggers AnswerFormatError.
+    expect(chat.calls("answerer")).toHaveLength(MAX_BASH_ROUNDS + 2);
+    expect(caps.modelUsable(OPUS)).toBe(true);
+  });
+
+  it("falls back to inline finish if persisting finalStep throws, and does not prematurely release the slot on a mid-step storage error", async () => {
+    // 1. Storage throws when saving finalization step after a win -> finishes inline with recap & archive.
+    const inner1 = new MemoryStore();
+    let failStepPut = false;
+    const store1 = {
+      get: inner1.get.bind(inner1),
+      list: inner1.list.bind(inner1),
+      delete: inner1.delete.bind(inner1),
+      async put(k: string, v: unknown) {
+        if (failStepPut && k === "step") throw new Error("storage blip");
+        return inner1.put(k, v);
+      },
+    };
+    const saved1: GameResult[] = [];
+    const released1: string[] = [];
+    const run1 = new GameRun(store1, { save: async (_c, r) => void saved1.push(r) });
+    await run1.init({ ...config, id: "persist-win" });
+    const script1 = [guess("Eiffel Tower")];
+    const chat1: ChatClient = {
+      async chat(req) {
+        if (req.messages[0]?.content === RECAP_SYSTEM) return reply("Nailed it on turn 1.", undefined, 0.002);
+        return script1.shift()!;
+      },
+    };
+    const deps1 = (): RunDeps => ({
+      chat: chat1,
+      jev,
+      callsPerSide: 45,
+      recap: true,
+      budget: { budgetLeft: () => true, addCost: () => {}, releaseGame: (id) => void released1.push(id) },
+    });
+    // Step 1 (G1) succeeds and persists.
+    expect(await run1.run(deps1)).toBeDefined();
+    // Step 2 (J1 win): storage fails on saving finalStep -> falls back to inline finish().
+    failStepPut = true;
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await run1.run(deps1)).toBeUndefined();
+    } finally {
+      errors.mockRestore();
+    }
+    expect(saved1).toHaveLength(1);
+    expect(saved1[0]).toMatchObject({ outcome: "won", turnsUsed: 1, recap: "Nailed it on turn 1." });
+    expect(released1).toEqual(["persist-win"]);
+
+    // 2. Storage throws on a mid-game step put -> run() rethrows without releasing the concurrency slot.
+    const inner2 = new MemoryStore();
+    const store2 = {
+      get: inner2.get.bind(inner2),
+      list: inner2.list.bind(inner2),
+      delete: inner2.delete.bind(inner2),
+      async put(k: string, v: unknown) {
+        if (k === "step") throw new Error("transient storage error");
+        return inner2.put(k, v);
+      },
+    };
+    const released2: string[] = [];
+    const run2 = new GameRun(store2);
+    await run2.init({ ...config, id: "persist-mid" });
+    await expect(
+      run2.run(() => ({
+        chat: new ScriptedClient([ask("Is it in Europe?")]),
+        jev,
+        callsPerSide: 45,
+        budget: { budgetLeft: () => true, addCost: () => {}, releaseGame: (id) => void released2.push(id) },
+      })),
+    ).rejects.toThrow("transient storage error");
+    expect(released2).toEqual([]);
+  });
+
+  it("recovers unarchived finalResult after a crash during recap (status === done) and closes pending SSE streams", async () => {
+    const store = new MemoryStore();
+    const saved: GameResult[] = [];
+    const released: string[] = [];
+    const archive = { save: async (_c: GameConfig, r: GameResult) => void saved.push(r) };
+    const run = new GameRun(store, archive);
+    await run.init({ ...config, id: "crash-recap" });
+    const chat = new ScriptedClient([guess("Eiffel Tower")]);
+    const deps = (): RunDeps => ({
+      chat,
+      jev,
+      callsPerSide: 45,
+      recap: true,
+      budget: { budgetLeft: () => true, addCost: () => {}, releaseGame: (id) => void released.push(id) },
+    });
+    // G1 + J1 win -> yields to finalization step (`step.finalResult` is stored).
+    expect(await run.run(deps)).toBeDefined();
+    expect(await run.run(deps)).toBeDefined();
+
+    // Simulate crash during recap: `result` with recap: "pending" was emitted and status = "done" was written,
+    // but neither recap nor archive.save nor clearCheckpoints ran yet.
+    const step = (await store.get<any>("step"))!;
+    await store.put("e:00004", { type: "result", result: { ...step.finalResult, events: step.play.events }, recap: "pending" });
+    await store.put("status", "done");
+
+    const recovered = new GameRun(store, archive);
+    expect(await recovered.run(deps)).toBeUndefined();
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toMatchObject({ outcome: "won", turnsUsed: 1 });
+    expect(released).toEqual(["crash-recap"]);
+    expect(await store.get("step")).toBeUndefined();
+
+    const sse = (await readSse((await recovered.stream(-1))!)).map((m) => m.event);
+    expect(sse.at(-1)).toEqual({ type: "recap" });
+  });
+
+  it("keeps original pause clock if a resumed game succeeds on guesser then fails on answerer of the same turn, and pauses after repeated SubrequestBudgetError", async () => {
+    // 1. Stuck pause across half-step: pause on Turn 1 guesser at t0 -> resume at t0+5s -> guesser succeeds (events still 0)
+    //    -> answerer fails on next alarm -> keeps original t0 + PAUSE_MS clock.
+    const store1 = new MemoryStore();
+    const run1 = new GameRun(store1);
+    let clock = 1_700_000_000_000;
+    const now = () => clock;
+    await run1.init({ ...config, id: "stuck-half" }, now);
+    const chat1 = new ScriptedClient([
+      () => {
+        throw outage();
+      },
+      ask("Is it in Europe?"),
+      () => {
+        throw outage();
+      },
+    ]);
+    const deps1 = (): RunDeps => ({ chat: chat1, jev, callsPerSide: 45 });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const pause1 = await driveRun(run1, deps1, now);
+      expect(pause1).toBe(1_700_000_000_000 + 60 * 60_000);
+      clock += 5_000;
+      expect(await run1.resume(now)).toBe("ok");
+      const pause2 = await driveRun(run1, deps1, now);
+      expect(pause2).toBe(1_700_000_000_000 + 60 * 60_000);
+    } finally {
+      errors.mockRestore();
+    }
+
+    // 2. Repeated SubrequestBudgetError at the same checkpoint yields twice then pauses cleanly without tripping breaker.
+    const store2 = new MemoryStore();
+    const run2 = new GameRun(store2);
+    const caps2 = new Caps();
+    await run2.init({ ...autoConfig, id: "budget-exhaust" }, now);
+    const budgetChat: ChatClient = {
+      async chat() {
+        throw new SubrequestBudgetError(40);
+      },
+    };
+    const errors2 = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const a1 = await run2.run(() => freeDeps(budgetChat, caps2), now);
+      expect(a1).toBe(clock + 1_000);
+      expect(await store2.get("status")).toBe("stepping");
+      clock = a1!;
+      const a2 = await run2.run(() => freeDeps(budgetChat, caps2), now);
+      expect(a2).toBe(clock + 1_000);
+      expect(await store2.get("status")).toBe("stepping");
+      clock = a2!;
+      const a3 = await run2.run(() => freeDeps(budgetChat, caps2), now);
+      expect(a3).toBe(clock + 60 * 60_000);
+      expect(await store2.get("status")).toBe("paused");
+      expect(caps2.modelUsable(HYDROGEN)).toBe(true);
+    } finally {
+      errors2.mockRestore();
+    }
   });
 });

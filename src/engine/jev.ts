@@ -1,4 +1,4 @@
-import { InfraError, ModelError } from "./openrouter";
+import { InfraError, ModelError, SubrequestBudgetError, isSubrequestLimitError } from "./chat";
 import type { Usage } from "./types";
 
 export const JEV_MODEL = "jev-1.14.0";
@@ -48,6 +48,7 @@ export class TypeSafeJev implements JevClient {
           signal: AbortSignal.timeout(60_000),
         });
       } catch (e) {
+        if (isSubrequestLimitError(e)) throw e instanceof SubrequestBudgetError ? e : new SubrequestBudgetError();
         last = (e as Error).message;
         continue;
       }

@@ -10,11 +10,13 @@ import {
   ModelError,
   type RetryInfo,
   type RetryOptions,
+  SubrequestBudgetError,
   type Tool,
   type ToolCall,
   UnavailableError,
   buildCallTelemetry,
   classifyKeyProblem,
+  isSubrequestLimitError,
   optionalTokenCount,
   retryAfterMs,
   runWithRetries,
@@ -246,6 +248,7 @@ export class OpenRouterClient implements ChatClient {
           });
           text = await res.text();
         } catch (e) {
+          if (isSubrequestLimitError(e)) throw e instanceof SubrequestBudgetError ? e : new SubrequestBudgetError();
           if (signal?.aborted) throw e;
           return { ok: false, status: "network", body: (e as Error).message };
         }

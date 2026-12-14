@@ -1,9 +1,9 @@
-import { type AnswererSnapshot, LlmAnswerer, answererSystem } from "../engine/answerer";
-import { type PlayState, play } from "../engine/game";
+import { type AnswererSnapshot, LlmAnswerer, MAX_BASH_ROUNDS, answererSystem } from "../engine/answerer";
+import { type PlayState, playStep } from "../engine/game";
 import { type GuesserSnapshot, LlmGuesser, handoffBrief } from "../engine/guesser";
 import type { JevClient } from "../engine/jev";
 import { JevJudge, evaluateHumanTurn } from "../engine/judge";
-import { type ChatClient, type ChatRequest, InfraError, type Message, type RetryInfo, UnavailableError } from "../engine/chat";
+import { type ChatClient, type ChatRequest, InfraError, type Message, type RetryInfo, SubrequestBudgetError, UnavailableError } from "../engine/chat";
 import { AUTO_MODEL, answererEffortFor } from "../engine/models";
 import { wantsCoaching, writeCoaching } from "../engine/coaching";
 import { wantsRecap, writeRecap } from "../engine/recap";
@@ -94,27 +94,53 @@ export interface RunnerStore {
   get<T>(key: string): Promise<T | undefined>;
   put(key: string, value: unknown): Promise<void>;
   list<T>(prefix: string): Promise<Map<string, T>>;
+  delete?(key: string): Promise<void>;
 }
 
-// pending → running → done, or running → paused (a model stayed unavailable)
-// → resuming (a viewer asked to carry on) → running.
+// pending → running ↔ stepping → done, or running → paused (a model stayed
+// unavailable) → resuming (a viewer asked to carry on) → running.
 // Human-guesser games stay in `human` until won, out of turns, or given up.
+// Public status surfaces internal alarm yields ("stepping") as "running".
 export type RunnerStatus = "pending" | "running" | "paused" | "resuming" | "human" | "done";
 type Status = RunnerStatus;
+type StoredStatus = RunnerStatus | "stepping";
 
-// Everything needed to carry on a paused game.
-interface Paused {
-  at: number;
-  problem: PauseReason;
+// Everything needed to carry on a live AI game across alarm steps or pauses.
+interface Checkpoint {
   play: PlayState;
   guesser: GuesserSnapshot;
   answerer: AnswererSnapshot;
   judge: Usage;
+  // Cumulative MeteredClient call counts across steps/pauses (including failed calls).
+  guesserCalls?: number;
+  answererCalls?: number;
   // Set once a role has handed over to another model mid-game.
   guesserModel?: string;
   answererModel?: string;
   // Earlier guessers' messages, for the transcript.
   guesserPrior?: Message[];
+}
+
+// GameResult stored without `events` (rehydrated from `play.events`) to avoid duplicating move history.
+type StoredFinalResult = Omit<GameResult, "events">;
+
+// Persisted between consecutive Durable Object alarm steps of a running AI game.
+interface StepState extends Checkpoint {
+  // Start of the current continuous run (reset on manual resume) so
+  // GAME_TIMEOUT_MS is enforced cumulatively across alarm steps.
+  runStartedAt: number;
+  // Set when play finished and needs a final alarm for recap/coaching/archive.
+  finalResult?: StoredFinalResult;
+  // Consecutive step-level fetch-budget yields at the same checkpoint.
+  budgetRetries?: number;
+  // Carried from a manual resume until a full turn completes so a stuck pause keeps its original hour.
+  resumedFrom?: { at: number; events: number };
+}
+
+// Everything needed to carry on a paused game.
+interface Paused extends Checkpoint {
+  at: number;
+  problem: PauseReason;
 }
 
 // Persisted across turns of an interactive human-guesser game.
@@ -195,6 +221,10 @@ class MeteredClient implements ChatClient {
     private readonly enforceBudget = true,
   ) {}
 
+  get callCount(): number {
+    return this.calls;
+  }
+
   async withPatience<T>(patienceMs: number | undefined, fn: () => Promise<T>): Promise<T> {
     const prev = this.patienceMs;
     this.patienceMs = patienceMs;
@@ -254,8 +284,8 @@ type Coacher = (r: GameResult) => Promise<{ text: string | null; usage?: Usage }
 // The stream ends after the result, or after the recap when recap or coaching is coming.
 const isEnd = (e: StreamEvent | undefined) => (e?.type === "result" && !e.recap && !e.coaching) || e?.type === "recap";
 
-// A paused game's transcript, as of its last checkpoint.
-function savedTranscript(config: GameConfig, p: Pick<Paused, "guesser" | "answerer" | "guesserPrior">): Transcript {
+// A saved checkpoint's transcript, as of its last checkpoint.
+function savedTranscript(config: GameConfig, p: Pick<Checkpoint, "guesser" | "answerer" | "guesserPrior">): Transcript {
   return {
     guesser: [...(p.guesserPrior ?? []), ...p.guesser.messages],
     answerer: {
@@ -264,6 +294,27 @@ function savedTranscript(config: GameConfig, p: Pick<Paused, "guesser" | "answer
     },
   };
 }
+
+const checkpointProgress = (c: Checkpoint) => c.play.events.length * 2 + (c.play.action ? 1 : 0);
+
+// Picks the checkpoint further along in the game, preferring `a` on ties.
+function fresherCheckpoint(a?: Checkpoint, b?: Checkpoint): Checkpoint | undefined {
+  if (!a) return b;
+  if (!b) return a;
+  return checkpointProgress(b) > checkpointProgress(a) ? b : a;
+}
+
+function stripStepFields(s: StepState): Checkpoint {
+  const { runStartedAt: _r, finalResult: _f, budgetRetries: _b, resumedFrom: _rf, ...cp } = s;
+  return cp;
+}
+
+function rehydrateFinalResult(s: StepState & { finalResult: StoredFinalResult }): GameResult {
+  return { ...s.finalResult, events: s.play.events };
+}
+
+const MAX_BUDGET_RETRIES = 2;
+const BUDGET_RETRY_DELAY_MS = 1_000;
 
 export class GameRun {
   private events: StreamEvent[] = [];
@@ -302,8 +353,7 @@ export class GameRun {
         answerer: config.answererAuto ? AUTO_MODEL : config.answerer,
         mode: "human",
       });
-      await Promise.all(this.writes);
-      this.writes = [];
+      await this.flushWrites();
       console.log("game started", { game: config.id, mode: "human", category: config.category, guesser: config.guesser, answerer: config.answerer });
       return t + HUMAN_MAX_MS;
     }
@@ -316,6 +366,12 @@ export class GameRun {
       this.events = [...m.values()];
     });
     return this.loaded;
+  }
+
+  private async flushWrites() {
+    const pending = this.writes;
+    this.writes = [];
+    if (pending.length) await Promise.all(pending);
   }
 
   private emit(e: StreamEvent) {
@@ -356,8 +412,7 @@ export class GameRun {
       ...(recapping ? { recap: "pending" as const } : {}),
       ...(coaching ? { coaching: "pending" as const } : {}),
     });
-    await Promise.all(this.writes);
-    this.writes = [];
+    await this.flushWrites();
     await this.store.put("status", "done" satisfies Status);
     if (recapping || coaching) {
       const [recapOut, coachingOut] = await Promise.all([
@@ -380,8 +435,7 @@ export class GameRun {
         ...(recapOut?.text ? { text: recapOut.text } : {}),
         ...(coachingOut?.text ? { coaching: coachingOut.text } : {}),
       });
-      await Promise.all(this.writes);
-      this.writes = [];
+      await this.flushWrites();
       await this.store.put("result", result);
     }
     // After the result is out, so a failed save never changes what the viewer sees.
@@ -390,78 +444,290 @@ export class GameRun {
     } catch (e) {
       console.error("couldn't save game", config.id, (e as Error).message);
     }
+    await this.clearCheckpoints();
   }
 
-  // Plays the game until it ends or pauses. Called from the Durable Object's
-  // alarm, so it runs whether or not anyone is watching. If a previous attempt
-  // died midway (the isolate was restarted), the game can't be picked up, so it
-  // ends as an error. Returns when to be called again, if ever.
+  private async clearCheckpoints() {
+    for (const k of ["step", "paused"]) {
+      try {
+        if (this.store.delete) await this.store.delete(k);
+        else await this.store.put(k, undefined);
+      } catch {}
+    }
+  }
+
+  // Advances an AI game by one step (one guesser move, one answerer/judge
+  // response, or the final recap/coaching/archive pass). Called from the
+  // Durable Object's alarm so each invocation gets a fresh subrequest budget.
+  // Returns when to be called again (`now()` for the next step, `at + PAUSE_MS`
+  // when paused, or `undefined` when done). If a previous attempt died midway
+  // (status left as "running"), ends the game as an error.
   async run(depsFor: (config: GameConfig) => RunDeps, now = Date.now): Promise<number | undefined> {
     if (this.running) return;
     this.running = true;
     let release: (() => Awaitable<void>) | undefined;
+    let shouldRelease = false;
+    const tryBindRelease = (config: GameConfig) => {
+      if (release) return;
+      try {
+        const d = depsFor(config);
+        release = d.budget?.releaseGame ? () => d.budget!.releaseGame!(config.id) : undefined;
+      } catch {}
+    };
+    const closePendingRecap = async () => {
+      const last = this.events.at(-1);
+      if (last?.type === "result" && (last.recap === "pending" || last.coaching === "pending")) {
+        this.emit({ type: "recap" });
+        await this.flushWrites();
+      }
+    };
+    const pauseGame = async (
+      config: GameConfig,
+      saved: Checkpoint,
+      reason: PauseReason,
+      errorMsg: string,
+      resumedFrom?: { at: number; events: number },
+    ) => {
+      // A resume that got nowhere keeps the first pause's clock, so the hour can't be stretched.
+      const stuck = Boolean(resumedFrom && saved.play.events.length === resumedFrom.events);
+      const p: Paused = { ...saved, at: stuck ? resumedFrom!.at : now(), problem: reason };
+      const turn = p.play.turn + (p.play.action ? 0 : 1);
+      console.error("game paused", { game: config.id, reason, turn, guesser: config.guesser, answerer: config.answerer, error: errorMsg });
+      this.emit({ type: "paused", reason, turn });
+      await this.flushWrites();
+      await this.store.put("paused", p);
+      await this.store.put("status", "paused" satisfies StoredStatus);
+      shouldRelease = true;
+      return p.at + PAUSE_MS;
+    };
+
     try {
       const config = await this.store.get<GameConfig>("config");
-      const status = await this.store.get<Status>("status");
+      const status = await this.store.get<StoredStatus>("status");
       await this.load();
-      if (!config || status === "done" || status === "human" || config.mode === "human") return;
-      if (status === "running") return void (await this.finish(config, this.abandoned(config, "interrupted")));
+      if (!config || status === "human" || config.mode === "human") return;
+
+      const step = await this.store.get<StepState>("step");
       const paused = await this.store.get<Paused>("paused");
-      if (status === "paused") {
-        if (now() - paused!.at < PAUSE_MS) return paused!.at + PAUSE_MS;
-        return void (await this.finish(config, this.abandoned(config, "paused too long", paused), undefined, savedTranscript(config, paused!)));
+
+      if (status === "done") {
+        // Recover a game whose isolate died during recap after writing "done" but before archiving & clearing `step`.
+        if (step?.finalResult) {
+          tryBindRelease(config);
+          await closePendingRecap();
+          try {
+            await this.archive?.save(config, rehydrateFinalResult(step as StepState & { finalResult: StoredFinalResult }), savedTranscript(config, step));
+          } catch (e) {
+            console.error("couldn't save game", config.id, (e as Error).message);
+          }
+          await this.clearCheckpoints();
+          shouldRelease = true;
+        }
+        return;
       }
+
+      if (status === "running") {
+        // Previous isolate died mid-step; best-effort release of the concurrency slot.
+        tryBindRelease(config);
+        shouldRelease = true;
+        if (step?.finalResult) {
+          const finalResult = rehydrateFinalResult(step as StepState & { finalResult: StoredFinalResult });
+          // Play had already finished before the crash; preserve the won/lost result.
+          if (this.events.some((e) => e.type === "result")) {
+            await this.store.put("status", "done" satisfies StoredStatus);
+            await closePendingRecap();
+            try {
+              await this.archive?.save(config, finalResult, savedTranscript(config, step));
+            } catch (e) {
+              console.error("couldn't save game", config.id, (e as Error).message);
+            }
+            await this.clearCheckpoints();
+          } else {
+            await this.finish(config, finalResult, undefined, savedTranscript(config, step));
+          }
+          return;
+        }
+        const lastSaved = fresherCheckpoint(paused, step);
+        await this.finish(
+          config,
+          this.abandoned(config, "interrupted", lastSaved, now),
+          undefined,
+          lastSaved ? savedTranscript(config, lastSaved) : undefined,
+        );
+        return;
+      }
+
+      if (status === "paused") {
+        if (!paused) {
+          tryBindRelease(config);
+          shouldRelease = true;
+          await this.finish(config, this.abandoned(config, "interrupted", undefined, now));
+          return;
+        }
+        if (now() - paused.at < PAUSE_MS) return paused.at + PAUSE_MS;
+        await this.finish(config, this.abandoned(config, "paused too long", paused, now), undefined, savedTranscript(config, paused));
+        return;
+      }
+
+      if ((status === "stepping" && !step) || (status === "resuming" && !paused)) {
+        tryBindRelease(config);
+        shouldRelease = true;
+        await this.finish(config, this.abandoned(config, "interrupted", undefined, now));
+        return;
+      }
+
+      // Dedicated finalization alarm so recap/coaching/archive get a fresh subrequest budget.
+      if (status === "stepping" && step?.finalResult) {
+        const finalResult = rehydrateFinalResult(step as StepState & { finalResult: StoredFinalResult });
+        let deps: RunDeps | undefined;
+        try {
+          deps = depsFor(config);
+        } catch (e) {
+          console.error("finalization deps failed", { game: config.id, error: (e as Error).message });
+        }
+        release = deps?.budget?.releaseGame ? () => deps!.budget!.releaseGame!(config.id) : undefined;
+        await this.store.put("status", "running" satisfies StoredStatus);
+        const guesserModel = step.guesserModel ?? config.guesser;
+        const answererModel = step.answererModel ?? config.answerer;
+        this.activeSession = {
+          transcript: () => savedTranscript(config, step),
+          usage: () => structuredClone({ guesser: step.guesser.usage, answerer: step.answerer.usage, judge: step.judge }),
+          currentModels: () => ({ guesser: guesserModel, answerer: answererModel }),
+          startedAt: step.play.startedAt,
+        };
+        const post = deps ? this.postHandlers(config, deps, guesserModel) : undefined;
+        await this.finish(config, finalResult, post, savedTranscript(config, step));
+        shouldRelease = true;
+        return;
+      }
+
+      const resumeFrom: Checkpoint | undefined = status === "stepping" ? step : status === "resuming" ? paused : undefined;
+      const resumedFrom =
+        status === "resuming" && paused
+          ? { at: paused.at, events: paused.play.events.length }
+          : status === "stepping"
+            ? step?.resumedFrom
+            : undefined;
       let deps: RunDeps;
       try {
         deps = depsFor(config);
       } catch (e) {
-        await this.finish(config, this.abandoned(config, (e as Error).message, paused), undefined, paused ? savedTranscript(config, paused) : undefined);
+        await this.finish(
+          config,
+          this.abandoned(config, (e as Error).message, resumeFrom, now),
+          undefined,
+          resumeFrom ? savedTranscript(config, resumeFrom) : undefined,
+        );
         return;
       }
       release = deps.budget?.releaseGame ? () => deps.budget!.releaseGame!(config.id) : undefined;
-      await this.store.put("status", "running" satisfies Status);
+
+      const runStartedAt = status === "stepping" ? step!.runStartedAt : now();
+      const timeoutMs = deps.timeoutMs ?? GAME_TIMEOUT_MS;
+      const remainingMs = timeoutMs - (now() - runStartedAt);
+
+      if (status === "stepping" && remainingMs <= 0) {
+        return await pauseGame(config, stripStepFields(step!), "model_unavailable", "game timeout", resumedFrom);
+      }
+
+      await this.store.put("status", "running" satisfies StoredStatus);
       if (status === "resuming") this.emit({ type: "resumed" });
       const storedStartedAt = await this.store.get<number>("startedAt");
-      const session = this.session(config, deps, status === "resuming" ? paused : undefined);
+      const session = this.session(config, deps, resumeFrom, Math.max(1, remainingMs), now);
       this.activeSession = {
         transcript: session.transcript,
         usage: session.usage,
         currentModels: session.currentModels,
-        startedAt: paused?.play.startedAt ?? storedStartedAt ?? now(),
+        startedAt: resumeFrom?.play.startedAt ?? storedStartedAt ?? now(),
       };
+
+      let out: Awaited<ReturnType<typeof session.step>>;
       try {
-        const raw = await session.play();
-        const result: GameResult = {
-          ...raw,
-          ...(config.guesserAuto ? { guesserAuto: true } : {}),
-          ...(config.answererAuto ? { answererAuto: true } : {}),
-          ...(config.sourceGame ? { sourceGame: config.sourceGame } : {}),
-        };
-        await this.finish(config, result, { recap: session.recap, coaching: session.coaching }, session.transcript());
+        out = await session.step();
       } catch (e) {
+        if (e instanceof SubrequestBudgetError) {
+          const saved = session.saved();
+          const prevRetries = status === "stepping" ? (step?.budgetRetries ?? 0) : 0;
+          if (saved && prevRetries < MAX_BUDGET_RETRIES) {
+            const nextStep: StepState = {
+              ...saved,
+              runStartedAt,
+              budgetRetries: prevRetries + 1,
+              ...(resumedFrom ? { resumedFrom } : {}),
+            };
+            console.error("step fetch budget reached, yielding to next alarm", {
+              game: config.id,
+              turn: saved.play.turn + (saved.play.action ? 0 : 1),
+              retry: prevRetries + 1,
+            });
+            await this.flushWrites();
+            await this.store.put("step", nextStep);
+            await this.store.put("status", "stepping" satisfies StoredStatus);
+            return now() + BUDGET_RETRY_DELAY_MS;
+          }
+          if (saved) return await pauseGame(config, saved, "model_unavailable", e.message, resumedFrom);
+        }
         const reason = pauseReason(e, session.timedOut());
         if (!reason) {
-          await this.finish(config, this.abandoned(config, `unexpected: ${(e as Error).stack ?? e}`, session.saved()), undefined, session.transcript());
+          await this.finish(config, this.abandoned(config, `unexpected: ${(e as Error).stack ?? e}`, session.saved(), now), undefined, session.transcript());
+          shouldRelease = true;
           return;
         }
-        const saved = session.saved()!;
-        // A resume that got nowhere keeps the first pause's clock, so the hour can't be stretched.
-        const stuck = status === "resuming" && paused && saved.play.events.length === paused.play.events.length;
-        const p = { ...saved, at: stuck ? paused.at : now(), problem: reason };
-        const turn = p.play.turn + (p.play.action ? 0 : 1);
-        console.error("game paused", { game: config.id, reason, turn, guesser: config.guesser, answerer: config.answerer, error: (e as Error).message });
-        this.emit({ type: "paused", reason, turn });
-        await Promise.all(this.writes);
-        await this.store.put("paused", p);
-        await this.store.put("status", "paused" satisfies Status);
-        return p.at + PAUSE_MS;
+        return await pauseGame(config, session.saved()!, reason, (e as Error).message, resumedFrom);
       }
+
+      // Persistence is outside the step try/catch so a storage blip after a completed
+      // turn or win is never misclassified as a game error or pause.
+      if (!out.done) {
+        const nextResumedFrom = resumedFrom && out.state.events.length === resumedFrom.events ? resumedFrom : undefined;
+        const nextStep: StepState = {
+          ...session.snapshot(out.state),
+          runStartedAt,
+          ...(nextResumedFrom ? { resumedFrom: nextResumedFrom } : {}),
+        };
+        await this.flushWrites();
+        await this.store.put("step", nextStep);
+        await this.store.put("status", "stepping" satisfies StoredStatus);
+        return now();
+      }
+
+      const result: GameResult = {
+        ...out.result,
+        ...(config.guesserAuto ? { guesserAuto: true } : {}),
+        ...(config.answererAuto ? { answererAuto: true } : {}),
+        ...(config.sourceGame ? { sourceGame: config.sourceGame } : {}),
+      };
+      const needsPost = Boolean(deps.recap && (wantsRecap(result) || wantsCoaching(result, config.sourceEvents)));
+      if (needsPost) {
+        const { events: _events, ...finalWithoutEvents } = result;
+        const nextStep: StepState = {
+          ...session.snapshot(out.state),
+          runStartedAt,
+          finalResult: finalWithoutEvents,
+        };
+        try {
+          await this.flushWrites();
+          await this.store.put("step", nextStep);
+          await this.store.put("status", "stepping" satisfies StoredStatus);
+          return now();
+        } catch (e) {
+          // If persisting the finalization checkpoint fails, finish inline so the completed game is never lost.
+          console.error("couldn't persist final step, finishing inline", { game: config.id, error: (e as Error).message });
+          await this.finish(config, result, this.postHandlers(config, deps, result.guesser), session.transcript());
+          shouldRelease = true;
+          return;
+        }
+      }
+      await this.finish(config, result, undefined, session.transcript());
+      shouldRelease = true;
     } finally {
       this.activeSession = null;
-      try {
-        await release?.();
-      } catch (e) {
-        console.error("couldn't release free game slot", (e as Error).name);
+      if (shouldRelease) {
+        try {
+          await release?.();
+        } catch (e) {
+          console.error("couldn't release free game slot", (e as Error).name);
+        }
       }
       this.running = false;
     }
@@ -488,8 +754,40 @@ export class GameRun {
     return "ok";
   }
 
-  private session(config: GameConfig, deps: RunDeps, from?: Paused) {
-    const signal = AbortSignal.timeout(deps.timeoutMs ?? GAME_TIMEOUT_MS);
+  private postHandlers(config: GameConfig, deps: RunDeps, guesserModel: string): { recap?: Recapper; coaching?: Coacher } {
+    const enforceBudget = !(config.guesserAuto || config.answererAuto);
+    const turn = () => this.events.filter(isMove).length + 1;
+    const hooks: CallHooks = {
+      gaveUp: (side, model, e) => console.error("model call gave up", { game: config.id, side, turn: turn(), model, attempts: e.attempts }),
+    };
+    const metered = (side: "recap" | "coaching") =>
+      new MeteredClient(deps.chat, side, deps.callsPerSide, deps.budget, 0, hooks, enforceBudget);
+    const recap: Recapper | undefined = deps.recap
+      ? (r) => writeRecap(metered("recap"), guesserModel, r, undefined, deps.recapTimeoutMs)
+      : undefined;
+    const coaching: Coacher | undefined =
+      deps.recap && config.sourceGame && config.sourceEvents
+        ? (r) =>
+            writeCoaching(
+              metered("coaching"),
+              guesserModel,
+              {
+                target: { id: config.title, title: config.title, category: config.category, revid: config.revid },
+                outcome: config.sourceGame!.outcome,
+                turnsUsed: config.sourceGame!.turnsUsed,
+                ...(config.sourceGame!.reason ? { reason: config.sourceGame!.reason } : {}),
+                events: config.sourceEvents!,
+              },
+              r,
+              undefined,
+              deps.coachingTimeoutMs,
+            )
+        : undefined;
+    return { recap, coaching };
+  }
+
+  private session(config: GameConfig, deps: RunDeps, from?: Checkpoint, remainingMs = deps.timeoutMs ?? GAME_TIMEOUT_MS, now = Date.now) {
+    const signal = AbortSignal.timeout(remainingMs);
     const article = config.article;
     const summary = firstParagraph(article);
     const target = {
@@ -515,12 +813,13 @@ export class GameRun {
     // let them finish cleanly while still billing every turn via addCost.
     const enforceBudget = !(config.guesserAuto || config.answererAuto);
     const metered = (side: CallSide, done = 0) => new MeteredClient(deps.chat, side, deps.callsPerSide, deps.budget, done, hooks, enforceBudget);
-    const guesserClient = metered("guesser", from?.guesser.usage.calls);
-    const answererClient = metered("answerer", from?.answerer.usage.calls);
+    const guesserClient = metered("guesser", from?.guesserCalls ?? from?.guesser.usage.calls);
+    const answererClient = metered("answerer", from?.answererCalls ?? from?.answerer.usage.calls);
     const guesser = new LlmGuesser(guesserClient, from?.guesserModel ?? config.guesser, signal);
     const answererModel = from?.answererModel ?? config.answerer;
     const answerer = new LlmAnswerer(answererClient, answererModel, target, article, true, signal, {
       effort: answererEffortFor(answererModel),
+      maxBashRounds: MAX_BASH_ROUNDS,
     });
     const jev = meteredJev(deps.jev, deps.budget);
     const judge = new JevJudge(jev, target, summary);
@@ -560,58 +859,50 @@ export class GameRun {
       spawn: (model, old) =>
         new LlmAnswerer(answererClient, model, target, article, true, signal, {
           effort: answererEffortFor(model),
+          maxBashRounds: MAX_BASH_ROUNDS,
         }).carryOver(
           old,
           moves().flatMap((e) => (e.type === "guess" && !e.correct ? [e.guess] : [])),
         ),
     });
-    let checkpoint: Omit<Paused, "at" | "problem"> | undefined = from;
+    let checkpoint: Checkpoint | undefined = from;
     const thinking = (side: Side | "judge", text?: string) => this.emit({ type: "thinking", side, turn: turn(), ...(text === undefined ? {} : { text }) });
     const brief = () => handoffBrief(config.revealCategory ? config.category : null, moves());
 
-    // The recap (and optional strategy comparison) are written by whichever guesser finished the game.
-    const recap: Recapper | undefined = deps.recap ? (r) => writeRecap(metered("recap"), gf.model, r, undefined, deps.recapTimeoutMs) : undefined;
-    const coaching: Coacher | undefined =
-      deps.recap && config.sourceGame && config.sourceEvents
-        ? (r) =>
-            writeCoaching(
-              metered("coaching"),
-              gf.model,
-              {
-                target: { id: config.title, title: config.title, category: config.category, revid: config.revid },
-                outcome: config.sourceGame!.outcome,
-                turnsUsed: config.sourceGame!.turnsUsed,
-                ...(config.sourceGame!.reason ? { reason: config.sourceGame!.reason } : {}),
-                events: config.sourceEvents!,
-              },
-              r,
-              undefined,
-              deps.coachingTimeoutMs,
-            )
-        : undefined;
     const models = () => ({
       ...(gf.model !== config.guesser ? { guesserModel: gf.model } : {}),
       ...(af.model !== config.answerer ? { answererModel: af.model } : {}),
       ...(guesserPrior.length ? { guesserPrior: structuredClone(guesserPrior) } : {}),
     });
 
+    const buildCheckpoint = (p: PlayState): Checkpoint => ({
+      play: p,
+      guesser: gf.current.snapshot(),
+      answerer: af.current.snapshot(),
+      judge: structuredClone(judge.usage),
+      guesserCalls: guesserClient.callCount,
+      answererCalls: answererClient.callCount,
+      ...models(),
+    });
+
     return {
-      recap,
-      coaching,
       transcript: (): Transcript =>
         structuredClone({ guesser: [...guesserPrior, ...gf.current.messages], answerer: { system: af.current.system, turns: af.current.turns } }),
       usage: (): GameResult["usage"] => structuredClone({ guesser: gf.current.usage, answerer: af.current.usage, judge: judge.usage }),
       currentModels: () => ({ guesser: gf.model, answerer: af.model }),
       timedOut: () => signal.aborted,
-      // The last checkpoint, with usage as of now so calls since then still count.
-      saved: () =>
+      snapshot: (p: PlayState): Checkpoint => buildCheckpoint(p),
+      // The last checkpoint, with usage and call counts as of now so calls since then still count.
+      saved: (): Checkpoint | undefined =>
         checkpoint && {
           ...checkpoint,
           guesser: { ...checkpoint.guesser, usage: gf.current.usage },
           answerer: { ...checkpoint.answerer, usage: af.current.usage },
-          judge: judge.usage,
+          judge: structuredClone(judge.usage),
+          guesserCalls: guesserClient.callCount,
+          answererCalls: answererClient.callCount,
         },
-      play: async () => {
+      step: async () => {
         if (!from)
           this.emit({
             type: "start",
@@ -623,7 +914,7 @@ export class GameRun {
             answerer: config.answererAuto ? AUTO_MODEL : config.answerer,
             ...(config.sourceGame ? { sourceGame: config.sourceGame } : {}),
           });
-        const result = await play({
+        const out = await playStep({
           id: config.id,
           target,
           guesser: {
@@ -647,6 +938,7 @@ export class GameRun {
                 };
               }
             } catch (e) {
+              if (e instanceof SubrequestBudgetError) throw e;
               console.error("question win check failed", { game: config.id, error: (e as Error).message });
             }
             return null;
@@ -664,27 +956,31 @@ export class GameRun {
           revealCategory: config.revealCategory,
           onEvent: (e) => this.emit(e),
           usage: () => ({ guesser: gf.current.usage, answerer: af.current.usage, judge: judge.usage }),
-          pauseOn: (e) => pauseReason(e, signal.aborted) !== null,
+          now,
+          pauseOn: (e) => pauseReason(e, signal.aborted) !== null || e instanceof SubrequestBudgetError,
           from: from?.play,
           onCheckpoint: (p) => {
-            checkpoint = { play: p, guesser: gf.current.snapshot(), answerer: af.current.snapshot(), judge: structuredClone(judge.usage), ...models() };
+            checkpoint = buildCheckpoint(p);
           },
         });
+        if (!out.done) return out;
         // The result names the models that finished the game.
-        return { ...result, guesser: gf.model, answerer: af.model };
+        return { ...out, result: { ...out.result, guesser: gf.model, answerer: af.model } };
       },
     };
   }
 
-  private abandoned(config: GameConfig, reason: string, saved?: Omit<Paused, "at" | "problem">): GameResult {
-    const events = saved?.play.events ?? this.events.filter((e): e is GameEvent => e.type === "question" || e.type === "guess" || e.type === "nudge");
-    const now = new Date().toISOString();
+  private abandoned(config: GameConfig, reason: string, saved?: Checkpoint, now = Date.now): GameResult {
+    const streamEvents = this.events.filter((e): e is GameEvent => e.type === "question" || e.type === "guess" || e.type === "nudge");
+    const savedEvents = saved?.play.events ?? [];
+    const events = streamEvents.length >= savedEvents.length ? streamEvents : savedEvents;
+    const startedAt = saved ? new Date(saved.play.startedAt).toISOString() : new Date(now()).toISOString();
     return {
       id: config.id,
       target: { id: config.title, title: config.title, category: config.category, revid: config.revid },
-      guesser: config.guesser,
+      guesser: saved?.guesserModel ?? config.guesser,
       ...(config.guesserAuto ? { guesserAuto: true } : {}),
-      answerer: config.answerer,
+      answerer: saved?.answererModel ?? config.answerer,
       ...(config.answererAuto ? { answererAuto: true } : {}),
       revealCategory: config.revealCategory,
       outcome: "error",
@@ -693,7 +989,7 @@ export class GameRun {
       events,
       usage: saved ? { guesser: saved.guesser.usage, answerer: saved.answerer.usage, judge: saved.judge } : { guesser: emptyUsage(), answerer: emptyUsage(), judge: emptyUsage() },
       durationMs: 0,
-      startedAt: saved ? new Date(saved.play.startedAt).toISOString() : now,
+      startedAt,
       ...(config.sourceGame ? { sourceGame: config.sourceGame } : {}),
     };
   }
@@ -750,6 +1046,7 @@ export class GameRun {
       const answererModel = state.answererModel ?? config.answerer;
       const answerer = new LlmAnswerer(answererClient, answererModel, target, config.article, true, turnTimeout(), {
         effort: answererEffortFor(answererModel),
+        maxBashRounds: MAX_BASH_ROUNDS,
       });
       if (state.answerer) answerer.restore(state.answerer);
       // Each model handed the turn gets its own timeout, so one that hung can be replaced.
@@ -764,6 +1061,7 @@ export class GameRun {
         spawn: (model, old) =>
           new LlmAnswerer(answererClient, model, target, config.article, true, turnTimeout(), {
             effort: answererEffortFor(model),
+            maxBashRounds: MAX_BASH_ROUNDS,
           }).carryOver(
             old,
             state.events.flatMap((e) => (e.type === "guess" && !e.correct ? [e.guess] : [])),
@@ -834,8 +1132,7 @@ export class GameRun {
         return { ok: true, event: liveEvent, result };
       }
 
-      await Promise.all(this.writes);
-      this.writes = [];
+      await this.flushWrites();
       return { ok: true, event: liveEvent };
     } catch (e) {
       if (e instanceof FailoverExhaustedError) {
@@ -966,7 +1263,8 @@ export class GameRun {
   async debugSnapshot(now = Date.now): Promise<DebugGame | null> {
     const config = await this.store.get<GameConfig>("config");
     if (!config) return null;
-    const status = (await this.store.get<RunnerStatus>("status")) ?? (config.mode === "human" ? "human" : "pending");
+    const rawStatus = (await this.store.get<StoredStatus>("status")) ?? (config.mode === "human" ? "human" : "pending");
+    const status: RunnerStatus = rawStatus === "stepping" ? "running" : rawStatus;
     await this.load();
 
     const totalCost = (u: GameResult["usage"]) =>
@@ -1031,23 +1329,32 @@ export class GameRun {
       };
     }
 
+    const step = await this.store.get<StepState>("step");
     const paused = await this.store.get<Paused>("paused");
     const storedStartedAt = await this.store.get<number>("startedAt");
     const final = status === "done" ? await this.result() : undefined;
-    const liveSession = status === "running" ? this.activeSession : null;
+    const liveSession = rawStatus === "running" ? this.activeSession : null;
+    const saved: Checkpoint | undefined =
+      rawStatus === "stepping"
+        ? step
+        : rawStatus === "paused" || rawStatus === "resuming"
+          ? paused
+          : rawStatus === "running"
+            ? fresherCheckpoint(paused, step)
+            : undefined;
 
-    const startedAtMs = liveSession?.startedAt ?? paused?.play.startedAt ?? storedStartedAt ?? now();
+    const startedAtMs = liveSession?.startedAt ?? saved?.play.startedAt ?? storedStartedAt ?? now();
     const startedAt = final?.startedAt ?? new Date(startedAtMs).toISOString();
     const streamMoves = this.events.filter((e): e is GameEvent => e.type === "question" || e.type === "guess" || e.type === "nudge");
-    const pausedMoves = paused?.play.events ?? [];
-    const events = final?.events ?? (streamMoves.length >= pausedMoves.length ? streamMoves : pausedMoves);
+    const savedMoves = saved?.play.events ?? [];
+    const events = final?.events ?? (streamMoves.length >= savedMoves.length ? streamMoves : savedMoves);
     const activeModels = liveSession?.currentModels();
-    const guesser = final?.guesser ?? activeModels?.guesser ?? paused?.guesserModel ?? config.guesser;
-    const answerer = final?.answerer ?? activeModels?.answerer ?? paused?.answererModel ?? config.answerer;
+    const guesser = final?.guesser ?? activeModels?.guesser ?? saved?.guesserModel ?? config.guesser;
+    const answerer = final?.answerer ?? activeModels?.answerer ?? saved?.answererModel ?? config.answerer;
     const usage: GameResult["usage"] = final?.usage ??
       liveSession?.usage() ??
-      (paused
-        ? { guesser: paused.guesser.usage, answerer: paused.answerer.usage, judge: paused.judge }
+      (saved
+        ? { guesser: saved.guesser.usage, answerer: saved.answerer.usage, judge: saved.judge }
         : { guesser: emptyUsage(), answerer: emptyUsage(), judge: emptyUsage() });
     const turnsUsed = final?.turnsUsed ?? events.filter((e) => e.type !== "nudge").length;
     const reason = final?.reason ?? (status === "paused" || status === "resuming" ? paused?.problem : undefined);
@@ -1073,8 +1380,8 @@ export class GameRun {
     let rawTranscript: Transcript | null = null;
     if (liveSession) {
       rawTranscript = liveSession.transcript();
-    } else if (paused && streamMoves.length <= pausedMoves.length) {
-      rawTranscript = savedTranscript(config, paused);
+    } else if (saved && streamMoves.length <= savedMoves.length) {
+      rawTranscript = savedTranscript(config, saved);
     } else if (status === "pending") {
       rawTranscript = {
         guesser: [],

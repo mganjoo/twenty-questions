@@ -7,7 +7,7 @@ import { type GameResult, emptyUsage } from "../src/engine/types";
 import { gameRow } from "../src/server/archive";
 import type { StreamEvent } from "../src/server/events";
 import { type GameConfig, GameRun } from "../src/server/runner";
-import { MemoryStore, reply, toolCall } from "./helpers";
+import { MemoryStore, driveRun, reply, toolCall } from "./helpers";
 
 const jev: JevClient = {
   async decide(_s, questions) {
@@ -55,7 +55,7 @@ async function play(chat: ChatClient, extra: { recapTimeoutMs?: number; callsPer
   const saved: GameResult[] = [];
   const run = new GameRun(new MemoryStore(), { save: async (_c, r) => void saved.push(r) });
   await run.init(config);
-  await run.run(() => ({ chat, jev, callsPerSide: 45, recap: true, ...extra }));
+  await driveRun(run, () => ({ chat, jev, callsPerSide: 45, recap: true, ...extra }));
   const text = await (await run.stream(-1))!.text();
   const events = text
     .split("\n\n")
@@ -135,7 +135,8 @@ describe("guesser recap", () => {
     const store = new MemoryStore();
     const run = new GameRun(store);
     await run.init(config);
-    await run.run(() => ({ chat: new Client(won()), jev, callsPerSide: 45 }));
+    const chat = new Client(won());
+    await driveRun(run, () => ({ chat, jev, callsPerSide: 45 }));
     // As if the object died between the result and the recap.
     const key = [...store.data.keys()].filter((k) => k.startsWith("e:")).sort().at(-1)!;
     store.data.set(key, { ...(store.data.get(key) as object), recap: "pending" });

@@ -89,8 +89,11 @@ export class CapsStore extends DurableObject<Env> {
   }
 }
 
+const MAX_ALARM_RETRIES = 5;
+
 export class GameRunner extends DurableObject<Env> {
   private readonly game: GameRun;
+  private alarmErrors = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -99,6 +102,7 @@ export class GameRunner extends DurableObject<Env> {
       get: (k) => s.get(k),
       put: (k, v) => s.put(k, v),
       list: (prefix) => s.list({ prefix }),
+      delete: (k) => s.delete(k).then(() => {}),
     };
     const version = env.VERSION.tag || env.VERSION.id || "dev";
     this.game = new GameRun(store, new D1Archive(env.DB, version), version);
@@ -135,8 +139,23 @@ export class GameRunner extends DurableObject<Env> {
       if (human.again !== undefined) await this.ctx.storage.setAlarm(human.again);
       return;
     }
-    const again = await this.game.run((config) => depsFor(this.depsEnv(), config));
-    if (again !== undefined) await this.ctx.storage.setAlarm(again);
+    try {
+      // Each AI alarm advances one step and returns `now()` for the next step
+      // (fresh subrequest budget), `at + PAUSE_MS` when paused, or `undefined` when done.
+      const again = await this.game.run((config) => depsFor(this.depsEnv(), config));
+      this.alarmErrors = 0;
+      if (again !== undefined) await this.ctx.storage.setAlarm(again);
+    } catch (e) {
+      console.error("game alarm error", (e as Error).message);
+      if (this.alarmErrors < MAX_ALARM_RETRIES) {
+        this.alarmErrors++;
+        try {
+          await this.ctx.storage.setAlarm(Date.now() + 2_000 * this.alarmErrors);
+          return;
+        } catch {}
+      }
+      throw e;
+    }
   }
 
   access(playToken?: string) {

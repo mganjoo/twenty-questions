@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { play } from "../src/engine/game";
+import { play, playStep, type PlayState } from "../src/engine/game";
 import type { Guesser, GuesserAction } from "../src/engine/guesser";
 import { AnswerFormatError, type Answerer, type AnswerResult } from "../src/engine/answerer";
 import type { Judge, Verdict } from "../src/engine/judge";
@@ -207,5 +207,73 @@ describe("play", () => {
     });
     expect(checkFailed.outcome).toBe("error");
     expect(checkFailed.forfeitBy).toBeUndefined();
+  });
+
+  it("playStep advances one half-turn per call and matches play() on wins and 20-turn losses", async () => {
+    let t = 1_700_000_000_000;
+    const now = () => (t += 100);
+    const guesser = new FakeGuesser([q("Person?"), g("Marco Polo"), g("Ibn Battuta")]);
+    const answerer = new FakeAnswerer(["yes"]);
+    const j = judge((x) => x === "Ibn Battuta");
+
+    let from: PlayState | undefined;
+    let steps = 0;
+    let result;
+    for (;;) {
+      const out = await playStep({
+        id: "g-step",
+        target,
+        guesser,
+        answerer,
+        judge: j,
+        guesserModel: "a/guesser",
+        answererModel: "a/answerer",
+        revealCategory: true,
+        now,
+        from,
+      });
+      steps++;
+      if (out.done) {
+        result = out.result;
+        break;
+      }
+      from = out.state;
+    }
+
+    // 3 turns = 6 half-turn steps (G1, A1, G2, J2, G3, J3).
+    expect(steps).toBe(6);
+    expect(result).toMatchObject({ outcome: "won", turnsUsed: 3 });
+    expect(result.events.map((e) => e.type)).toEqual(["question", "guess", "guess"]);
+    expect(answerer.wrongGuesses).toEqual(["Marco Polo"]);
+    expect(result.startedAt).toBe(new Date(1_700_000_000_100).toISOString());
+    expect(result.durationMs).toBeGreaterThan(0);
+
+    // 20-turn loss takes exactly 40 half-turn steps.
+    let lossFrom: PlayState | undefined;
+    let lossSteps = 0;
+    let lossResult;
+    const lossGuesser = new FakeGuesser([]);
+    const lossAnswerer = new FakeAnswerer();
+    for (;;) {
+      const out = await playStep({
+        id: "g-loss-step",
+        target,
+        guesser: lossGuesser,
+        answerer: lossAnswerer,
+        judge: j,
+        guesserModel: "a/guesser",
+        answererModel: "a/answerer",
+        revealCategory: true,
+        from: lossFrom,
+      });
+      lossSteps++;
+      if (out.done) {
+        lossResult = out.result;
+        break;
+      }
+      lossFrom = out.state;
+    }
+    expect(lossSteps).toBe(40);
+    expect(lossResult).toMatchObject({ outcome: "lost", turnsUsed: 20 });
   });
 });

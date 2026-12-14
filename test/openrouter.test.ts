@@ -191,10 +191,15 @@ describe("a live game's patience", () => {
     expect(p.waits).toHaveLength(5);
   });
 
-  it("honours Retry-After, capped at 30 s", async () => {
-    const p = patient([new Response("", { status: 429, headers: { "Retry-After": "7" } }), new Response("", { status: 503, headers: { "Retry-After": "300" } }), ok(completion)]);
+  it("honours Retry-After, capped at 30 s, and floors Retry-After: 0 at backoff", async () => {
+    const p = patient([
+      new Response("", { status: 429, headers: { "Retry-After": "0" } }),
+      new Response("", { status: 429, headers: { "Retry-After": "7" } }),
+      new Response("", { status: 503, headers: { "Retry-After": "300" } }),
+      ok(completion),
+    ]);
     await p.c.chat({ ...req, tier: "standard" });
-    expect(p.waits).toEqual([7000, 30000]);
+    expect(p.waits).toEqual([2000, 7000, 30000]);
     expect(retryAfterMs("Wed, 21 Oct 2026 07:28:10 GMT", Date.parse("Wed, 21 Oct 2026 07:28:00 GMT"))).toBe(10_000);
     expect(retryAfterMs("soon", 0)).toBeNull();
     expect(retryAfterMs(null, 0)).toBeNull();

@@ -1,5 +1,5 @@
 import { AnthropicClient } from "../engine/anthropic";
-import type { ChatClient } from "../engine/chat";
+import { type ChatClient, SubrequestBudgetError } from "../engine/chat";
 import { GoogleClient } from "../engine/google";
 import { TypeSafeJev } from "../engine/jev";
 import { FREE_ROUTES, type Provider } from "../engine/models";
@@ -37,15 +37,31 @@ export const jevFor = (env: { JEV_API_KEY: string; DEV_UPSTREAM?: string }, fetc
   return new TypeSafeJev(env.JEV_API_KEY, fetchFn, dev ? `${dev}/jev` : undefined);
 };
 
+// Cloudflare Workers Free allows 50 external subrequests per invocation.
+// Capping external fetches per alarm invocation at 40 leaves room for D1/DO
+// bindings and lets the runner yield cleanly instead of tripping model outages.
+export const MAX_STEP_FETCHES = 40;
+
+export function budgetedFetch(inner: typeof fetch, limit = MAX_STEP_FETCHES): typeof fetch {
+  let count = 0;
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (++count > limit) throw new SubrequestBudgetError(limit);
+    return inner(input, init);
+  }) as typeof fetch;
+}
+
 // Builds the model clients and budget tracker for a game using the site's keys
 // (routed via FREE_ROUTES and charged to the daily per-model budgets).
 export function depsFor(
   env: WorkerDepsEnv,
   config: GameConfig,
-  opts: { routes?: RouteTable; fetch?: typeof fetch } = {},
+  opts: { routes?: RouteTable; fetch?: typeof fetch; maxFetches?: number } = {},
 ): RunDeps {
   const dev = devUpstream(env);
   const isHuman = config.mode === "human";
+  const rawFetch = opts.fetch ?? globalThis.fetch.bind(globalThis);
+  const maxFetches = opts.maxFetches ?? MAX_STEP_FETCHES;
+  const fetchFn = Number.isFinite(maxFetches) ? budgetedFetch(rawFetch, maxFetches) : rawFetch;
 
   const clients: Partial<Record<Provider, ChatClient>> = {};
   if (env.OPENROUTER_API_KEY) {
@@ -55,7 +71,7 @@ export function depsFor(
       headers: { "X-Title": "Twenty Questions" },
       // Ride out a provider blip; past this the game pauses with a Retry.
       patienceMs: 120_000,
-      fetch: opts.fetch,
+      fetch: fetchFn,
     });
   }
   if (env.OPENAI_API_KEY) {
@@ -63,7 +79,7 @@ export function depsFor(
       apiKey: env.OPENAI_API_KEY,
       baseUrl: dev ? `${dev}/openai` : undefined,
       patienceMs: 120_000,
-      fetch: opts.fetch,
+      fetch: fetchFn,
     });
   }
   if (env.ANTHROPIC_API_KEY) {
@@ -71,7 +87,7 @@ export function depsFor(
       apiKey: env.ANTHROPIC_API_KEY,
       baseUrl: dev ? `${dev}/anthropic` : undefined,
       patienceMs: 120_000,
-      fetch: opts.fetch,
+      fetch: fetchFn,
     });
   }
   if (env.GEMINI_API_KEY) {
@@ -79,7 +95,7 @@ export function depsFor(
       apiKey: env.GEMINI_API_KEY,
       baseUrl: dev ? `${dev}/google` : undefined,
       patienceMs: 120_000,
-      fetch: opts.fetch,
+      fetch: fetchFn,
     });
   }
   const chat = new RoutingChatClient(opts.routes ?? FREE_ROUTES, clients);
@@ -96,5 +112,5 @@ export function depsFor(
       }
     });
   const fallback = { guesser: routable(DEFAULT_LIMITS.guesserTiers), answerer: routable(DEFAULT_LIMITS.answererTiers) };
-  return { chat, jev: jevFor(env, opts.fetch), budget, callsPerSide: DEFAULT_LIMITS.callsPerGame, recap: !isHuman, fallback };
+  return { chat, jev: jevFor(env, fetchFn), budget, callsPerSide: DEFAULT_LIMITS.callsPerGame, recap: !isHuman, fallback };
 }

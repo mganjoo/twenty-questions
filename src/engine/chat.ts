@@ -105,6 +105,19 @@ export interface ChatClient {
 export class ModelError extends Error {}
 export class InfraError extends Error {}
 
+// Thrown when a single Worker/DO invocation approaches Cloudflare's external
+// subrequest limit. Clients rethrow immediately without retrying, and failover
+// ignores it so healthy models never trip the circuit breaker.
+export class SubrequestBudgetError extends InfraError {
+  constructor(limit?: number) {
+    super(limit !== undefined ? `step fetch budget (${limit}) reached` : "subrequest limit reached");
+  }
+}
+
+export function isSubrequestLimitError(e: unknown): boolean {
+  return e instanceof SubrequestBudgetError || (e instanceof Error && /too many subrequests/i.test(e.message));
+}
+
 // The API key stopped working: revoked or expired (401), or out of credit (402, or
 // provider 400/403/429 billing/credit/usage-limit errors).
 // A game on a player's key pauses on this instead of ending.
@@ -283,7 +296,7 @@ export async function runWithRetries<T>(
     if (patience === undefined) return attempts.length > retries ? null : wait ? Math.min(MAX_WAIT_MS, 1000 * 2 ** attempts.length) : 0;
     if (!wait) return 0;
     const backoff = Math.round((BACKOFF_MS[attempts.length - 1] ?? MAX_WAIT_MS) * (0.8 + 0.4 * random()));
-    const ms = Math.min(MAX_WAIT_MS, retryAfter ?? backoff);
+    const ms = Math.min(MAX_WAIT_MS, retryAfter !== null && retryAfter > 0 ? retryAfter : backoff);
     const left = deadline - now();
     return left < 1000 ? null : Math.min(ms, left);
   };

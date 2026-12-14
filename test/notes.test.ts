@@ -6,7 +6,7 @@ import { type GameResult, emptyUsage } from "../src/engine/types";
 import { gameRow } from "../src/server/archive";
 import type { StreamEvent } from "../src/server/events";
 import { type GameConfig, GameRun } from "../src/server/runner";
-import { MemoryStore, reply, toolCall } from "./helpers";
+import { MemoryStore, driveRun, reply, toolCall } from "./helpers";
 
 const jev: JevClient = {
   async decide(_s, questions) {
@@ -64,7 +64,7 @@ describe("AI site games without note summarizer", () => {
 
     const run = new GameRun(new MemoryStore());
     await run.init(config);
-    await run.run(() => ({ chat, jev, callsPerSide: 45 }));
+    await driveRun(run, () => ({ chat, jev, callsPerSide: 45 }));
 
     const text = await (await run.stream(-1))!.text();
     const events = text

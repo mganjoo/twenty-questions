@@ -2,7 +2,22 @@ import { DatabaseSync } from "node:sqlite";
 import type { ChatClient, ChatRequest, ChatResponse, ToolCall } from "../src/engine/openrouter";
 import { emptyUsage } from "../src/engine/types";
 import type { GameRow, SqlDb, SqlStatement } from "../src/server/archive";
-import type { RunnerStore } from "../src/server/runner";
+import type { GameConfig, GameRun, RunDeps, RunnerStore } from "../src/server/runner";
+
+// Simulates Durable Object alarm scheduling: invokes `run.run()` repeatedly
+// while it requests an immediate follow-up alarm (`again <= now()`), stopping
+// when the game finishes (`undefined`) or schedules a future alarm (e.g. pause).
+export async function driveRun(
+  run: GameRun,
+  depsFor: (config: GameConfig) => RunDeps,
+  now: () => number = Date.now,
+): Promise<number | undefined> {
+  for (let i = 0; i < 200; i++) {
+    const again = await run.run(depsFor, now);
+    if (again === undefined || again > now()) return again;
+  }
+  throw new Error("driveRun exceeded 200 steps");
+}
 
 let n = 0;
 export const toolCall = (name: string, args: Record<string, unknown>): ToolCall => ({
@@ -39,6 +54,9 @@ export class MemoryStore implements RunnerStore {
   async list<T>(prefix: string) {
     const keys = [...this.data.keys()].filter((k) => k.startsWith(prefix)).sort();
     return new Map(keys.map((k) => [k, structuredClone(this.data.get(k)) as T]));
+  }
+  async delete(k: string) {
+    this.data.delete(k);
   }
 }
 

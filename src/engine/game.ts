@@ -43,7 +43,11 @@ export interface PlayState {
   startedAt: number;
 }
 
-export async function play(o: PlayOptions): Promise<GameResult> {
+export type PlayStepResult =
+  | { done: true; result: GameResult; state: PlayState }
+  | { done: false; state: PlayState };
+
+async function runLoop(o: PlayOptions, maxSteps: number): Promise<PlayStepResult> {
   const maxTurns = o.maxTurns ?? MAX_TURNS;
   if (!Number.isInteger(maxTurns) || maxTurns < 1) {
     throw new Error(`maxTurns must be a positive integer, got ${maxTurns}`);
@@ -64,15 +68,28 @@ export async function play(o: PlayOptions): Promise<GameResult> {
   let forfeitBy: Side | undefined;
   let reason: string | undefined;
   let side: Side | "judge" = "guesser";
-  const checkpoint = () => o.onCheckpoint?.(structuredClone({ turn, input, action, events, startedAt: started }));
+  const snapshot = (): PlayState => structuredClone({ turn, input, action, events, startedAt: started });
+  const checkpoint = () => o.onCheckpoint?.(snapshot());
+  let steps = 0;
 
   try {
     while (action || turn < maxTurns) {
+      if (steps >= maxSteps) {
+        const state = snapshot();
+        o.onCheckpoint?.(state);
+        return { done: false, state };
+      }
       if (!action) {
         side = "guesser";
         checkpoint();
         action = await o.guesser.next(input, emit);
         turn++;
+        steps++;
+        if (steps >= maxSteps) {
+          const state = snapshot();
+          o.onCheckpoint?.(state);
+          return { done: false, state };
+        }
       }
       checkpoint();
       if (action.kind === "question") {
@@ -89,6 +106,7 @@ export async function play(o: PlayOptions): Promise<GameResult> {
               ...(win.probability !== undefined ? { probability: win.probability } : {}),
               guesserReasoning: action.reasoning,
             });
+            action = undefined;
             outcome = "won";
             break;
           }
@@ -102,6 +120,7 @@ export async function play(o: PlayOptions): Promise<GameResult> {
         const v = await o.judge.judge(action.text);
         emit({ type: "guess", turn, guess: action.text, ...v, guesserReasoning: action.reasoning });
         if (v.correct) {
+          action = undefined;
           outcome = "won";
           break;
         }
@@ -109,6 +128,7 @@ export async function play(o: PlayOptions): Promise<GameResult> {
         input = "No, that's not it." + remainingNote(turn, maxTurns);
       }
       action = undefined;
+      steps++;
     }
   } catch (e) {
     if (o.pauseOn?.(e)) throw e;
@@ -123,7 +143,7 @@ export async function play(o: PlayOptions): Promise<GameResult> {
   }
 
   const u = o.usage?.() ?? {};
-  return {
+  const result: GameResult = {
     id: o.id,
     target: { id: o.target.id, title: o.target.title, category: o.target.category, revid: o.target.revid },
     guesser: o.guesserModel,
@@ -137,7 +157,21 @@ export async function play(o: PlayOptions): Promise<GameResult> {
     turnsUsed: turn,
     events,
     usage: { guesser: u.guesser ?? emptyUsage(), answerer: u.answerer ?? emptyUsage(), judge: u.judge ?? emptyUsage() },
-    durationMs: now() - started,
+    durationMs: Math.max(0, now() - started),
     startedAt: new Date(started).toISOString(),
   };
+  return { done: true, result, state: snapshot() };
+}
+
+// Advances the game by one half-turn (either one guesser move or one
+// answerer/judge response) and returns either the finished result or the
+// checkpoint state to resume from in a later invocation.
+export async function playStep(o: PlayOptions): Promise<PlayStepResult> {
+  return runLoop(o, 1);
+}
+
+export async function play(o: PlayOptions): Promise<GameResult> {
+  const r = await runLoop(o, Infinity);
+  if (!r.done) throw new Error("unreachable: unbounded play did not finish");
+  return r.result;
 }

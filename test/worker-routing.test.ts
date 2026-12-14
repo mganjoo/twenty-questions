@@ -1,11 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { RoutingChatClient } from "../src/engine/router";
 import { gameCost } from "../src/engine/scoring";
 import { Caps } from "../src/relay/caps";
 import { type WorkerDepsEnv, depsFor } from "../src/server/deps";
 import { type GameConfig, GameRun, hashPlayToken } from "../src/server/runner";
 import { FakeUpstream } from "./fake-upstream";
-import { MemoryStore } from "./helpers";
+import { MemoryStore, driveRun } from "./helpers";
 
 const baseConfig: GameConfig = {
   id: "g-route",
@@ -52,7 +52,7 @@ describe("Worker depsFor routing", () => {
 
     const run = new GameRun(new MemoryStore());
     await run.init(config);
-    await run.run(() => deps);
+    await driveRun(run, () => deps);
 
     const result = (await run.result())!;
     expect(result).toMatchObject({ outcome: "won", turnsUsed: 4 });
@@ -93,7 +93,7 @@ describe("Worker depsFor routing", () => {
     });
     const run = new GameRun(new MemoryStore());
     await run.init(config);
-    await run.run(() => deps);
+    await driveRun(run, () => deps);
 
     const result = (await run.result())!;
     expect(result).toMatchObject({ outcome: "won", turnsUsed: 4 });
@@ -119,7 +119,7 @@ describe("Worker depsFor routing", () => {
     });
     const run = new GameRun(new MemoryStore());
     await run.init(baseConfig);
-    await run.run(() => deps);
+    await driveRun(run, () => deps);
 
     const result = (await run.result())!;
     expect(result).toMatchObject({ outcome: "won", turnsUsed: 4 });
@@ -172,7 +172,7 @@ describe("Worker depsFor routing", () => {
 
     const run = new GameRun(new MemoryStore());
     await run.init(baseConfig);
-    await run.run(() => deps);
+    await driveRun(run, () => deps);
     expect(await run.result()).toMatchObject({ outcome: "won", turnsUsed: 4 });
     expect(fake.chatKeys.length).toBeGreaterThan(0);
     expect(fake.chatKeys.every((k) => k === "site-or-key")).toBe(true);
@@ -229,5 +229,81 @@ describe("Worker depsFor routing", () => {
       guesser: ["anthropic/claude-opus-5.5", "anthropic/claude-haiku-5.5"],
       answerer: ["anthropic/claude-opus-5.5", "anthropic/claude-haiku-5.5"],
     });
+  });
+
+  it("keeps external fetch subrequests well under 50 per alarm across a full 20-turn routed game", async () => {
+    const fake = new FakeUpstream();
+    fake.questions = 20;
+    let fetchesThisAlarm = 0;
+    const countingFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      fetchesThisAlarm++;
+      return fake.fetch(input, init);
+    }) as typeof fetch;
+
+    const caps = new Caps();
+    const env = makeEnv(caps);
+    const makeDeps = () =>
+      depsFor(env, baseConfig, {
+        routes: { google: "google", "*": "openrouter" },
+        fetch: countingFetch,
+      });
+
+    const run = new GameRun(new MemoryStore());
+    await run.init(baseConfig);
+    const perAlarm: number[] = [];
+    for (;;) {
+      fetchesThisAlarm = 0;
+      const again = await run.run(makeDeps);
+      perAlarm.push(fetchesThisAlarm);
+      if (again === undefined) break;
+    }
+
+    const result = (await run.result())!;
+    expect(result).toMatchObject({ outcome: "lost", turnsUsed: 20 });
+    expect(perAlarm).toHaveLength(41); // 20 guesser + 20 answerer + 1 recap/archive
+    expect(Math.max(...perAlarm)).toBeLessThanOrEqual(2);
+    // Total external fetches across the full game exceed 50 (proving stepping was necessary).
+    expect(perAlarm.reduce((a, b) => a + b, 0)).toBeGreaterThan(50);
+  });
+
+  it("caps external fetches per alarm via budgetedFetch without tripping model circuit breakers", async () => {
+    const fake = new FakeUpstream();
+    fake.questions = 1;
+
+    const caps = new Caps();
+    const env = makeEnv(caps);
+    const cfg: GameConfig = { ...baseConfig, id: "g-budget", guesserAuto: true, answererAuto: true };
+    const run = new GameRun(new MemoryStore());
+    await run.init(cfg);
+
+    let t = 1_700_000_000_000;
+    const now = () => t;
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      // Alarm 1 (Guesser Turn 1): 1 fetch <= maxFetches(1) -> yields normally at `t`.
+      const a1 = await run.run(() => depsFor(env, cfg, { fetch: fake.fetch, maxFetches: 1 }), now);
+      expect(a1).toBe(t);
+
+      // Alarm 2 (Answerer Turn 1): Jev uses fetch 1, then Answerer hits maxFetches(1) -> SubrequestBudgetError
+      // yields cleanly to `t + 1_000` without tripping either model's circuit breaker.
+      const a2 = await run.run(() => depsFor(env, cfg, { fetch: fake.fetch, maxFetches: 1 }), now);
+      expect(a2).toBe(t + 1_000);
+      expect(caps.modelUsable(cfg.guesser)).toBe(true);
+      expect(caps.modelUsable(cfg.answerer)).toBe(true);
+
+      // Subsequent alarms with default 40-fetch budget finish the game cleanly.
+      t = a2!;
+      for (let i = 0; i < 20; i++) {
+        const again = await run.run(() => depsFor(env, cfg, { fetch: fake.fetch }), now);
+        if (again === undefined) break;
+        t = again;
+      }
+    } finally {
+      errors.mockRestore();
+    }
+
+    expect(await run.result()).toMatchObject({ outcome: "won", turnsUsed: 2 });
+    expect(caps.modelUsable(cfg.guesser)).toBe(true);
+    expect(caps.modelUsable(cfg.answerer)).toBe(true);
   });
 });

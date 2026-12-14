@@ -4,7 +4,7 @@ import { OpenRouterClient } from "../src/engine/openrouter";
 import type { StreamEvent } from "../src/server/events";
 import { type GameConfig, GameRun, PAUSE_MS, type RunDeps } from "../src/server/runner";
 import { FakeUpstream } from "./fake-upstream";
-import { MemoryStore } from "./helpers";
+import { MemoryStore, driveRun } from "./helpers";
 
 const config: GameConfig = {
   id: "g1",
@@ -89,7 +89,7 @@ describe("a model that stays unavailable", () => {
     const t0 = Date.now();
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      expect(await run.run(o.deps, () => t0)).toBe(t0 + PAUSE_MS);
+      expect(await driveRun(run, o.deps, () => t0)).toBe(t0 + PAUSE_MS);
       expect(await store.get("status")).toBe("paused");
       const es = await eventsUntilPaused(run);
       expect(moves(es)).toEqual(["Q1:Is it question 1?", "paused:model_unavailable@2"]);
@@ -111,7 +111,7 @@ describe("a model that stays unavailable", () => {
 
     o.up();
     expect(await run.resume()).toBe("ok");
-    await run.run(o.deps);
+    await driveRun(run, o.deps);
     expect(await run.result()).toMatchObject({ outcome: "won", turnsUsed: 4 });
     expect(moves(await events(run))).toEqual(["Q1:Is it question 1?", "paused:model_unavailable@2", "resumed", "Q2:Is it question 2?", "Q3:Is it question 3?", "G4:Paris"]);
   });
@@ -122,9 +122,9 @@ describe("a model that stays unavailable", () => {
     const t0 = Date.now();
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      await run.run(o.deps, () => t0);
+      await driveRun(run, o.deps, () => t0);
       expect(await run.resume(() => t0 + 1000)).toBe("ok");
-      expect(await run.run(o.deps, () => t0 + 1000)).toBe(t0 + PAUSE_MS);
+      expect(await driveRun(run, o.deps, () => t0 + 1000)).toBe(t0 + PAUSE_MS);
       expect(await store.get("status")).toBe("paused");
       expect(moves(await eventsUntilPaused(run, 2))).toEqual(["paused:model_unavailable@1", "resumed", "paused:model_unavailable@1"]);
     } finally {
@@ -138,13 +138,13 @@ describe("a model that stays unavailable", () => {
     const t0 = Date.now();
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      await run.run(o.deps, () => t0);
+      await driveRun(run, o.deps, () => t0);
     } finally {
       errors.mockRestore();
     }
-    expect(await run.run(o.deps, () => t0 + PAUSE_MS - 1)).toBe(t0 + PAUSE_MS);
+    expect(await driveRun(run, o.deps, () => t0 + PAUSE_MS - 1)).toBe(t0 + PAUSE_MS);
     expect(await run.result()).toBeUndefined();
-    expect(await run.run(o.deps, () => t0 + PAUSE_MS)).toBeUndefined();
+    expect(await driveRun(run, o.deps, () => t0 + PAUSE_MS)).toBeUndefined();
     expect(await run.result()).toMatchObject({ outcome: "error", reason: "paused too long" });
     expect(await run.resume()).toBe("not_paused");
 
@@ -152,7 +152,7 @@ describe("a model that stays unavailable", () => {
     const { run: run2 } = await newGame();
     const errors2 = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      await run2.run(o2.deps, () => t0);
+      await driveRun(run2, o2.deps, () => t0);
     } finally {
       errors2.mockRestore();
     }
@@ -169,7 +169,7 @@ describe("a model that stays unavailable", () => {
         : fake.fetch(input, init)) as typeof globalThis.fetch;
     const { run, store } = await newGame();
     expect(
-      await run.run(() => ({
+      await driveRun(run, () => ({
         chat: new OpenRouterClient({ apiKey: "site-key", baseUrl: "http://fake/openrouter", fetch, retries: 0 }),
         jev: new TypeSafeJev("jev", fetch, "http://fake/jev"),
         callsPerSide: 45,
@@ -185,7 +185,7 @@ describe("a model that stays unavailable", () => {
     const fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
       String(input).includes("/chat/") && ++calls === 1 ? new Response("busy", { status: 503 }) : fake.fetch(input, init)) as typeof globalThis.fetch;
     const { run } = await newGame();
-    await run.run(() => ({
+    await driveRun(run, () => ({
       chat: liveClient("site-key", fetch),
       jev: new TypeSafeJev("jev", fetch, "http://fake/jev"),
       callsPerSide: 45,
@@ -201,7 +201,7 @@ describe("a model that stays unavailable", () => {
     const fetch = (async () => Response.json({ error: { message: "account user_42 email a@b.c" } }, { status: 400 })) as unknown as typeof globalThis.fetch;
     const { run } = await newGame();
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-    await run.run(() => ({
+    await driveRun(run, () => ({
       chat: liveClient("k", fetch),
       jev: new TypeSafeJev("jev", fake.fetch, "http://fake/jev"),
       callsPerSide: 45,
@@ -243,7 +243,7 @@ describe("a game that runs out of time", () => {
     const t0 = Date.now();
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      expect(await run.run(h.deps, () => t0)).toBe(t0 + PAUSE_MS);
+      expect(await driveRun(run, h.deps, () => t0)).toBe(t0 + PAUSE_MS);
       expect(JSON.stringify(errors.mock.calls)).toContain("game paused");
     } finally {
       errors.mockRestore();
@@ -255,7 +255,7 @@ describe("a game that runs out of time", () => {
     expect(await run.resume()).toBe("ok");
     // Takes longer than the first run's 50 ms clock, which a reused signal would trip.
     await new Promise((r) => setTimeout(r, 60));
-    await run.run(h.deps);
+    await driveRun(run, h.deps);
     expect(await run.result()).toMatchObject({ outcome: "won", turnsUsed: 4 });
     expect(moves(await events(run))).toEqual(["Q1:Is it question 1?", "paused:model_unavailable@2", "resumed", "Q2:Is it question 2?", "Q3:Is it question 3?", "G4:Paris"]);
   });

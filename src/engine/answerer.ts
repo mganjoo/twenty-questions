@@ -23,6 +23,9 @@ export class AnswerFormatError extends ModelError {}
 
 const MAX_OUTPUT_CHARS = 20_000;
 const COMMAND_TIMEOUT_MS = 10_000;
+// Cap bash tool rounds per answer turn so a looping answerer cannot burn the
+// Worker subrequest budget inside one alarm invocation.
+export const MAX_BASH_ROUNDS = 8;
 
 export function answererSystem(target: Pick<Target, "title" | "category">, articleLines: number): string {
   const cat = target.category ? `  (category: ${target.category})` : "";
@@ -76,6 +79,8 @@ export interface AnswererSnapshot {
 export interface LlmAnswererOptions {
   effort?: ReasoningEffort;
   tier?: ChatRequest["tier"];
+  // Optional per-turn cap on bash tool rounds (set by live Worker games; omitted by benchmarks).
+  maxBashRounds?: number;
 }
 
 export class LlmAnswerer implements Answerer {
@@ -86,6 +91,7 @@ export class LlmAnswerer implements Answerer {
   readonly system: string;
   readonly effort?: ReasoningEffort;
   readonly tier?: ChatRequest["tier"];
+  readonly maxBashRounds?: number;
   private readonly lines: string[];
   private bash: Bash;
   private seenOutputs = "";
@@ -102,6 +108,7 @@ export class LlmAnswerer implements Answerer {
   ) {
     this.effort = options?.effort;
     this.tier = options?.tier;
+    this.maxBashRounds = options?.maxBashRounds;
     this.lines = article.split("\n");
     this.system = answererSystem(target, this.lines.length);
     this.bash = this.freshBash();
@@ -148,7 +155,7 @@ export class LlmAnswerer implements Answerer {
     }
   }
 
-  private async reply(commands: Command[]): Promise<string> {
+  private async reply(commands: Command[], bashBudget: { used: number; warned: boolean }): Promise<string> {
     for (;;) {
       const res = await this.client.chat(
         {
@@ -164,6 +171,21 @@ export class LlmAnswerer implements Answerer {
       this.messages.push(res.message);
       const calls = res.message.tool_calls ?? [];
       if (!calls.length) return (res.message.content ?? "").trim();
+      if (this.maxBashRounds !== undefined && bashBudget.used >= this.maxBashRounds) {
+        for (const call of calls) {
+          this.messages.push({
+            role: "tool",
+            tool_call_id: call.id,
+            content: "[error] bash tool limit reached for this turn; answer the question now",
+          });
+        }
+        if (bashBudget.warned) {
+          throw new AnswerFormatError(`exceeded ${this.maxBashRounds} bash rounds in one turn`);
+        }
+        bashBudget.warned = true;
+        continue;
+      }
+      bashBudget.used++;
       for (const call of calls) {
         let command = "";
         try {
@@ -196,8 +218,9 @@ export class LlmAnswerer implements Answerer {
   private async answerTurn(): Promise<AnswerResult> {
     const commands: Command[] = [];
     const attempts: string[] = [];
+    const bashBudget = { used: 0, warned: false };
     for (let i = 0; i < MAX_ANSWER_TRIES; i++) {
-      const text = await this.reply(commands);
+      const text = await this.reply(commands, bashBudget);
       attempts.push(text);
       const { answer, reason } = parseReply(text);
       if (answer) {

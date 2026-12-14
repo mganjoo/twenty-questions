@@ -7,7 +7,7 @@ import { Caps } from "../src/relay/caps";
 import { D1Archive } from "../src/server/archive";
 import { reportSnapshot } from "../src/server/feedback";
 import { type GameConfig, GameRun } from "../src/server/runner";
-import { LocalD1, MemoryStore, ScriptedClient, reply, toolCall } from "./helpers";
+import { LocalD1, MemoryStore, ScriptedClient, driveRun, reply, toolCall } from "./helpers";
 
 const jev: JevClient = {
   async decide(_s, questions) {
@@ -37,7 +37,8 @@ async function play(script: ConstructorParameters<typeof ScriptedClient>[0], opt
   const db = opts.db ?? new LocalD1();
   const run = new GameRun(new MemoryStore(), new D1Archive(db, "abc1234"));
   await run.init(opts.c ?? config);
-  await run.run(() => ({ chat: new ScriptedClient(script), jev, callsPerSide: opts.calls ?? 45 }));
+  const chat = new ScriptedClient(script);
+  await driveRun(run, () => ({ chat, jev, callsPerSide: opts.calls ?? 45 }));
   return { db, run };
 }
 
@@ -445,7 +446,8 @@ describe("reports", () => {
     const down = () => {
       throw new UnavailableError([{ status: 503, body: "busy" }] as never);
     };
-    await run.run(() => ({ chat: new ScriptedClient([ask("Is it in Europe?"), yes(), ask("Is it tall?"), down]), jev, callsPerSide: 45 }));
+    const chat = new ScriptedClient([ask("Is it in Europe?"), yes(), ask("Is it tall?"), down]);
+    await driveRun(run, () => ({ chat, jev, callsPerSide: 45 }));
     const { post, rows, archive } = setup(run, db);
     expect(await archive.reportSource(ID)).toBeNull();
     const res = await post({ gameId: ID, turn: 1, text: "  It is in Europe, but the reason is off.  " });

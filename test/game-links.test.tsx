@@ -10,7 +10,7 @@ import type { GameView, StartEvent, StreamEvent } from "../src/server/events";
 import { GameRun, type GameConfig } from "../src/server/runner";
 import { EndCard } from "../web/src/convo";
 import { coachingView, comparedAiLabel, emptyWatch, finishedWatch, isComparableHumanResult, recapView, sourceGameScoreLine, watchReducer } from "../web/src/lib/watch";
-import { LocalD1, MemoryStore, ScriptedClient, reply, toolCall } from "./helpers";
+import { LocalD1, MemoryStore, ScriptedClient, driveRun, reply, toolCall } from "./helpers";
 
 const HUMAN_ID = "11111111-1111-4111-8111-111111111111";
 const AI_ID_1 = "22222222-2222-4222-8222-222222222222";
@@ -449,8 +449,9 @@ describe("GameRun sourceGame propagation", () => {
       sourceGame,
     };
     await run.init(cfg);
-    await run.run(() => ({
-      chat: new ScriptedClient([reply(null, [toolCall("make_guess", { guess: "Eiffel Tower" })])]),
+    const chat = new ScriptedClient([reply(null, [toolCall("make_guess", { guess: "Eiffel Tower" })])]);
+    await driveRun(run, () => ({
+      chat,
       jev: throwingJev,
       callsPerSide: 20,
     }));

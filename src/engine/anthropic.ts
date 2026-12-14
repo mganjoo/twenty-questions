@@ -8,9 +8,11 @@ import {
   ModelError,
   type RetryInfo,
   type RetryOptions,
+  SubrequestBudgetError,
   type ToolCall,
   buildCallTelemetry,
   classifyKeyProblem,
+  isSubrequestLimitError,
   retryAfterMs,
   runWithRetries,
   withPatience,
@@ -216,6 +218,7 @@ export class AnthropicClient implements ChatClient {
           });
           text = await res.text();
         } catch (e) {
+          if (isSubrequestLimitError(e)) throw e instanceof SubrequestBudgetError ? e : new SubrequestBudgetError();
           if (signal?.aborted) throw e;
           return { ok: false, status: "network", body: (e as Error).message };
         }
