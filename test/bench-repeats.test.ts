@@ -8,9 +8,12 @@ import {
   scorePairs,
   selectSplits,
 } from "../src/bench/repeats";
+import { runRepeatsCommand } from "../src/bench/cli";
 import { ANSWERER } from "../src/bench/config";
+import type { runJobs } from "../src/bench/runner";
 import type { BenchStore, StoredTarget } from "../src/bench/store";
 import type { ReasoningEffort } from "../src/engine/chat";
+import type { TypeSafeJev } from "../src/engine/jev";
 import { emptyUsage, type GameResult } from "../src/engine/types";
 
 const A = "lab/alpha@high";
@@ -142,9 +145,9 @@ describe("repeats command", () => {
       loadTargets: () => ["t-ab", "t-c", "t-same"].map((id) => target(id)),
     }) as unknown as BenchStore;
 
-  it("prints a plan with budget and warnings, numbering past earlier repeats", () => {
+  it("prints a plan with budget and warnings, leaving out repeats already played", () => {
     const lines: string[] = [];
-    const args = parseRepeatsArgs(["--arms", ARMS.join(","), "--repeats", "1", "--dry-run"]);
+    const args = parseRepeatsArgs(["--arms", ARMS.join(","), "--repeats", "2", "--dry-run"]);
     expect(args.into).toBe("full-1-repeats");
     runRepeats(args, {
       store: store({ "full-1": source, "full-1-repeats": [game(A, "t-ab", "won", 2)] }),
@@ -166,6 +169,42 @@ describe("repeats command", () => {
       log: (l) => lines.push(l),
     });
     expect(lines.join("\n")).toContain("1 pairs on 1 targets");
+  });
+
+  it("--play runs exactly the missing planned jobs into --into with the budget", async () => {
+    const calls: Parameters<typeof runJobs>[0][] = [];
+    const runs = {
+      "full-1": source,
+      "full-1-repeats": [game(A, "t-ab", "won", 2), game(B, "t-ab", "error", 2)],
+    };
+    const args = parseRepeatsArgs(["--arms", `${A},${C}`, "--repeats", "2", "--play", "--budget", "7"]);
+    await runRepeatsCommand(args, {
+      store: store(runs),
+      commitsSince: () => [],
+      log: () => {},
+      env: { OPENROUTER_API_KEY: "or-key" },
+      factories: { openrouter: () => ({ chat: () => Promise.reject(new Error("no calls expected")) }) },
+      jev: {} as TypeSafeJev,
+      runJobs: async (o) => {
+        calls.push(o);
+        return { spent: 0, results: [], stoppedForBudget: false };
+      },
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ run: "full-1-repeats", budget: 7, concurrency: 4 });
+    expect(calls[0]!.jobs.map((j) => [j.target.id, j.guesser, j.effort, j.trial])).toEqual([
+      // A splits from C only on t-c; A's t-ab was won by both.
+      ["t-c", "lab/alpha", "high", 2],
+      ["t-c", "lab/gamma", "medium", 2],
+      ["t-c", "lab/alpha", "high", 3],
+      ["t-c", "lab/gamma", "medium", 3],
+    ]);
+  });
+
+  it("rejects --play without a usable budget, or with --score", () => {
+    expect(() => parseRepeatsArgs(["--play"])).toThrow(/--budget/);
+    expect(() => parseRepeatsArgs(["--play", "--budget", "lots"])).toThrow(/positive/);
+    expect(() => parseRepeatsArgs(["--play", "--budget", "5", "--score"])).toThrow(/score/);
   });
 
   it("rejects bad arguments", () => {

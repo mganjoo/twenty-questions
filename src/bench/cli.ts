@@ -33,7 +33,7 @@ import {
   pairedEffortReport,
 } from "./compare";
 import { parseImportArgs, runImport } from "./import";
-import { parseRepeatsArgs, runRepeats } from "./repeats";
+import { parseRepeatsArgs, runRepeats, toJobs } from "./repeats";
 import { type Job, pendingJobs, runJobs } from "./runner";
 import {
   type BenchScopeOpts,
@@ -215,6 +215,8 @@ export async function runBench(
     maxTurns?: number;
     dryRun?: boolean;
     baseline?: string;
+    // Exactly these games, in place of targets × guessers × trials.
+    jobs?: Job[];
   },
   deps: {
     loadTargets?: typeof loadTargets;
@@ -241,9 +243,11 @@ export async function runBench(
   const listed = args.targets ? args.targets.split(",").map((id) => all.find((t) => t.id === id) ?? fail(`unknown target ${id}`)) : all;
   const targets = args.stratify !== undefined ? stratify(listed, args.stratify) : listed;
   if (args.stratify !== undefined) for (const line of describeSample(targets)) log(line);
-  const guesserSpecs = (args.guessers ? args.guessers.split(",") : [...GUESSERS]).map(parseBenchGuesserSpec);
-  const jobs: Job[] = [];
-  for (let trial = 1; trial <= args.trials; trial++)
+  const guesserSpecs: ReturnType<typeof parseBenchGuesserSpec>[] = args.jobs
+    ? args.jobs.map((j) => ({ model: j.guesser }))
+    : (args.guessers ? args.guessers.split(",") : [...GUESSERS]).map(parseBenchGuesserSpec);
+  const jobs: Job[] = [...(args.jobs ?? [])];
+  for (let trial = 1; !args.jobs && trial <= args.trials; trial++)
     for (const target of targets)
       for (const g of guesserSpecs)
         jobs.push({
@@ -328,6 +332,24 @@ export async function runBench(
       : "";
   log(`\nspent $${r.spent.toFixed(2)} on ${r.results.length} games${stopNote}`);
   return r;
+}
+
+export async function runRepeatsCommand(
+  args: ReturnType<typeof parseRepeatsArgs>,
+  deps: Parameters<typeof runBench>[1] & Parameters<typeof runRepeats>[1] = {},
+): Promise<RunBenchResult | undefined> {
+  const log = deps.log ?? console.log;
+  const store = deps.store ?? resolveBenchStore({ suite: args.suite, targetsFile: args.targetsFile });
+  const planned = runRepeats(args, { ...deps, store });
+  if (!args.play) return;
+  const jobs = toJobs(planned, store.loadTargets());
+  if (jobs.length < planned.length) log(`skipping ${planned.length - jobs.length} games on targets no longer in the list`);
+  if (!jobs.length) {
+    log("nothing to play");
+    return;
+  }
+  const { into: run, budget, concurrency, route, suite, targetsFile } = args;
+  return runBench({ run, jobs, budget: budget!, concurrency, route, suite, targetsFile, trials: 0 }, { ...deps, store });
 }
 
 function fail(msg: string): never {
@@ -476,7 +498,8 @@ async function main(argv = process.argv.slice(2)) {
     return;
   }
   if (argv[0] === "repeats") {
-    runRepeats(parseRepeatsArgs(argv.slice(1)));
+    const r = await runRepeatsCommand(parseRepeatsArgs(argv.slice(1)));
+    if (r?.keyError) process.exitCode = 1;
     return;
   }
   if (argv[0] === "upload") {
@@ -541,7 +564,7 @@ async function main(argv = process.argv.slice(2)) {
       break;
     default:
       console.log(
-        "usage: bench import --suite name --input path | snapshot [--suite name --targets-file path --classify --force] | run [--budget N | --dry-run] [--suite name --targets-file path --run name --baseline run --guessers a,b --targets x,y --trials 2 --route spec --answerer model --stratify n --max-turns N --no-reveal-category] | aggregate [--suite name --run name] | accuracy [--suite name --run name] | compare (--base run --alt run [--alt-suite name] | --paired --run name [--baseline run --arms a,b]) [--suite name] | adversarial ... | answerer ... | repeats [--run name --into name --arms a,b --repeats 3 --score] | upload ...",
+        "usage: bench import --suite name --input path | snapshot [--suite name --targets-file path --classify --force] | run [--budget N | --dry-run] [--suite name --targets-file path --run name --baseline run --guessers a,b --targets x,y --trials 2 --route spec --answerer model --stratify n --max-turns N --no-reveal-category] | aggregate [--suite name --run name] | accuracy [--suite name --run name] | compare (--base run --alt run [--alt-suite name] | --paired --run name [--baseline run --arms a,b]) [--suite name] | adversarial ... | answerer ... | repeats [--run name --into name --arms a,b --repeats 3 --score | --play --budget N --concurrency N --route spec] | upload ...",
       );
   }
 }

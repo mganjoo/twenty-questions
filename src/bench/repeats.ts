@@ -4,10 +4,11 @@ import { MAX_TURNS } from "../engine/rules";
 import { formatGuesserKey, gameCost, parseGuesserSpec } from "../engine/scoring";
 import type { GameResult } from "../engine/types";
 import { ANSWERER, ROOT } from "./config";
+import type { Job } from "./runner";
 import { type BenchStore, type StoredTarget, resolveBenchStore } from "./store";
 
 // Plans (and later scores) repeat trials on targets where the arms' original games
-// disagreed. Read-only: it never plays a game or writes a file, and it prints
+// disagreed. Read-only: playing the plan (--play) is left to cli.ts. It prints
 // target ids, so its output belongs in a terminal and nowhere in git.
 
 export const DEFAULT_ARMS = ["google/gemini-4-neon@high", "openai/gpt-6.2-sol@high", "openai/gpt-6.2-astra@medium"];
@@ -104,6 +105,16 @@ export function estimateBudget(jobs: PlannedJob[], history: GameResult[], arms: 
     const games = jobs.filter((j) => j.arm === arm).length;
     const perGame = sample.length ? mean(sample.map(gameCost)) : null;
     return { arm, games, perGame, total: perGame === null ? null : perGame * games };
+  });
+}
+
+export function toJobs(planned: PlannedJob[], targets: StoredTarget[]): Job[] {
+  const byId = new Map(targets.map((t) => [t.id, t]));
+  return planned.flatMap(({ arm, targetId, trial }) => {
+    const target = byId.get(targetId);
+    if (!target) return [];
+    const { model, effort } = parseGuesserSpec(arm);
+    return [{ target, guesser: model, ...(effort !== undefined ? { effort } : {}), trial }];
   });
 }
 
@@ -228,8 +239,12 @@ export function parseRepeatsArgs(argv: string[]) {
       arms: { type: "string" },
       repeats: { type: "string", default: "3" },
       score: { type: "boolean", default: false },
-      // Planning is all this command does; accepted so the intent can be spelled out.
+      // Planning is the default; accepted so the intent can be spelled out.
       "dry-run": { type: "boolean", default: false },
+      play: { type: "boolean", default: false },
+      budget: { type: "string" },
+      concurrency: { type: "string", default: "4" },
+      route: { type: "string" },
       suite: { type: "string" },
       "targets-file": { type: "string" },
     },
@@ -244,7 +259,28 @@ export function parseRepeatsArgs(argv: string[]) {
   const run = values.run!;
   const into = values.into ?? `${run}-repeats`;
   if (into === run) throw new Error("--into must differ from --run, or the repeats would count on the leaderboard");
-  return { run, into, arms: [...new Set(arms)], repeats, score: values.score!, suite: values.suite, targetsFile: values["targets-file"] };
+  const play = values.play!;
+  if (play && values.score) throw new Error("--play and --score are separate steps");
+  if (play && values["dry-run"]) throw new Error("--play and --dry-run contradict each other");
+  if (play && values.budget === undefined) throw new Error("--play needs --budget");
+  // A NaN budget would never be reached.
+  const budget = values.budget === undefined ? undefined : Number(values.budget);
+  if (budget !== undefined && !(budget > 0)) throw new Error(`--budget needs a positive number, got ${values.budget}`);
+  const concurrency = Number(values.concurrency);
+  if (!Number.isInteger(concurrency) || concurrency < 1) throw new Error(`--concurrency needs a positive integer, got ${values.concurrency}`);
+  return {
+    run,
+    into,
+    arms: [...new Set(arms)],
+    repeats,
+    score: values.score!,
+    play,
+    budget,
+    concurrency,
+    route: values.route,
+    suite: values.suite,
+    targetsFile: values["targets-file"],
+  };
 }
 
 function gitCommitsSince(iso: string): string[] {
@@ -255,21 +291,27 @@ function gitCommitsSince(iso: string): string[] {
 export function runRepeats(
   args: ReturnType<typeof parseRepeatsArgs>,
   deps: { store?: BenchStore; commitsSince?: (iso: string) => string[]; log?: (msg: string) => void } = {},
-): void {
+): PlannedJob[] {
   const log = deps.log ?? console.log;
   const store = deps.store ?? resolveBenchStore({ suite: args.suite, targetsFile: args.targetsFile });
   const repeated = store.loadResults(args.into);
   if (args.score) {
     for (const line of formatScores(scorePairs(repeated, args.arms))) log(line);
-    return;
+    return [];
   }
   const source = store.loadResults(args.run);
   if (!source.length) throw new Error(`no results in run "${args.run}"`);
   const splits = selectSplits(source, args.arms);
-  const jobs = planJobs(splits, args.arms, [...source, ...repeated], args.repeats);
+  // Numbered from the source run alone, so a rerun plans the same trials and only
+  // the ones without a result in --into are left. Errored games are replayed.
+  const done = new Set(repeated.filter((g) => g.outcome !== "error").map((g) => `${armOf(g)}|${g.target.id}|${trialOf(g)}`));
+  const planned = planJobs(splits, args.arms, source, args.repeats);
+  const jobs = planned.filter((j) => !done.has(`${j.arm}|${j.targetId}|${j.trial}`));
   const ids = new Set(splits.map((s) => s.targetId));
   const originals = [...originalGames(source, args.arms)].filter(([id]) => ids.has(id)).flatMap(([, games]) => [...games.values()]);
-  log(`dry run: from ${args.run}, new games would go in ${args.into}; answerer ${ANSWERER}`);
+  log(`${args.play ? "playing" : "dry run"}: from ${args.run}, new games go in ${args.into}; answerer ${ANSWERER}`);
+  if (planned.length > jobs.length) log(`${planned.length - jobs.length} planned games already in ${args.into}`);
   for (const line of formatPlan(splits, jobs, estimateBudget(jobs, source, args.arms), args.arms)) log(line);
   for (const w of driftWarnings(originals, store.loadTargets(), deps.commitsSince ?? gitCommitsSince)) log(`warning: ${w}`);
+  return jobs;
 }

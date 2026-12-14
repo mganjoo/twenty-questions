@@ -80,12 +80,13 @@ pnpm bench aggregate --run pilot         # leaderboard + public replays into web
 pnpm bench accuracy --run pilot          # Jev grades a sample of the answerer's replies
 pnpm bench adversarial --run s3-place --category place --budget 1
 pnpm bench repeats                        # dry-run plan: repeat trials where configs split (free)
+pnpm bench repeats --play --budget 3      # play that plan
 pnpm bench upload --run full-1           # upload private/results/<season>/full-1 into D1 (bench_games) for /debug Bench
 ```
 
 `run` skips games that already have a result, so rerunning after a crash or a budget stop picks up where it left off. It stops starting new games once `--budget` dollars are spent (direct-provider calls count their nominal USD list cost toward `--budget`).
 
-`repeats` finds targets where its arms (`--arms`, `model@effort`) split between a win and a loss in `--run` (default `full-1`), and prints the unused trial numbers for `--repeats` more games each, a cost estimate from past games, and warnings if the answerer, rules, articles or prompt code have changed since. It plays nothing. Repeats belong in a separate run (`--into`, default `<run>-repeats`) so they stay off the leaderboard; `--score` compares the arms on the games in that run.
+`repeats` finds targets where its arms (`--arms`, `model@effort`) split between a win and a loss in `--run` (default `full-1`), and prints the trial numbers still to play for `--repeats` extra games each, a cost estimate from past games, and warnings if the answerer, rules, articles or prompt code have changed since. It plays nothing unless given `--play --budget N` (also takes `--concurrency` and `--route`); rerunning after a crash or budget stop plays only what's missing. Repeats belong in a separate run (`--into`, default `<run>-repeats`) so they stay off the leaderboard; `--score` compares the arms on the games in that run.
 
 `upload` bulk-loads a run's JSON transcripts (and target tiers) into the D1 `bench_games` table with idempotent `INSERT OR REPLACE` batches via `cf d1 raw`, served behind Cloudflare Access in `/debug` (**Bench** tab, `/debug/bench`, backed by `/api/debug/bench/*`) and never written to `web/public/data/` or exposed on public routes. It reads `private/results/<season>/<run>` and uploads to remote `twenty-questions-games` by default; pass `--local` to target `pnpm dev`'s local D1, `--public` to read `results/` instead of `private/results/`, and `--season` to override the active season (`pnpm bench upload --local --public --season season-1 --run pilot`).
 
