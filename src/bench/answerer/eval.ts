@@ -1,5 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { ARTICLES_DIR as EVALS_ARTICLES_DIR, buildAnswererSnapshot } from "../../../evals/lib";
 import { LlmAnswerer } from "../../engine/answerer";
 import type { ChatClient, ReasoningEffort } from "../../engine/chat";
@@ -34,7 +34,27 @@ export function resolveArticlePath(
     articleSource === "evals"
       ? (opts.evalsArticlesDir ?? EVALS_ARTICLES_DIR)
       : (opts.privateArticlesDir ?? paths.articles(true));
-  return join(dir, article);
+  const primary = join(dir, article);
+  if (articleSource !== "private" || existsSync(primary)) {
+    return primary;
+  }
+  // Fall back to archived season snapshots (e.g. private/season-3/articles/<article>)
+  // when a target was rotated out of the active season's private/articles directory.
+  const parentDir = dirname(dir);
+  if (existsSync(parentDir)) {
+    const seasonDirs = readdirSync(parentDir)
+      .map((name) => {
+        const m = /^season-(\d+)$/.exec(name);
+        return m ? { name, num: Number(m[1]) } : null;
+      })
+      .filter((entry): entry is { name: string; num: number } => entry !== null)
+      .sort((a, b) => b.num - a.num);
+    for (const s of seasonDirs) {
+      const candidate = join(parentDir, s.name, "articles", article);
+      if (existsSync(candidate)) return candidate;
+    }
+  }
+  return primary;
 }
 
 export function loadCaseArticle(

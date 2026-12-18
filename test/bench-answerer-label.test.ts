@@ -226,6 +226,19 @@ describe("article loading and Turn-N LlmAnswerer evaluation", () => {
         { privateArticlesDir: privateDir, evalsArticlesDir: evalsDir },
       ),
     ).toThrow(/missing article "missing.md"/);
+
+    // Falls back to archived season-*/articles directories (newest season first) when rotated out of active articles.
+    const s2Dir = join(dir, "season-2", "articles");
+    const s3Dir = join(dir, "season-3", "articles");
+    mkdirSync(s2Dir, { recursive: true });
+    mkdirSync(s3Dir, { recursive: true });
+    writeFileSync(join(s2Dir, "rotated.md"), "# Rotated\nSeason 2 copy.\n");
+    writeFileSync(join(s3Dir, "rotated.md"), "# Rotated\nSeason 3 copy.\n");
+    const archivedText = loadCaseArticle(
+      { id: "c5", article: "rotated.md", articleSource: "private" },
+      { privateArticlesDir: privateDir, evalsArticlesDir: evalsDir },
+    );
+    expect(archivedText).toContain("Season 3 copy");
   });
 
   it("restores Turn-N history without private reasoning and tracks bash commands and citedUnseen", async () => {
