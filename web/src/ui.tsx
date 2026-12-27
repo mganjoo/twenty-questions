@@ -303,11 +303,18 @@ export function Topbar({
 }
 
 export const GITHUB_REPO_URL = "https://github.com/mganjoo/twenty-questions";
+export const BLOG_POST_URL = "https://ganjoo.xyz/writings/20-questions-bench";
 
 export function SiteFooter() {
   return (
     <footer className="site-footer">
       Built by Milind Ganjoo
+      <span className="site-footer-sep" aria-hidden="true">
+        ·
+      </span>
+      <a className="site-footer-link" href={BLOG_POST_URL} target="_blank" rel="noopener noreferrer">
+        Blog post
+      </a>
       <span className="site-footer-sep" aria-hidden="true">
         ·
       </span>
