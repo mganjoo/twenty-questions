@@ -40,6 +40,39 @@ describe("watchReducer", () => {
     const fullRes = watchReducer(s, { type: "result", result: { outcome: "forfeit", reason: "gave up", turnsUsed: 1, guesser: "human", events: [fullQ] } as unknown as GameResult });
     expect(fullRes.events).toEqual([fullQ]);
   });
+
+  it("tracks mid-game model handoff events live, across reload replay, and on reconnect without duplicating turns", () => {
+    const start: StreamEvent = {
+      type: "start",
+      id: "fo",
+      title: "Eiffel Tower",
+      category: "place",
+      revealCategory: true,
+      guesser: "google/gemini-4-hydrogen",
+      answerer: "anthropic/claude-opus-5.5",
+    };
+    const handoff: StreamEvent = { type: "model", side: "answerer", model: "google/gemini-4-hydrogen" };
+    const guesserHandoff: StreamEvent = { type: "model", side: "guesser", model: "anthropic/claude-opus-5.5" };
+
+    // Live progression: start -> q1 -> answerer handoff -> guesser handoff
+    let s = [start, q(1), handoff, guesserHandoff].reduce(watchReducer, emptyWatch());
+    expect(s.events).toHaveLength(1);
+    expect(s.models).toEqual({ answerer: "google/gemini-4-hydrogen", guesser: "anthropic/claude-opus-5.5" });
+    expect(
+      watchLabels({
+        guesser: s.result?.guesser ?? s.models.guesser ?? s.start?.guesser,
+        answerer: s.result?.answerer ?? s.models.answerer ?? s.start?.answerer,
+      }),
+    ).toEqual({
+      guesser: { role: "Guesser", label: "Claude Opus 5.5" },
+      answerer: { role: "Answerer", label: "Gemini 4 Hydrogen" },
+      recapHeading: "Claude Opus 5.5 looks back",
+    });
+
+    // Reconnect replays start before model: active models stay at the handed-off ones without regressing.
+    s = watchReducer(s, start);
+    expect(s.models).toEqual({ answerer: "google/gemini-4-hydrogen", guesser: "anthropic/claude-opus-5.5" });
+  });
 });
 
 describe("endLabel", () => {
@@ -280,7 +313,7 @@ describe("a finished game opened from its link", () => {
     expect(headStatus(liveTurns(s, true), s.result)).toEqual({ kind: "won", turns: 3 });
   });
 
-  it("masks finished human and AI Auto games as 'auto' while keeping concrete models for non-Auto games", () => {
+  it("keeps concrete model ids on finishedWatch for both Auto and non-Auto finished games", () => {
     const base = {
       id: "h1",
       target: { id: "t", title: "Paris", category: "place" as const, revid: 1 },
@@ -293,7 +326,8 @@ describe("a finished game opened from its link", () => {
     } as GameResult;
 
     const autoState = finishedWatch({ ...base, answererAuto: true });
-    expect(autoState.start?.answerer).toBe("auto");
+    expect(autoState.start?.guesser).toBe("human");
+    expect(autoState.start?.answerer).toBe("anthropic/claude-haiku-5.5");
     expect(autoState.result?.answerer).toBe("anthropic/claude-haiku-5.5");
     expect(autoState.result?.answererAuto).toBe(true);
 
@@ -304,118 +338,85 @@ describe("a finished game opened from its link", () => {
       ...base,
       id: "a1",
       guesser: "google/gemini-4-hydrogen",
-      answerer: "anthropic/claude-haiku-5.5",
+      answerer: "anthropic/claude-opus-5.5",
       guesserAuto: true,
       answererAuto: true,
     });
-    expect(aiAuto.start?.guesser).toBe("auto");
-    expect(aiAuto.start?.answerer).toBe("auto");
+    expect(aiAuto.start?.guesser).toBe("google/gemini-4-hydrogen");
+    expect(aiAuto.start?.answerer).toBe("anthropic/claude-opus-5.5");
     expect(aiAuto.result?.guesser).toBe("google/gemini-4-hydrogen");
-    expect(aiAuto.result?.answerer).toBe("anthropic/claude-haiku-5.5");
+    expect(aiAuto.result?.answerer).toBe("anthropic/claude-opus-5.5");
   });
 });
 
 describe("watchLabels", () => {
-  it("hides model names and Auto in Me mode when auto or hideModels is set", () => {
-    expect(watchLabels({ guesser: "human", answerer: "auto", isHuman: true })).toEqual({
-      guesser: { label: "You" },
-      answerer: { label: "AI" },
-      recapHeading: "Guesser looks back",
-    });
-    expect(watchLabels({ guesser: "human", answerer: "anthropic/claude-haiku-5.5", isHuman: true, answererAuto: true })).toEqual({
-      guesser: { label: "You" },
-      answerer: { label: "AI" },
-      recapHeading: "Guesser looks back",
-    });
-    expect(watchLabels({ guesser: "human", answerer: "anthropic/claude-haiku-5.5", isHuman: true, hideModels: true })).toEqual({
-      guesser: { label: "You" },
-      answerer: { label: "AI" },
-      recapHeading: "Guesser looks back",
-    });
-    // Loading state before start event arrives when hideModels is true:
-    expect(watchLabels({ isHuman: true, hideModels: true })).toEqual({
-      guesser: { label: "You" },
-      answerer: { label: "AI" },
-      recapHeading: "Guesser looks back",
-    });
-  });
-
-  it("hides model names and Auto in AI mode when auto or hideModels is set", () => {
-    expect(watchLabels({ guesser: "auto", answerer: "auto" })).toEqual({
-      guesser: { label: "Guesser" },
-      answerer: { label: "Answerer" },
-      recapHeading: "Guesser looks back",
-    });
+  it("shows real model names for concrete ids in AI and Me modes, even when auto flags are set", () => {
     expect(
       watchLabels({
         guesser: "google/gemini-4-hydrogen",
-        answerer: "anthropic/claude-haiku-5.5",
+        answerer: "anthropic/claude-opus-5.5",
         guesserAuto: true,
         answererAuto: true,
       }),
     ).toEqual({
-      guesser: { label: "Guesser" },
-      answerer: { label: "Answerer" },
-      recapHeading: "Guesser looks back",
-    });
-    expect(
-      watchLabels({
-        guesser: "google/gemini-4-hydrogen",
-        answerer: "anthropic/claude-haiku-5.5",
-        hideModels: true,
-      }),
-    ).toEqual({
-      guesser: { label: "Guesser" },
-      answerer: { label: "Answerer" },
-      recapHeading: "Guesser looks back",
-    });
-  });
-
-  it("preserves concrete model labels when not masked (benchmark replays)", () => {
-    expect(
-      watchLabels({
-        guesser: "google/gemini-4-hydrogen",
-        answerer: "anthropic/claude-haiku-5.5",
-        hideModels: false,
-      }),
-    ).toEqual({
       guesser: { role: "Guesser", label: "Gemini 4 Hydrogen" },
-      answerer: { role: "Answerer", label: "Claude Haiku 5.5" },
+      answerer: { role: "Answerer", label: "Claude Opus 5.5" },
       recapHeading: "Gemini 4 Hydrogen looks back",
     });
     expect(
       watchLabels({
         guesser: "human",
-        answerer: "anthropic/claude-haiku-5.5",
+        answerer: "anthropic/claude-opus-5.5",
         isHuman: true,
-        hideModels: false,
+        answererAuto: true,
       }),
     ).toEqual({
       guesser: { role: "Guesser", label: "You" },
+      answerer: { role: "Answerer", label: "Claude Opus 5.5" },
+      recapHeading: "Guesser looks back",
+    });
+    expect(
+      watchLabels({
+        guesser: "google/gemini-4-hydrogen",
+        answerer: "anthropic/claude-haiku-5.5",
+      }),
+    ).toEqual({
+      guesser: { role: "Guesser", label: "Gemini 4 Hydrogen" },
       answerer: { role: "Answerer", label: "Claude Haiku 5.5" },
+      recapHeading: "Gemini 4 Hydrogen looks back",
+    });
+  });
+
+  it("reserves role lines with blank model labels while the start event loads (no wrong name or Auto flash)", () => {
+    expect(watchLabels({ isHuman: true })).toEqual({
+      guesser: { role: "Guesser", label: "You" },
+      answerer: { role: "Answerer", label: "\u00a0" },
+      recapHeading: "Guesser looks back",
+    });
+    expect(watchLabels({})).toEqual({
+      guesser: { role: "Guesser", label: "\u00a0" },
+      answerer: { role: "Answerer", label: "\u00a0" },
       recapHeading: "Guesser looks back",
     });
   });
 
-  it("handles mixed masked/concrete sides without ever showing Auto", () => {
-    expect(
-      watchLabels({
-        guesser: "google/gemini-4-hydrogen",
-        answerer: "auto",
-        hideModels: false,
-      }),
-    ).toEqual({
+  it("keeps fallback labels for legacy in-flight 'auto' start events without ever printing Auto", () => {
+    expect(watchLabels({ guesser: "human", answerer: "auto", isHuman: true })).toEqual({
+      guesser: { label: "You" },
+      answerer: { label: "AI" },
+      recapHeading: "Guesser looks back",
+    });
+    expect(watchLabels({ guesser: "auto", answerer: "auto" })).toEqual({
+      guesser: { label: "Guesser" },
+      answerer: { label: "Answerer" },
+      recapHeading: "Guesser looks back",
+    });
+    expect(watchLabels({ guesser: "google/gemini-4-hydrogen", answerer: "auto" })).toEqual({
       guesser: { role: "Guesser", label: "Gemini 4 Hydrogen" },
       answerer: { role: "Answerer", label: "AI" },
       recapHeading: "Gemini 4 Hydrogen looks back",
     });
-    expect(
-      watchLabels({
-        guesser: "auto",
-        answerer: "anthropic/claude-haiku-5.5",
-        hideModels: false,
-      }),
-    ).toEqual({
+    expect(watchLabels({ guesser: "auto", answerer: "anthropic/claude-haiku-5.5" })).toEqual({
       guesser: { role: "Guesser", label: "AI" },
       answerer: { role: "Answerer", label: "Claude Haiku 5.5" },
       recapHeading: "Guesser looks back",

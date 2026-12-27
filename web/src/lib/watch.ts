@@ -14,6 +14,8 @@ export interface Asked {
 
 export interface WatchState {
   start: StartEvent | null;
+  // Mid-game model switches from ModelEvent, overriding start models live and on reload.
+  models: { guesser?: string; answerer?: string };
   events: GameEvent[];
   thinking: ThinkingEvent["side"] | null;
   asked: Asked | null;
@@ -30,6 +32,7 @@ export interface WatchState {
 
 export const emptyWatch = (): WatchState => ({
   start: null,
+  models: {},
   events: [],
   thinking: null,
   asked: null,
@@ -48,6 +51,8 @@ export function watchReducer(s: WatchState, e: WatchAction): WatchState {
       return { ...s, thinking: null, asked: null, retrying: null };
     case "start":
       return { ...s, start: e };
+    case "model":
+      return { ...s, models: { ...s.models, [e.side]: e.model } };
     case "thinking":
       return {
         ...s,
@@ -294,8 +299,8 @@ export interface WatchLabels {
 
 /**
  * Header labels and EndCard recap heading for Watch and Replay.
- * For auto/masked games (`hideModels`), never show concrete model names or "Auto":
- * Me mode shows You / AI; AI mode shows Guesser / Answerer and "Guesser looks back".
+ * Concrete model ids always show their real names (even when `guesserAuto`/`answererAuto` is true).
+ * Legacy in-flight streams with `"auto"` keep fallback labels (You/AI or Guesser/Answerer) and never print "Auto".
  */
 export function watchLabels(opts: {
   guesser?: string;
@@ -303,11 +308,10 @@ export function watchLabels(opts: {
   isHuman?: boolean;
   guesserAuto?: boolean;
   answererAuto?: boolean;
-  hideModels?: boolean;
 }): WatchLabels {
   const isHuman = Boolean(opts.isHuman || opts.guesser === "human");
-  const guesserMasked = Boolean(opts.hideModels || opts.guesserAuto || opts.guesser === AUTO_MODEL);
-  const answererMasked = Boolean(opts.hideModels || opts.answererAuto || opts.answerer === AUTO_MODEL);
+  const guesserMasked = opts.guesser === AUTO_MODEL;
+  const answererMasked = opts.answerer === AUTO_MODEL;
 
   if (isHuman) {
     if (answererMasked) {
@@ -349,8 +353,8 @@ export function finishedWatch(r: GameResult): WatchState {
     title: r.target.title,
     category: r.target.category,
     revealCategory: r.revealCategory,
-    guesser: r.guesserAuto ? AUTO_MODEL : r.guesser,
-    answerer: r.answererAuto ? AUTO_MODEL : r.answerer,
+    guesser: r.guesser,
+    answerer: r.answerer,
     ...(r.guesser === "human" ? { mode: "human" as const } : {}),
     ...(r.sourceGame ? { sourceGame: r.sourceGame } : {}),
   };

@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useReducer, useRef, useState, type CSSProperties } from "react";
 import { fetchArticle, searchArticles, type SearchHit } from "../../../src/engine/wiki";
-import { AUTO_MODEL, classify, classifyHits, fetchStats, refreshFreeStatus, statsLine, useFreeStatus, type StatsPart } from "../lib/clients";
+import { classify, classifyHits, fetchStats, refreshFreeStatus, statsLine, useFreeStatus, type StatsPart } from "../lib/clients";
 import { EXHAUSTED_MESSAGE, freeGamesLabel, pickerState, roundsLeft, type FreeStatus, type PickerBeside } from "../lib/picker";
 import { coachingView, comparedAiLabel, emptyWatch, endLabel, fetchGame, finishedWatch, giveUpGame, isComparableHumanResult, liveTurns, recapView, resumeGame, sourceGameScoreLine, startComparisonGame, startGame, startHumanGame, submitHumanTurn, turnsShown, watchGame, watchLabels, watchReducer, type Asked } from "../lib/watch";
 import { Confetti, Link, Thinking, categoryColor, useLeaveGuard } from "../ui";
@@ -664,15 +664,10 @@ function Watch({ id, view }: { id: string; view: GameView }) {
   const canCompare = isHuman && isComparableHumanResult(s.result);
   const sourceScore = sourceGame ? sourceGameScoreLine(sourceGame) : null;
 
-  const watchGuesser = s.result?.guesserAuto ? AUTO_MODEL : s.start?.guesser;
-  const watchAnswerer = s.result?.answererAuto ? AUTO_MODEL : s.start?.answerer;
   const labels = watchLabels({
-    guesser: watchGuesser,
-    answerer: watchAnswerer,
+    guesser: s.result?.guesser ?? s.models.guesser ?? s.start?.guesser,
+    answerer: s.result?.answerer ?? s.models.answerer ?? s.start?.answerer,
     isHuman,
-    guesserAuto: s.result?.guesserAuto || s.start?.guesser === AUTO_MODEL,
-    answererAuto: s.result?.answererAuto || s.start?.answerer === AUTO_MODEL,
-    hideModels: true,
   });
   const againHref = isHuman || sourceGame ? "/" : "/?m=ai";
 

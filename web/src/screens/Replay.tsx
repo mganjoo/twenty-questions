@@ -50,8 +50,6 @@ export function Replay({ path }: { path: string }) {
     guesser: game.guesser,
     answerer: game.answerer,
     isHuman: game.guesser === "human",
-    guesserAuto: game.guesserAuto,
-    answererAuto: game.answererAuto,
   });
 
   return (

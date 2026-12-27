@@ -19,12 +19,19 @@ export interface StartEvent {
   title?: string;
   category: TargetCategory;
   revealCategory: boolean;
-  // "auto" during live auto games so the underlying model isn't revealed.
+  // Concrete model id, "human" for Me mode, or legacy "auto" on older in-flight streams.
   guesser: string;
-  // "auto" during live auto games so the underlying model isn't revealed.
+  // Concrete model id, or legacy "auto" on older in-flight streams.
   answerer: string;
   mode?: GameMode;
   sourceGame?: SourceGameSummary;
+}
+
+// An auto side switched to another model mid-game after a failure.
+export interface ModelEvent {
+  type: "model";
+  side: Side;
+  model: string;
 }
 
 // Sent when a side starts working on its move; the next question, guess or
@@ -79,7 +86,7 @@ export interface ResumedEvent {
   type: "resumed";
 }
 
-export type StreamEvent = StartEvent | ThinkingEvent | RetryingEvent | GameEvent | PausedEvent | ResumedEvent | ResultEvent | RecapEvent;
+export type StreamEvent = StartEvent | ModelEvent | ThinkingEvent | RetryingEvent | GameEvent | PausedEvent | ResumedEvent | ResultEvent | RecapEvent;
 
 // POST /api/games
 export type StartGameRequest =

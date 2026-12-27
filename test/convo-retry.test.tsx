@@ -124,60 +124,30 @@ describe("Turn verbatim vs AI guess formatting", () => {
   });
 });
 
-describe("WatchHeader & EndCard model masking", () => {
-  it("renders single-line You / AI in masked Me mode with zero Auto or role clutter", () => {
+describe("WatchHeader & EndCard model labels", () => {
+  it("renders Guesser / You and Answerer / real model in Me mode, even for auto games", () => {
     const labels = watchLabels({ guesser: "human", answerer: "anthropic/claude-haiku-5.5", isHuman: true, answererAuto: true });
     const html = renderToStaticMarkup(
       createElement(WatchHeader, { guesser: labels.guesser, answerer: labels.answerer, turns: [], result: null, secret: null }),
     );
-    expect(html).toContain('<div class="wh-model">You</div>');
-    expect(html).toContain('<div class="wh-model">AI</div>');
-    expect(html).not.toContain("wh-role");
+    expect(html).toContain('<div class="wh-role">Guesser</div><div class="wh-model">You</div>');
+    expect(html).toContain('<div class="wh-role">Answerer</div><div class="wh-model">Claude Haiku 5.5</div>');
     expect(html).not.toContain("Auto");
-    expect(html).not.toContain("Haiku");
   });
 
-  it("renders single-line Guesser / Answerer and 'Guesser looks back' in masked AI mode", () => {
+  it("renders role + real model names and '<Model> looks back' in AI mode, even for auto games", () => {
     const labels = watchLabels({
       guesser: "google/gemini-4-hydrogen",
-      answerer: "anthropic/claude-haiku-5.5",
+      answerer: "anthropic/claude-opus-5.5",
       guesserAuto: true,
       answererAuto: true,
     });
     const headHtml = renderToStaticMarkup(
       createElement(WatchHeader, { guesser: labels.guesser, answerer: labels.answerer, turns: [], result: null, secret: null }),
     );
-    expect(headHtml).toContain('<div class="wh-model">Guesser</div>');
-    expect(headHtml).toContain('<div class="wh-model">Answerer</div>');
-    expect(headHtml).not.toContain("wh-role");
-    expect(headHtml).not.toContain("Auto");
-    expect(headHtml).not.toContain("Gemini");
-    expect(headHtml).not.toContain("Haiku");
-
-    const endHtml = renderToStaticMarkup(
-      createElement(EndCard, {
-        win: true,
-        text: "Got it in 4",
-        title: "Eiffel Tower",
-        recap: { heading: labels.recapHeading, text: "Geography narrowed it down." },
-      }),
-    );
-    expect(endHtml).toContain("Guesser looks back");
-    expect(endHtml).not.toContain("Gemini");
-    expect(endHtml).not.toContain("Auto");
-  });
-
-  it("preserves role + concrete model names when unmasked (benchmark replay)", () => {
-    const labels = watchLabels({
-      guesser: "google/gemini-4-hydrogen",
-      answerer: "anthropic/claude-haiku-5.5",
-      hideModels: false,
-    });
-    const headHtml = renderToStaticMarkup(
-      createElement(WatchHeader, { guesser: labels.guesser, answerer: labels.answerer, turns: [], result: null, secret: null }),
-    );
     expect(headHtml).toContain('<div class="wh-role">Guesser</div><div class="wh-model">Gemini 4 Hydrogen</div>');
-    expect(headHtml).toContain('<div class="wh-role">Answerer</div><div class="wh-model">Claude Haiku 5.5</div>');
+    expect(headHtml).toContain('<div class="wh-role">Answerer</div><div class="wh-model">Claude Opus 5.5</div>');
+    expect(headHtml).not.toContain("Auto");
 
     const endHtml = renderToStaticMarkup(
       createElement(EndCard, {
@@ -188,6 +158,38 @@ describe("WatchHeader & EndCard model masking", () => {
       }),
     );
     expect(endHtml).toContain("Gemini 4 Hydrogen looks back");
+    expect(endHtml).not.toContain("Auto");
+  });
+
+  it("falls back to single-line labels without Auto for legacy in-flight 'auto' start events", () => {
+    const meLabels = watchLabels({ guesser: "human", answerer: "auto", isHuman: true });
+    const meHtml = renderToStaticMarkup(
+      createElement(WatchHeader, { guesser: meLabels.guesser, answerer: meLabels.answerer, turns: [], result: null, secret: null }),
+    );
+    expect(meHtml).toContain('<div class="wh-model">You</div>');
+    expect(meHtml).toContain('<div class="wh-model">AI</div>');
+    expect(meHtml).not.toContain("wh-role");
+    expect(meHtml).not.toContain("Auto");
+
+    const aiLabels = watchLabels({ guesser: "auto", answerer: "auto" });
+    const aiHtml = renderToStaticMarkup(
+      createElement(WatchHeader, { guesser: aiLabels.guesser, answerer: aiLabels.answerer, turns: [], result: null, secret: null }),
+    );
+    expect(aiHtml).toContain('<div class="wh-model">Guesser</div>');
+    expect(aiHtml).toContain('<div class="wh-model">Answerer</div>');
+    expect(aiHtml).not.toContain("wh-role");
+    expect(aiHtml).not.toContain("Auto");
+
+    const endHtml = renderToStaticMarkup(
+      createElement(EndCard, {
+        win: true,
+        text: "Got it in 4",
+        title: "Eiffel Tower",
+        recap: { heading: aiLabels.recapHeading, text: "Geography narrowed it down." },
+      }),
+    );
+    expect(endHtml).toContain("Guesser looks back");
+    expect(endHtml).not.toContain("Auto");
   });
 });
 

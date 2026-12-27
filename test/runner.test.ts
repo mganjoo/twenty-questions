@@ -225,8 +225,8 @@ describe("GameRun", () => {
     expect(dump).not.toContain('"payer"');
   });
 
-  it("masks StartEvent and lets already-started AI and human Auto games finish after tier budgets fill while billing per-model spend", async () => {
-    // 1. AI Auto game masks StartEvent to "auto"/"auto", finishes cleanly even when both tier budgets
+  it("sends real models on StartEvent and lets already-started AI and human Auto games finish after tier budgets fill while billing per-model spend", async () => {
+    // 1. AI Auto game sends real models on StartEvent, finishes cleanly even when both tier budgets
     //    are crossed mid-game, bills per-model spend to both guesser and answerer, and keeps real models on GameResult.
     const aiCaps = new Caps({
       dailyBudget: 0.001,
@@ -253,9 +253,12 @@ describe("GameRun", () => {
     await driveRun(aiRun, () => ({ chat: aiChat, jev, budget: aiCaps, callsPerSide: 45 }));
 
     const aiEvents = (await readSse((await aiRun.stream(-1))!)).map((m) => m.event);
-    expect(aiEvents[0]).toMatchObject({ type: "start", id: "ai-auto", guesser: "auto", answerer: "auto" });
-    expect(JSON.stringify(aiEvents[0])).not.toContain("hydrogen");
-    expect(JSON.stringify(aiEvents[0])).not.toContain("haiku");
+    expect(aiEvents[0]).toMatchObject({
+      type: "start",
+      id: "ai-auto",
+      guesser: "google/gemini-4-hydrogen",
+      answerer: "anthropic/claude-haiku-5.5",
+    });
 
     const aiResult = await aiRun.result();
     expect(aiResult).toMatchObject({
@@ -431,6 +434,11 @@ describe("mid-game model failover", () => {
     // New games skip Opus for the rest of the day.
     expect(caps.modelUsable(OPUS)).toBe(false);
     expect(caps.pickAnswererModel()).toBe(HYDROGEN);
+
+    // Persisted SSE stream records the starting models and the mid-game answerer handoff.
+    const streamEvents = (await readSse((await run.stream(-1))!)).map((m) => m.event);
+    expect(streamEvents[0]).toMatchObject({ type: "start", guesser: HYDROGEN, answerer: OPUS });
+    expect(streamEvents.filter((e) => e.type === "model")).toEqual([{ type: "model", side: "answerer", model: HYDROGEN }]);
   });
 
   it("hands over on a content refusal without tripping the breaker", async () => {
@@ -486,6 +494,11 @@ describe("mid-game model failover", () => {
 
     // Hydrogen sits out a cooldown, so the next game starts on Opus.
     expect(caps.pickGuesserModel()).toBe(OPUS);
+
+    // Persisted SSE stream records the starting models and the mid-game guesser handoff.
+    const streamEvents = (await readSse((await run.stream(-1))!)).map((m) => m.event);
+    expect(streamEvents[0]).toMatchObject({ type: "start", guesser: HYDROGEN, answerer: OPUS });
+    expect(streamEvents.filter((e) => e.type === "model")).toEqual([{ type: "model", side: "guesser", model: OPUS }]);
   });
 
   it("ends as an error once every model in the role's list has failed the same turn", async () => {
@@ -531,9 +544,10 @@ describe("mid-game model failover", () => {
     expect(chat.calls("answerer")).toEqual([OPUS]);
   });
 
-  it("hands a human game's answerer over mid-game, keeps it there, and reports a clean error when nothing is left", async () => {
+  it("hands a human game's answerer over mid-game, keeps it there, streams & persists the switch, and reports a clean error when nothing is left", async () => {
     const token = "tok";
-    const run = new GameRun(new MemoryStore());
+    const store = new MemoryStore();
+    const run = new GameRun(store);
     await run.init({ ...config, id: "h-fo", guesser: "human", answerer: OPUS, answererAuto: true, mode: "human", playTokenHash: await hashPlayToken(token) });
     const caps = new Caps();
     const questionJev: JevClient = {
@@ -548,10 +562,51 @@ describe("mid-game model failover", () => {
     });
     const deps = (): RunDeps => ({ ...freeDeps(chat, caps), jev: questionJev });
 
+    // Open a live SSE subscriber before turns run to observe live model handoff events.
+    const liveStream = (await run.stream(-1))!;
+    const liveReader = liveStream.body!.getReader();
+    const dec = new TextDecoder();
+    const liveEvents: StreamEvent[] = [];
+    let buf = "";
+    const pumpLive = (async () => {
+      for (;;) {
+        const { done, value } = await liveReader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        for (;;) {
+          const idx = buf.indexOf("\n\n");
+          if (idx === -1) break;
+          const chunk = buf.slice(0, idx);
+          buf = buf.slice(idx + 2);
+          const dataLine = chunk.split("\n").find((l) => l.startsWith("data: "));
+          if (dataLine) liveEvents.push(JSON.parse(dataLine.slice("data: ".length)) as StreamEvent);
+        }
+      }
+    })();
+
     expect(await run.playTurn({ text: "Is it in Europe?", playToken: token }, deps)).toMatchObject({ ok: true });
     expect(await run.playTurn({ text: "Is it tall?", playToken: token }, deps)).toMatchObject({ ok: true, event: { answer: "yes" } });
     expect(await run.playTurn({ text: "Is it metal?", playToken: token }, deps)).toMatchObject({ ok: true });
     expect(chat.calls("answerer")).toEqual([OPUS, OPUS, HYDROGEN, HYDROGEN]);
+
+    // A fresh reload mid-game replays start(OPUS), model(answerer -> HYDROGEN), and all 3 turns.
+    const reloaded = new GameRun(store);
+    const reloadRes = (await reloaded.stream(-1))!;
+    const reloadReader = reloadRes.body!.getReader();
+    let reloadRaw = "";
+    while (!reloadRaw.includes('"turn":3')) {
+      const { done, value } = await reloadReader.read();
+      if (done) break;
+      reloadRaw += dec.decode(value, { stream: true });
+    }
+    await reloadReader.cancel();
+    const reloadEvents = reloadRaw
+      .split("\n\n")
+      .map((c) => c.split("\n").find((l) => l.startsWith("data: ")))
+      .filter((l): l is string => !!l)
+      .map((l) => JSON.parse(l.slice("data: ".length)) as StreamEvent);
+    expect(reloadEvents[0]).toMatchObject({ type: "start", guesser: "human", answerer: OPUS, mode: "human" });
+    expect(reloadEvents.filter((e) => e.type === "model")).toEqual([{ type: "model", side: "answerer", model: HYDROGEN }]);
 
     // Hydrogen and Haiku go down too and Opus is out of credit: the turn fails without using it up.
     const failed = await run.playTurn({ text: "Is it old?", playToken: token }, deps);
@@ -568,6 +623,18 @@ describe("mid-game model failover", () => {
 
     const gaveUp = await run.giveUp(token);
     expect(gaveUp).toMatchObject({ ok: true, result: { turnsUsed: 3, answerer: HYDROGEN, usage: { answerer: { calls: 3 } } } });
+    await pumpLive;
+
+    // Live subscriber saw the handoff to Hydrogen, the transient attempt on Haiku, and the revert back to Hydrogen;
+    // persisted events only recorded the committed handoff to Hydrogen.
+    expect(liveEvents.filter((e) => e.type === "model")).toEqual([
+      { type: "model", side: "answerer", model: HYDROGEN },
+      { type: "model", side: "answerer", model: HYDROGEN },
+      { type: "model", side: "answerer", model: HAIKU },
+      { type: "model", side: "answerer", model: HYDROGEN },
+    ]);
+    const finalPersisted = (await readSse((await new GameRun(store).stream(-1))!)).map((m) => m.event);
+    expect(finalPersisted.filter((e) => e.type === "model")).toEqual([{ type: "model", side: "answerer", model: HYDROGEN }]);
   });
 
   it("uses the unified answererSystem prompt across human and AI modes (initial, fallback, debug, forfeit)", async () => {

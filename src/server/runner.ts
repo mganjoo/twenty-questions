@@ -4,7 +4,7 @@ import { type GuesserSnapshot, LlmGuesser, handoffBrief } from "../engine/guesse
 import type { JevClient } from "../engine/jev";
 import { JevJudge, evaluateHumanTurn } from "../engine/judge";
 import { type ChatClient, type ChatRequest, InfraError, type Message, type RetryInfo, SubrequestBudgetError, UnavailableError } from "../engine/chat";
-import { AUTO_MODEL, answererEffortFor } from "../engine/models";
+import { answererEffortFor } from "../engine/models";
 import { wantsCoaching, writeCoaching } from "../engine/coaching";
 import { wantsRecap, writeRecap } from "../engine/recap";
 import { MAX_TURNS } from "../engine/rules";
@@ -350,7 +350,7 @@ export class GameRun {
         category: config.category,
         revealCategory: config.revealCategory,
         guesser: config.guesser,
-        answerer: config.answererAuto ? AUTO_MODEL : config.answerer,
+        answerer: config.answerer,
         mode: "human",
       });
       await this.flushWrites();
@@ -834,8 +834,10 @@ export class GameRun {
       usable: (m: string) => deps.budget?.modelUsable?.(m) ?? true,
       trip: (m: string, reason: "key" | "outage") => deps.budget?.markModelUnavailable?.(m, reason),
       canRetry: () => !signal.aborted,
-      onHandoff: (role: Side) => (fromModel: string, to: string, kind: FailoverKind, e: unknown) =>
-        console.error("model handoff", { game: config.id, side: role, turn: turn(), from: fromModel, to, kind, error: (e as Error).message }),
+      onHandoff: (role: Side) => (fromModel: string, to: string, kind: FailoverKind, e: unknown) => {
+        console.error("model handoff", { game: config.id, side: role, turn: turn(), from: fromModel, to, kind, error: (e as Error).message });
+        this.emit({ type: "model", side: role, model: to });
+      },
     };
     const gf = new Failover<LlmGuesser>({
       ...failoverOpts,
@@ -910,8 +912,8 @@ export class GameRun {
             title: config.title,
             category: config.category,
             revealCategory: config.revealCategory,
-            guesser: config.guesserAuto ? AUTO_MODEL : config.guesser,
-            answerer: config.answererAuto ? AUTO_MODEL : config.answerer,
+            guesser: config.guesser,
+            answerer: config.answerer,
             ...(config.sourceGame ? { sourceGame: config.sourceGame } : {}),
           });
         const out = await playStep({
@@ -1014,6 +1016,8 @@ export class GameRun {
     }
 
     this.turnInFlight = true;
+    let prevAnswererModel: string | undefined;
+    let handoffBroadcasted = false;
     try {
       await this.load();
       const state = (await this.store.get<HumanState>("human")) ?? { turn: 0, startedAt: now(), judge: emptyUsage(), events: [] };
@@ -1045,6 +1049,7 @@ export class GameRun {
       };
       const answererClient = new MeteredClient(deps.chat, "answerer", deps.callsPerSide, deps.budget, state.answerer?.usage.calls ?? 0, hooks, !config.answererAuto);
       const answererModel = state.answererModel ?? config.answerer;
+      prevAnswererModel = answererModel;
       const answerer = new LlmAnswerer(answererClient, answererModel, target, config.article, true, turnTimeout(), {
         effort: answererEffortFor(answererModel),
         maxBashRounds: MAX_BASH_ROUNDS,
@@ -1058,7 +1063,11 @@ export class GameRun {
         candidates: config.answererAuto ? (deps.fallback?.answerer ?? []) : [],
         usable: (m) => deps.budget?.modelUsable?.(m) ?? true,
         trip: (m, reason) => deps.budget?.markModelUnavailable?.(m, reason),
-        onHandoff: (fromModel, to, kind, e) => console.error("model handoff", { game: config.id, side: "answerer", turn, from: fromModel, to, kind, error: (e as Error).message }),
+        onHandoff: (fromModel, to, kind, e) => {
+          console.error("model handoff", { game: config.id, side: "answerer", turn, from: fromModel, to, kind, error: (e as Error).message });
+          handoffBroadcasted = true;
+          this.broadcast({ type: "model", side: "answerer", model: to });
+        },
         spawn: (model, old) =>
           new LlmAnswerer(answererClient, model, target, config.article, true, turnTimeout(), {
             effort: answererEffortFor(model),
@@ -1108,6 +1117,10 @@ export class GameRun {
         events: [...state.events, fullEvent],
       };
       await this.store.put("human", nextState);
+      if (af.model !== answererModel) {
+        this.emit({ type: "model", side: "answerer", model: af.model });
+      }
+      handoffBroadcasted = false;
       this.emit(liveEvent);
 
       if (won || turn >= MAX_TURNS) {
@@ -1136,6 +1149,9 @@ export class GameRun {
       await this.flushWrites();
       return { ok: true, event: liveEvent };
     } catch (e) {
+      if (handoffBroadcasted && prevAnswererModel) {
+        this.broadcast({ type: "model", side: "answerer", model: prevAnswererModel });
+      }
       if (e instanceof FailoverExhaustedError) {
         console.error("human turn: no answerer left", { game: config.id, error: (e.last as Error)?.message });
         return { ok: false, code: "unavailable", message: "Couldn't get an answer right now." };

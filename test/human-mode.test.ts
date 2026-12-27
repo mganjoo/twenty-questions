@@ -330,7 +330,7 @@ describe("You vs AI backend", () => {
     expect(lastMessages.some((m) => m.role === "user" && typeof m.content === "string" && m.content.includes("Is it in Europe?"))).toBe(true);
     expect(lastMessages.some((m) => m.role === "user" && typeof m.content === "string" && m.content.includes("Big Ben"))).toBe(true);
 
-    // Check live SSE stream before win: StartEvent and QuestionEvents contain zero secret/theme leakage
+    // Check live SSE stream before win: StartEvent sends real answerer model while keeping zero secret/theme leakage
     const liveStreamRes = await h.req("GET", `/api/games/${id}/events`);
     const reader = liveStreamRes.body!.getReader();
     const { value } = await reader.read();
@@ -340,10 +340,8 @@ describe("You vs AI backend", () => {
     expect(liveSseText).not.toContain("Paris");
     expect(liveSseText).not.toContain("wrought-iron");
     expect(liveSseText).not.toContain("themes");
-    expect(liveSseText).not.toContain("hydrogen");
-    expect(liveSseText).not.toContain("haiku");
     const liveEvents = parseSse(liveSseText);
-    expect(liveEvents[0]).toMatchObject({ type: "start", id, category: "place", guesser: "human", answerer: AUTO_ANSWERER, mode: "human" });
+    expect(liveEvents[0]).toMatchObject({ type: "start", id, category: "place", guesser: "human", answerer: ANSWERER_TIERS[0], mode: "human" });
     expect("title" in liveEvents[0]!).toBe(false);
     expect("themes" in liveEvents[0]!).toBe(false);
 
@@ -736,15 +734,13 @@ describe("You vs AI backend", () => {
     const g2Cookie = cookiePair(g2Res.headers.get("Set-Cookie"));
     const { id: g2Id } = (await g2Res.json()) as { id: string };
 
-    // Live SSE StartEvent masks Haiku as "auto"
+    // Live SSE StartEvent sends the real Haiku model id
     const sseRes = await h.req("GET", `/api/games/${g2Id}/events`);
     const reader = sseRes.body!.getReader();
     const { value } = await reader.read();
     await reader.cancel();
     const sseText = new TextDecoder().decode(value);
-    expect(sseText).not.toContain("haiku");
-    expect(sseText).not.toContain("anthropic");
-    expect(parseSse(sseText)[0]).toMatchObject({ type: "start", id: g2Id, answerer: AUTO_ANSWERER, mode: "human" });
+    expect(parseSse(sseText)[0]).toMatchObject({ type: "start", id: g2Id, answerer: "anthropic/claude-haiku-5.5", mode: "human" });
 
     // Haiku turns succeed mid-game
     callCost = 1.5;

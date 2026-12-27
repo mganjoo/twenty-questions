@@ -146,7 +146,7 @@ export interface Pair {
 export const FREE_PAIR: Pair = { guesser: "google/gemini-4-hydrogen", answerer: "google/gemini-4-hydrogen" };
 
 // Automatic per-role model selection: plays free on the first model in preference
-// order with daily budget remaining, without exposing concrete model identities.
+// order with daily budget remaining. Also recognized as a legacy stream sentinel.
 export const AUTO_MODEL = "auto" as const;
 export const AUTO_ANSWERER = AUTO_MODEL;
 
