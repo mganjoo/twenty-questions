@@ -2551,4 +2551,268 @@ describe("multi-alarm DO stepping", () => {
       errors2.mockRestore();
     }
   });
+
+  it("reconciles announced model events when a step yields on SubrequestBudgetError after a mid-step handoff", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      // 1. Answerer hands off Opus -> Hydrogen, then Hydrogen hits SubrequestBudgetError before checkpoint.
+      //    On retry (even after cold DO restart), Opus runs again and succeeds; the stream emits a corrective model event.
+      const store1 = new MemoryStore();
+      await new GameRun(store1).init({ ...autoConfig, id: "handoff-budget-ans" });
+      const caps1 = new Caps();
+      const chat1 = new RoleClient({
+        [`guesser:${HYDROGEN}`]: [ask("Is it in Europe?"), guess("Eiffel Tower")],
+        [`answerer:${OPUS}`]: [outage(), yes()],
+        [`answerer:${HYDROGEN}`]: [new SubrequestBudgetError(40)],
+      });
+      const deps1 = () => freeDeps(chat1, caps1);
+
+      // Step 1: Turn 1 guesser asks Q1.
+      expect(await new GameRun(store1).run(deps1)).toBeDefined();
+      // Step 2: Opus fails -> hands off to Hydrogen -> Hydrogen throws SubrequestBudgetError -> yields to next alarm.
+      expect(await new GameRun(store1).run(deps1)).toBeDefined();
+      expect(await store1.get("status")).toBe("stepping");
+      // Finish the rest of the game on fresh GameRun instances (cold DO restart between alarms).
+      for (;;) {
+        const again = await new GameRun(store1).run(deps1);
+        if (again === undefined) break;
+      }
+
+      const res1 = (await new GameRun(store1).result())!;
+      expect(res1).toMatchObject({ outcome: "won", turnsUsed: 2, guesser: HYDROGEN, answerer: OPUS });
+      expect(chat1.calls("answerer")).toEqual([OPUS, HYDROGEN, OPUS]);
+      const events1 = (await readSse((await new GameRun(store1).stream(-1))!)).map((m) => m.event);
+      const ansModels1 = events1.filter((e) => e.type === "model" && e.side === "answerer");
+      expect(ansModels1).toEqual([
+        { type: "model", side: "answerer", model: HYDROGEN },
+        { type: "model", side: "answerer", model: OPUS },
+      ]);
+      expect(events1.filter((e) => e.type === "model" && e.side === "guesser")).toEqual([]);
+
+      // 2. Guesser hands off Hydrogen -> Opus, then Opus hits SubrequestBudgetError before checkpoint.
+      //    On retry, Hydrogen runs again and wins; last model event for guesser matches Hydrogen.
+      const store2 = new MemoryStore();
+      await new GameRun(store2).init({ ...autoConfig, id: "handoff-budget-guess" });
+      const caps2 = new Caps();
+      const chat2 = new RoleClient({
+        [`guesser:${HYDROGEN}`]: [outage(), guess("Eiffel Tower")],
+        [`guesser:${OPUS}`]: [new SubrequestBudgetError(40)],
+      });
+      const deps2 = () => freeDeps(chat2, caps2);
+
+      // Step 1: Hydrogen fails -> hands off to Opus -> Opus hits SubrequestBudgetError -> yields.
+      expect(await new GameRun(store2).run(deps2)).toBeDefined();
+      expect(await store2.get("status")).toBe("stepping");
+      for (;;) {
+        const again = await new GameRun(store2).run(deps2);
+        if (again === undefined) break;
+      }
+
+      const res2 = (await new GameRun(store2).result())!;
+      expect(res2).toMatchObject({ outcome: "won", turnsUsed: 1, guesser: HYDROGEN, answerer: OPUS });
+      expect(chat2.calls("guesser")).toEqual([HYDROGEN, OPUS, HYDROGEN]);
+      const events2 = (await readSse((await new GameRun(store2).stream(-1))!)).map((m) => m.event);
+      expect(events2.filter((e) => e.type === "model" && e.side === "guesser")).toEqual([
+        { type: "model", side: "guesser", model: OPUS },
+        { type: "model", side: "guesser", model: HYDROGEN },
+      ]);
+      expect(events2.filter((e) => e.type === "model" && e.side === "answerer")).toEqual([]);
+
+      // 3. When the retried original model fails again and hands off, the final model event matches the model that answered.
+      const store3 = new MemoryStore();
+      await new GameRun(store3).init({ ...autoConfig, id: "handoff-budget-rehandoff" });
+      const caps3 = new Caps();
+      const chat3 = new RoleClient({
+        [`guesser:${HYDROGEN}`]: [ask("Is it in Europe?"), guess("Eiffel Tower")],
+        [`answerer:${OPUS}`]: [outage(), outOfCredit()],
+        [`answerer:${HYDROGEN}`]: [new SubrequestBudgetError(40), yes()],
+      });
+      const deps3 = () => freeDeps(chat3, caps3);
+      for (;;) {
+        const again = await new GameRun(store3).run(deps3);
+        if (again === undefined) break;
+      }
+
+      const res3 = (await new GameRun(store3).result())!;
+      expect(res3).toMatchObject({ outcome: "won", turnsUsed: 2, guesser: HYDROGEN, answerer: HYDROGEN });
+      expect(chat3.calls("answerer")).toEqual([OPUS, HYDROGEN, OPUS, HYDROGEN]);
+      const events3 = (await readSse((await new GameRun(store3).stream(-1))!)).map((m) => m.event);
+      const ansModels3 = events3.filter((e) => e.type === "model" && e.side === "answerer");
+      expect(ansModels3).toEqual([
+        { type: "model", side: "answerer", model: HYDROGEN },
+        { type: "model", side: "answerer", model: OPUS },
+        { type: "model", side: "answerer", model: HYDROGEN },
+      ]);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it("reconciles announced model events when a game pauses after a mid-step handoff and later resumes", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const waitForAbort = (signal?: AbortSignal) =>
+      new Promise<never>((_resolve, reject) => {
+        if (signal?.aborted) reject(signal.reason);
+        else signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    try {
+      // 1. Answerer hands off Opus -> Hydrogen, then Hydrogen hits the game timeout and pauses.
+      //    On resume, Opus runs again and answers; last model event for answerer matches Opus.
+      const store1 = new MemoryStore();
+      const run1 = new GameRun(store1);
+      await run1.init({ ...autoConfig, id: "handoff-pause-ans" });
+      const caps1 = new Caps();
+      let ansOpusCalls = 0;
+      let ansHydroCalls = 0;
+      const guesserQueue1 = [ask("Is it in Europe?"), guess("Eiffel Tower")];
+      const chat1: ChatClient = {
+        async chat(req, signal) {
+          const isAnswerer = req.tools?.some((t) => t.function.name === "bash");
+          if (!isAnswerer) return guesserQueue1.shift()!;
+          if (req.model === OPUS) {
+            if (++ansOpusCalls === 1) throw outage();
+            return yes();
+          }
+          if (req.model === HYDROGEN) {
+            ansHydroCalls++;
+            return waitForAbort(signal);
+          }
+          throw new Error(`unexpected model ${req.model}`);
+        },
+      };
+      // Step 1: Turn 1 guesser succeeds with generous timeout.
+      expect(await run1.run(() => ({ ...freeDeps(chat1, caps1), timeoutMs: 5_000 }))).toBeDefined();
+      // Step 2: Answerer hands off to Hydrogen, which stalls until game timeout -> pauses.
+      const pause1 = await run1.run(() => ({ ...freeDeps(chat1, caps1), timeoutMs: 25 }));
+      expect(pause1).toBeDefined();
+      expect(await store1.get("status")).toBe("paused");
+      expect(ansHydroCalls).toBe(1);
+
+      // Resume on a fresh GameRun instance -> Opus answers and game finishes.
+      const resumed1 = new GameRun(store1);
+      expect(await resumed1.resume()).toBe("ok");
+      await driveRun(resumed1, () => ({ ...freeDeps(chat1, caps1), timeoutMs: 5_000 }));
+
+      expect(await resumed1.result()).toMatchObject({ outcome: "won", turnsUsed: 2, guesser: HYDROGEN, answerer: OPUS });
+      expect(ansOpusCalls).toBe(2);
+      const events1 = (await readSse((await resumed1.stream(-1))!)).map((m) => m.event);
+      expect(events1.some((e) => e.type === "paused")).toBe(true);
+      expect(events1.some((e) => e.type === "resumed")).toBe(true);
+      expect(events1.filter((e) => e.type === "model" && e.side === "answerer")).toEqual([
+        { type: "model", side: "answerer", model: HYDROGEN },
+        { type: "model", side: "answerer", model: OPUS },
+      ]);
+      expect(events1.filter((e) => e.type === "model" && e.side === "guesser")).toEqual([]);
+
+      // 2. Guesser hands off Hydrogen -> Opus, then Opus hits the game timeout and pauses.
+      //    On resume, Hydrogen runs again and wins; last model event for guesser matches Hydrogen.
+      const store2 = new MemoryStore();
+      const run2 = new GameRun(store2);
+      await run2.init({ ...autoConfig, id: "handoff-pause-guess" });
+      const caps2 = new Caps();
+      let gHydroCalls = 0;
+      let gOpusCalls = 0;
+      const chat2: ChatClient = {
+        async chat(req, signal) {
+          if (req.model === HYDROGEN) {
+            if (++gHydroCalls === 1) throw outage();
+            return guess("Eiffel Tower");
+          }
+          if (req.model === OPUS) {
+            gOpusCalls++;
+            return waitForAbort(signal);
+          }
+          throw new Error(`unexpected model ${req.model}`);
+        },
+      };
+      expect(await run2.run(() => ({ ...freeDeps(chat2, caps2), timeoutMs: 25 }))).toBeDefined();
+      expect(await store2.get("status")).toBe("paused");
+      expect(gOpusCalls).toBe(1);
+
+      const resumed2 = new GameRun(store2);
+      expect(await resumed2.resume()).toBe("ok");
+      await driveRun(resumed2, () => ({ ...freeDeps(chat2, caps2), timeoutMs: 5_000 }));
+
+      expect(await resumed2.result()).toMatchObject({ outcome: "won", turnsUsed: 1, guesser: HYDROGEN, answerer: OPUS });
+      expect(gHydroCalls).toBe(2);
+      const events2 = (await readSse((await resumed2.stream(-1))!)).map((m) => m.event);
+      expect(events2.filter((e) => e.type === "model" && e.side === "guesser")).toEqual([
+        { type: "model", side: "guesser", model: OPUS },
+        { type: "model", side: "guesser", model: HYDROGEN },
+      ]);
+      expect(events2.filter((e) => e.type === "model" && e.side === "answerer")).toEqual([]);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it("emits no extra model events in games without a handoff or in legacy auto streams", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      // 1. Normal multi-step game with a pause/resume and no handoff emits zero model events.
+      const store1 = new MemoryStore();
+      const run1 = new GameRun(store1);
+      await run1.init({ ...autoConfig, id: "no-handoff-clean" });
+      const chat1 = new ScriptedClient([
+        ask("Is it in Europe?"),
+        () => {
+          throw outage();
+        },
+        yes(),
+        guess("Eiffel Tower"),
+      ]);
+      const deps1 = (): RunDeps => ({ chat: chat1, jev, callsPerSide: 45 });
+      expect(await driveRun(run1, deps1)).toBeDefined(); // pauses on Turn 1 answerer outage (no fallback list)
+      expect(await store1.get("status")).toBe("paused");
+      expect(await run1.resume()).toBe("ok");
+      expect(await driveRun(run1, deps1)).toBeUndefined();
+      const events1 = (await readSse((await run1.stream(-1))!)).map((m) => m.event);
+      expect(events1.filter((e) => e.type === "model")).toEqual([]);
+
+      // 2. Legacy in-flight stream whose start event says "auto" with no model event since:
+      //    stepping and resuming emits no model events.
+      const store2 = new MemoryStore();
+      const run2 = new GameRun(store2);
+      await run2.init({ ...autoConfig, id: "legacy-auto-clean" });
+      const chat2 = new ScriptedClient([ask("Is it in Europe?"), yes(), guess("Eiffel Tower")]);
+      // Run Step 1 so a real step checkpoint exists, then rewrite start event to legacy "auto".
+      expect(await run2.run(() => freeDeps(chat2, new Caps()))).toBeDefined();
+      const start2 = (await store2.get<Extract<StreamEvent, { type: "start" }>>("e:00000"))!;
+      await store2.put("e:00000", { ...start2, guesser: "auto", answerer: "auto" });
+
+      await driveRun(new GameRun(store2), () => freeDeps(chat2, new Caps()));
+      expect(await new GameRun(store2).result()).toMatchObject({ outcome: "won", turnsUsed: 2, guesser: HYDROGEN, answerer: OPUS });
+      const events2 = (await readSse((await new GameRun(store2).stream(-1))!)).map((m) => m.event);
+      expect(events2[0]).toMatchObject({ type: "start", guesser: "auto", answerer: "auto" });
+      expect(events2.filter((e) => e.type === "model")).toEqual([]);
+
+      // 3. Legacy "auto" stream where one side hands off and then yields on SubrequestBudgetError:
+      //    only the side that announced a model gets reconciled; the untouched "auto" side gets no model event.
+      const store3 = new MemoryStore();
+      await new GameRun(store3).init({ ...autoConfig, id: "legacy-auto-handoff" });
+      const caps3 = new Caps();
+      const chat3 = new RoleClient({
+        [`guesser:${HYDROGEN}`]: [ask("Is it in Europe?"), guess("Eiffel Tower")],
+        [`answerer:${OPUS}`]: [outage(), yes()],
+        [`answerer:${HYDROGEN}`]: [new SubrequestBudgetError(40)],
+      });
+      const deps3 = () => freeDeps(chat3, caps3);
+      // Step 1: Turn 1 guesser asks Q1; rewrite start event to legacy "auto".
+      expect(await new GameRun(store3).run(deps3)).toBeDefined();
+      const start3 = (await store3.get<Extract<StreamEvent, { type: "start" }>>("e:00000"))!;
+      await store3.put("e:00000", { ...start3, guesser: "auto", answerer: "auto" });
+      // Step 2: answerer hands off Opus -> Hydrogen -> SubrequestBudgetError; Step 3+: Opus recovers and game finishes.
+      for (;;) {
+        const again = await new GameRun(store3).run(deps3);
+        if (again === undefined) break;
+      }
+      const events3 = (await readSse((await new GameRun(store3).stream(-1))!)).map((m) => m.event);
+      expect(events3.filter((e) => e.type === "model")).toEqual([
+        { type: "model", side: "answerer", model: HYDROGEN },
+        { type: "model", side: "answerer", model: OPUS },
+      ]);
+    } finally {
+      errors.mockRestore();
+    }
+  });
 });

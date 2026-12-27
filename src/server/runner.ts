@@ -4,7 +4,7 @@ import { type GuesserSnapshot, LlmGuesser, handoffBrief } from "../engine/guesse
 import type { JevClient } from "../engine/jev";
 import { JevJudge, evaluateHumanTurn } from "../engine/judge";
 import { type ChatClient, type ChatRequest, InfraError, type Message, type RetryInfo, SubrequestBudgetError, UnavailableError } from "../engine/chat";
-import { answererEffortFor } from "../engine/models";
+import { AUTO_MODEL, answererEffortFor } from "../engine/models";
 import { wantsCoaching, writeCoaching } from "../engine/coaching";
 import { wantsRecap, writeRecap } from "../engine/recap";
 import { MAX_TURNS } from "../engine/rules";
@@ -385,6 +385,24 @@ export class GameRun {
   // SSE subscribers without persisting or advancing Last-Event-ID.
   private broadcast(e: StreamEvent) {
     for (const s of this.subs) s(null, e);
+  }
+
+  // The latest model the stream announced for `side`, or undefined for legacy
+  // streams whose `start` event said `"auto"` with no `model` event since.
+  private announcedModel(side: Side): string | undefined {
+    for (let i = this.events.length - 1; i >= 0; i--) {
+      const e = this.events[i]!;
+      if (e.type === "model" && e.side === side) return e.model;
+      if (e.type === "start") return e[side] === AUTO_MODEL ? undefined : e[side];
+    }
+    return undefined;
+  }
+
+  private reconcileAnnouncedModel(side: Side, actual: string) {
+    const announced = this.announcedModel(side);
+    if (announced && announced !== actual) {
+      this.emit({ type: "model", side, model: actual });
+    }
   }
 
   private async verifyPlayToken(config: GameConfig, playToken?: string): Promise<boolean> {
@@ -905,7 +923,7 @@ export class GameRun {
           answererCalls: answererClient.callCount,
         },
       step: async () => {
-        if (!from)
+        if (!from) {
           this.emit({
             type: "start",
             id: config.id,
@@ -916,6 +934,10 @@ export class GameRun {
             answerer: config.answerer,
             ...(config.sourceGame ? { sourceGame: config.sourceGame } : {}),
           });
+        } else {
+          this.reconcileAnnouncedModel("guesser", gf.model);
+          this.reconcileAnnouncedModel("answerer", af.model);
+        }
         const out = await playStep({
           id: config.id,
           target,
