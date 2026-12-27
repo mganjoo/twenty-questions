@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import type { ReasoningEffort } from "../src/engine/chat";
 import type { LeaderboardRow } from "../src/engine/scoring";
 import {
+  compareRows,
+  DEFAULT_SORT,
   effortSeries,
   formatAxisCost,
   formatCost,
@@ -10,6 +12,7 @@ import {
   headlineRowKeys,
   type LabelInput,
   logTicks,
+  nextSort,
   paretoFrontier,
   placeLabels,
   rectsOverlap,
@@ -22,6 +25,7 @@ import {
   stepFrontierPath,
   stepFrontierSegments,
   trajectoryPath,
+  winCounts,
   turnsAxis,
   winRateAxis,
 } from "../web/src/lib/frontier";
@@ -487,5 +491,62 @@ describe("effortSeries & trajectoryPath", () => {
       }
     }
     expect(list.some((p) => p.leader != null)).toBe(true);
+  });
+});
+
+describe("table sorting", () => {
+  const a = row("x/a", 16, 0.05, { winRate: 0.8 });
+  const b = row("x/b", 15, 0.09, { winRate: 0.8 }); // same win rate, fewer turns
+  const c = row("x/c", 15, 0.02, { winRate: 0.8 }); // same win and turns, cheaper
+  const d = row("x/d", 18, 0.001, { winRate: 0.5 });
+  const keys = (rows: LeaderboardRow[]) => rows.map(rowKey);
+
+  it("defaults to Win % desc, ties by Turns asc then Cost asc", () => {
+    expect(keys([a, b, c, d].sort(compareRows()))).toEqual(["x/c", "x/b", "x/a", "x/d"]);
+    expect(keys([d, a, b, c].sort(compareRows(DEFAULT_SORT)))).toEqual(["x/c", "x/b", "x/a", "x/d"]);
+  });
+
+  it("sorts each numeric column both ways, breaking ties with the remaining columns better-first", () => {
+    expect(keys([a, b, c, d].sort(compareRows({ key: "win", dir: "asc" })))).toEqual(["x/d", "x/c", "x/b", "x/a"]);
+    expect(keys([a, b, c, d].sort(compareRows({ key: "turns", dir: "asc" })))).toEqual(["x/c", "x/b", "x/a", "x/d"]);
+    expect(keys([a, b, c, d].sort(compareRows({ key: "turns", dir: "desc" })))).toEqual(["x/d", "x/a", "x/c", "x/b"]);
+    expect(keys([a, b, c, d].sort(compareRows({ key: "cost", dir: "asc" })))).toEqual(["x/d", "x/c", "x/a", "x/b"]);
+    expect(keys([a, b, c, d].sort(compareRows({ key: "cost", dir: "desc" })))).toEqual(["x/b", "x/a", "x/c", "x/d"]);
+  });
+
+  it("keeps effort levels of one model apart and stable on full ties", () => {
+    const lo = row("x/m", 16, 0.05, { winRate: 0.7, effort: "low" });
+    const hi = row("x/m", 16, 0.05, { winRate: 0.7, effort: "high" });
+    expect(keys([lo, hi].sort(compareRows()))).toEqual(["x/m@high", "x/m@low"]);
+    expect(keys([hi, lo].sort(compareRows()))).toEqual(["x/m@high", "x/m@low"]);
+  });
+
+  it("sorts legacy rows (no avgTurns) by their penalized turns", () => {
+    const legacy = { ...row("x/l", 0, 0.05, { winRate: 0.9 }), avgTurns: undefined } as unknown as LeaderboardRow;
+    // 0.9 * 15 + 0.1 * 21 = 15.6
+    expect(keys([a, legacy].sort(compareRows({ key: "turns", dir: "asc" })))).toEqual(["x/l", "x/a"]);
+  });
+
+  it("toggles the active column and starts a new column better-first", () => {
+    expect(nextSort(DEFAULT_SORT, "win")).toEqual({ key: "win", dir: "asc" });
+    expect(nextSort({ key: "win", dir: "asc" }, "win")).toEqual({ key: "win", dir: "desc" });
+    expect(nextSort(DEFAULT_SORT, "turns")).toEqual({ key: "turns", dir: "asc" });
+    expect(nextSort(DEFAULT_SORT, "cost")).toEqual({ key: "cost", dir: "asc" });
+    expect(nextSort({ key: "cost", dir: "asc" }, "cost")).toEqual({ key: "cost", dir: "desc" });
+  });
+
+  it("formats win counts, and omits them for rows without wins/games", () => {
+    expect(winCounts({ wins: 32, games: 36 })).toBe("32/36");
+    expect(winCounts({ wins: 0, games: 36 })).toBe("0/36");
+    expect(winCounts({})).toBeNull();
+    expect(winCounts({ wins: 3, games: 0 })).toBeNull();
+  });
+
+  it("orders all 24 Season 4 configs by default", () => {
+    const sorted = [...season4.rows].sort(compareRows());
+    expect(sorted).toHaveLength(24);
+    expect(rowKey(sorted[0]!)).toBe("google/gemini-4-neon@high");
+    expect(rowKey(sorted[2]!)).toBe("openai/gpt-6.2-sol@high");
+    expect(rowKey(sorted.at(-1)!)).toBe("anthropic/claude-haiku-5.5@low");
   });
 });

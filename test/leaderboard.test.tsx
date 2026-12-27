@@ -71,7 +71,7 @@ describe("Leaderboard", () => {
     const html = renderToStaticMarkup(createElement(Leaderboard, { initial: season2 }));
 
     // Column headers: Win primary alongside Turns and Cost
-    expect(html).toContain(">Win<");
+    expect(html).toContain(">Win %<");
     expect(html).toContain(">Turns<");
     expect(html).toContain(">Cost<");
 
@@ -101,7 +101,7 @@ describe("Leaderboard", () => {
     expect(html).toContain("0.13¢");
 
     // Win rate primary, tie-broken by avgTurns ascending (Hydrogen 17.4 beats Sol 18.1 at 67%; Opus 17.2 beats Flash 17.6 at 56%)
-    const rowOrder = [...html.matchAll(/<div class="row panel" data-row-key="([^"]+)">/g)].map((m) => m[1]);
+    const rowOrder = [...html.matchAll(/<div class="row panel[^"]*" data-row-key="([^"]+)">/g)].map((m) => m[1]);
     expect(rowOrder).toEqual([
       "google/gemini-4-neon",
       "google/gemini-4-hydrogen",
@@ -111,7 +111,7 @@ describe("Leaderboard", () => {
       "openai/gpt-5.6-luna",
       "anthropic/claude-haiku-5.5",
     ]);
-    expect(html).not.toContain("<button");
+    expect(html).not.toMatch(/<button [^>]*class="row panel/);
     expect(html).not.toContain("effort-tag");
 
     // Win-rate frontier SVG: 7 nodes (5 frontier, 2 dominated), Win rate axis, higher = better win rate
@@ -194,8 +194,8 @@ describe("Leaderboard", () => {
     expect(restingHtml).toContain("<tspan>Neon</tspan>");
     expect(restingHtml).toContain(" · high</tspan>");
     expect(restingHtml).toContain(" · low</tspan>");
-    expect(restingHtml.match(/<button [^>]*class="row panel"/g) ?? []).toHaveLength(1);
-    expect(restingHtml.match(/<div class="row panel"/g) ?? []).toHaveLength(2);
+    expect(restingHtml.match(/<button [^>]*class="row panel[^"]*"/g) ?? []).toHaveLength(1);
+    expect(restingHtml.match(/<div class="row panel[^"]*"/g) ?? []).toHaveLength(2);
     expect(restingHtml).not.toContain('data-ci-whisker="true"');
 
     // When active: renders 95% CI whisker, active effort trajectory, sibling pill, and win-rate+wins+CI+effort callout pill
@@ -206,8 +206,8 @@ describe("Leaderboard", () => {
     expect(activeHtml).toContain('data-effort-trajectory="google/gemini-4-neon" data-active="true"');
     expect(activeHtml).toContain('data-sibling-label="google/gemini-4-neon@low"');
     expect(activeHtml).toContain("Gemini 4 Neon (high) · 83% (24/36) ±13% · 15.9 turns · 13.7¢");
-    expect(activeHtml).toContain('class="row panel active" data-row-key="google/gemini-4-neon@high"');
-    expect(activeHtml).toContain('class="row panel sibling" data-row-key="google/gemini-4-neon@low"');
+    expect(activeHtml).toContain('class="row panel pareto active" data-row-key="google/gemini-4-neon@high"');
+    expect(activeHtml).toContain('class="row panel pareto sibling" data-row-key="google/gemini-4-neon@low"');
     expect(activeHtml).not.toContain('class="row panel active" data-row-key="google/gemini-4-neon@low"');
     expect(activeHtml).not.toContain("NaN");
   });
@@ -276,7 +276,7 @@ describe("Leaderboard", () => {
     expect(activeNeonHtml).toContain('data-row-key="google/gemini-4-neon@low" data-frontier="false" data-waypoint="true" data-sibling="true"');
     expect(activeNeonHtml).toContain('data-sibling-label="google/gemini-4-neon@medium"');
     expect(activeNeonHtml).toContain('data-sibling-label="google/gemini-4-neon@low"');
-    expect(activeNeonHtml).toContain('class="row panel active" data-row-key="google/gemini-4-neon@high"');
+    expect(activeNeonHtml).toContain('class="row panel pareto active" data-row-key="google/gemini-4-neon@high"');
     expect(activeNeonHtml).toContain('class="row panel sibling" data-row-key="google/gemini-4-neon@medium"');
     expect(activeNeonHtml).toContain('class="row panel sibling" data-row-key="google/gemini-4-neon@low"');
     expect(activeNeonHtml).toContain('data-ci-whisker="true"');
@@ -290,6 +290,38 @@ describe("Leaderboard", () => {
     expect(activeAstraHtml).toContain('class="row panel" data-row-key="openai/gpt-6.2-astra@medium"');
   });
 
+  it("lists every Season 4 config with Pareto badges, win counts, and sortable numeric headers", () => {
+    const html = renderToStaticMarkup(createElement(Leaderboard, { initial: season4 }));
+    const rowKeys = [...html.matchAll(/<div class="row panel[^"]*" data-row-key="([^"]+)">/g)].map((m) => m[1]);
+    expect(rowKeys).toHaveLength(24);
+    expect(rowKeys.slice(0, 3)).toEqual(["google/gemini-4-neon@high", "google/gemini-4-neon@medium", "openai/gpt-6.2-sol@high"]);
+    expect(rowKeys.at(-1)).toBe("anthropic/claude-haiku-5.5@low");
+
+    // Pareto rows match the chart's frontier set
+    const paretoRows = [...html.matchAll(/class="row panel pareto" data-row-key="([^"]+)"/g)].map((m) => m[1]);
+    expect(paretoRows.sort()).toEqual([...paretoFrontier(season4.rows).ids].sort());
+    expect(html.match(/class="pareto-badge">Pareto</g) ?? []).toHaveLength(4);
+
+    expect(html).toContain('89%<span class="win-count"> (32/36)</span>');
+    expect(html).toContain('42%<span class="win-count"> (15/36)</span>');
+
+    expect(html).toContain('role="columnheader" aria-sort="descending"><button type="button" class="sort-head on"><span class="sort-arrow" aria-hidden="true">↓</span>Win %');
+    expect(html.match(/aria-sort="none"/g) ?? []).toHaveLength(2);
+    expect(html).toContain(">Turns<");
+    expect(html).toContain(">Cost<");
+  });
+
+  it("shows the win percent alone when a row has no win counts", () => {
+    const legacy: Board = {
+      ...season2,
+      rows: season2.rows.map(({ wins: _w, games: _g, ...r }) => r as LeaderboardRow),
+    };
+    const html = renderToStaticMarkup(createElement(Leaderboard, { initial: legacy }));
+    expect(html).toContain("83%");
+    expect(html).not.toContain("win-count");
+    expect(html).not.toContain("undefined");
+  });
+
   it("renders a clickable button row only for models that have replays, and shows Pilot for pilot runs", () => {
     const withReplays: Board = {
       ...season2,
@@ -300,8 +332,8 @@ describe("Leaderboard", () => {
     const html = renderToStaticMarkup(createElement(Leaderboard, { initial: withReplays }));
 
     expect(html).toContain("Pilot");
-    expect(html.match(/<button [^>]*class="row panel"/g) ?? []).toHaveLength(1);
-    expect(html.match(/<div class="row panel"/g) ?? []).toHaveLength(1);
+    expect(html.match(/<button [^>]*class="row panel[^"]*"/g) ?? []).toHaveLength(1);
+    expect(html.match(/<div class="row panel[^"]*"/g) ?? []).toHaveLength(1);
   });
 
   it("handles loading, empty, and <2 positive-cost row states gracefully without NaN", () => {

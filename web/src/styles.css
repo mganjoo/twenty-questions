@@ -481,7 +481,7 @@ h1 { font-size: clamp(34px, 6vw, 52px); font-weight: 800; }
 .board { display: flex; flex-direction: column; gap: 9px; margin-top: 18px; }
 .row {
   display: grid;
-  grid-template-columns: 34px 1fr minmax(90px, 1.25fr) 54px 52px 68px;
+  grid-template-columns: 34px 1fr minmax(80px, 1fr) 104px 58px 68px;
   align-items: center;
   gap: 14px;
   padding: 13px 18px;
@@ -498,6 +498,10 @@ h1 { font-size: clamp(34px, 6vw, 52px); font-weight: 800; }
   background: rgba(124, 108, 255, 0.075);
   border-color: rgba(181, 116, 255, 0.34);
 }
+.row.panel.pareto:not(.active):not(.sibling) {
+  background: linear-gradient(90deg, rgba(255, 139, 208, 0.09), rgba(124, 108, 255, 0.05) 60%, var(--panel));
+  border-color: rgba(255, 139, 208, 0.28);
+}
 .row.head { background: none; border: 0; padding-top: 0; padding-bottom: 0; font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
 .rank { font-family: var(--display); font-weight: 800; font-size: 22px; color: var(--muted); }
 .model-cell {
@@ -510,6 +514,7 @@ h1 { font-size: clamp(34px, 6vw, 52px); font-weight: 800; }
 }
 .model-cell .model { grid-column: 1; grid-row: 1; }
 .model-cell .effort-tag { grid-column: 2; grid-row: 1; justify-self: start; }
+.model-cell .pareto-badge { grid-column: 3; grid-row: 1; justify-self: start; }
 .model-cell .maker { grid-column: 1 / -1; grid-row: 2; }
 .model { font-weight: 600; font-size: 16px; min-width: 0; }
 .effort-tag {
@@ -524,12 +529,37 @@ h1 { font-size: clamp(34px, 6vw, 52px); font-weight: 800; }
   background: rgba(124, 108, 255, 0.16);
   border: 1px solid rgba(181, 116, 255, 0.3);
 }
+.pareto-badge {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: 999px;
+  color: #ffc2e6;
+  border: 1px solid rgba(255, 139, 208, 0.32);
+}
 .maker { font-size: 12px; color: var(--muted); }
 .bar { height: 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
 .bar > div { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
 .num { font-variant-numeric: tabular-nums; font-weight: 600; text-align: right; white-space: nowrap; }
 .num.primary { font-weight: 700; color: var(--text); }
 .num.secondary { font-weight: 500; color: var(--muted); }
+.row.head .num { font-size: inherit; font-weight: inherit; }
+.win-count { font-weight: 500; font-size: 0.8em; color: var(--muted); }
+.sort-head {
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.sort-head:hover, .sort-head.on { color: var(--text); }
+.sort-arrow { display: inline-block; width: 0.8em; margin-right: 3px; text-align: right; }
 .games { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 18px 18px 66px; }
 .game-chip { padding: 8px 12px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); font-size: 14px; display: flex; gap: 8px; align-items: center; }
 .game-chip .w { color: var(--yes); }
@@ -544,13 +574,18 @@ h1 { font-size: clamp(34px, 6vw, 52px); font-weight: 800; }
   .frontier-label.waypoint-label { font-size: 9px; }
   .frontier-callout-text { font-size: 10.5px; }
   .effort-sibling-text { font-size: 10px; }
-  .row { grid-template-columns: 20px 1fr 42px 44px 50px; gap: 8px; padding: 12px 12px; }
-  .row.head { font-size: 10.5px; letter-spacing: 0.06em; }
+  .row { grid-template-columns: 22px 1fr 46px 44px 50px; gap: 8px; padding: 12px 12px; }
+  .rank { font-size: 16px; }
+  .win-count { display: block; font-size: 10.5px; margin-top: 1px; }
+  .row.head { font-size: 9.5px; letter-spacing: 0.02em; }
+  .sort-arrow { width: 0.7em; margin-right: 1px; }
   .row .hide-sm { display: none; }
-  .model-cell { grid-template-columns: auto 1fr; column-gap: 6px; row-gap: 2px; }
+  .model-cell { grid-template-columns: auto auto 1fr; column-gap: 6px; row-gap: 2px; }
   .model-cell .model { grid-column: 1 / -1; grid-row: 1; }
   .model-cell .maker { grid-column: 1; grid-row: 2; }
   .model-cell .effort-tag { grid-column: 2; grid-row: 2; justify-self: start; }
+  .model-cell .pareto-badge { grid-column: 3; grid-row: 2; }
+  .pareto-badge { font-size: 9px; padding: 2px 5px; }
   .model { font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .effort-tag { font-size: 10px; padding: 2px 6px; }
   .num { font-size: 14px; }

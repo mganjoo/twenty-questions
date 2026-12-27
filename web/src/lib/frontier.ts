@@ -790,3 +790,69 @@ export function placeLabels(
 
   return placed;
 }
+
+export type SortKey = "win" | "turns" | "cost";
+export type SortDir = "asc" | "desc";
+export interface TableSort {
+  key: SortKey;
+  dir: SortDir;
+}
+
+/** Direction a column starts in when first clicked: the "better first" order. */
+export const SORT_START: Readonly<Record<SortKey, SortDir>> = { win: "desc", turns: "asc", cost: "asc" };
+
+export const DEFAULT_SORT: TableSort = { key: "win", dir: "desc" };
+
+type SortableRow = Pick<LeaderboardRow, "guesser" | "effort" | "winRate" | "costPerGame"> & {
+  avgTurns?: number;
+  avgTurnsOnWins?: number | null;
+  guesserCostPerGame?: number;
+  guesserStandardCostPerGame?: number;
+};
+
+const SORT_VALUE: Readonly<Record<SortKey, (r: SortableRow) => number>> = {
+  win: (r) => r.winRate,
+  turns: (r) => rowAvgTurns(r),
+  cost: (r) => rowCost(r),
+};
+
+const TIE_ORDER: readonly SortKey[] = ["win", "turns", "cost"];
+
+/**
+ * Table comparator: the chosen column in the chosen direction, then ties broken by the
+ * remaining columns in their better-first order (Win % desc, Turns asc, Cost asc), then
+ * by row key so the order is stable. Non-finite values always sink to the bottom.
+ */
+export function compareRows(sort: TableSort = DEFAULT_SORT): (a: SortableRow, b: SortableRow) => number {
+  const by = (key: SortKey, dir: SortDir) => (a: SortableRow, b: SortableRow) => {
+    const va = SORT_VALUE[key](a);
+    const vb = SORT_VALUE[key](b);
+    const fa = Number.isFinite(va);
+    const fb = Number.isFinite(vb);
+    if (!fa || !fb) return fa === fb ? 0 : fa ? -1 : 1;
+    return dir === "asc" ? va - vb : vb - va;
+  };
+  const chain = [by(sort.key, sort.dir), ...TIE_ORDER.filter((k) => k !== sort.key).map((k) => by(k, SORT_START[k]))];
+  return (a, b) => {
+    for (const cmp of chain) {
+      const d = cmp(a, b);
+      if (d !== 0) return d;
+    }
+    const ka = rowKey(a);
+    const kb = rowKey(b);
+    return ka < kb ? -1 : ka > kb ? 1 : 0;
+  };
+}
+
+/** Next sort after clicking a column header: toggle the active column, else start the new one better-first. */
+export function nextSort(current: TableSort, key: SortKey): TableSort {
+  if (current.key === key) return { key, dir: current.dir === "asc" ? "desc" : "asc" };
+  return { key, dir: SORT_START[key] };
+}
+
+/** `89% (32/36)` text parts; counts are omitted when the row lacks wins/games (older seasons). */
+export function winCounts(row: { wins?: number; games?: number }): string | null {
+  const { wins, games } = row;
+  if (typeof wins !== "number" || typeof games !== "number" || !Number.isFinite(wins) || !(games > 0)) return null;
+  return `${wins}/${games}`;
+}

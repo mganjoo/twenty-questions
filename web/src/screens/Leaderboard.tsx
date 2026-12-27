@@ -4,6 +4,8 @@ import type { ReasoningEffort } from "../../../src/engine/chat";
 import type { LeaderboardRow } from "../../../src/engine/scoring";
 import { modelName } from "../lib/clients";
 import {
+  compareRows,
+  DEFAULT_SORT,
   effortSeries,
   formatAxisCost,
   formatCost,
@@ -11,6 +13,7 @@ import {
   headlineRowKeys,
   type LabelInput,
   logTicks,
+  nextSort,
   paretoFrontier,
   type PlacedLabel,
   placeLabels,
@@ -19,10 +22,13 @@ import {
   rowKey,
   shortEffort,
   shortModelName,
+  type SortKey,
   stepFrontierAreaPath,
   stepFrontierPath,
   stepFrontierSegments,
+  type TableSort,
   trajectoryPath,
+  winCounts,
   winRateAxis,
 } from "../lib/frontier";
 import { Back, Link } from "../ui";
@@ -909,6 +915,12 @@ function CostFrontierChart({ rows, active, onActive }: ChartProps) {
   );
 }
 
+const SORT_COLUMNS: readonly { key: SortKey; label: string }[] = [
+  { key: "win", label: "Win %" },
+  { key: "turns", label: "Turns" },
+  { key: "cost", label: "Cost" },
+];
+
 export function Leaderboard({ initial, initialActive }: { initial?: Board | null; initialActive?: string | null }) {
   const [board, setBoard] = useState<Board | null | undefined>(initial);
   const [open, setOpen] = useState<string | null>(null);
@@ -919,15 +931,13 @@ export function Leaderboard({ initial, initialActive }: { initial?: Board | null
     loadBoard().then(setBoard);
   }, [initial]);
 
-  const sortedRows = useMemo(
-    () =>
-      board
-        ? [...board.rows].sort(
-            (a, b) => b.winRate - a.winRate || rowAvgTurns(a) - rowAvgTurns(b) || rowCost(a) - rowCost(b),
-          )
-        : [],
-    [board],
-  );
+  const [sort, setSort] = useState<TableSort>(DEFAULT_SORT);
+
+  // Chart and rank numbers always use the default ranking; only the table order follows the chosen sort.
+  const sortedRows = useMemo(() => (board ? [...board.rows].sort(compareRows(DEFAULT_SORT)) : []), [board]);
+  const tableRows = useMemo(() => [...sortedRows].sort(compareRows(sort)), [sortedRows, sort]);
+  const rankOf = useMemo(() => new Map(sortedRows.map((r, i) => [rowKey(r), i + 1])), [sortedRows]);
+  const paretoIds = useMemo(() => paretoFrontier(sortedRows).ids, [sortedRows]);
 
   const multiEffortGuessers = useMemo(() => {
     const counts = new Map<string, number>();
@@ -954,15 +964,34 @@ export function Leaderboard({ initial, initialActive }: { initial?: Board | null
         <>
           <CostFrontierChart rows={sortedRows} active={activeKey} onActive={setActiveKey} />
           <div className="board">
-            <div className="row head">
+            <div className="row head" role="row">
               <div />
-              <div>Model</div>
+              <div role="columnheader">Model</div>
               <div className="hide-sm" />
-              <div className="num">Win</div>
-              <div className="num">Turns</div>
-              <div className="num">Cost</div>
+              {SORT_COLUMNS.map(({ key: col, label }) => {
+                const on = sort.key === col;
+                return (
+                  <div
+                    key={col}
+                    className="num"
+                    role="columnheader"
+                    aria-sort={on ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}
+                  >
+                    <button
+                      type="button"
+                      className={on ? "sort-head on" : "sort-head"}
+                      onClick={() => setSort((cur) => nextSort(cur, col))}
+                    >
+                      <span className="sort-arrow" aria-hidden="true">
+                        {on ? (sort.dir === "asc" ? "↑" : "↓") : ""}
+                      </span>
+                      {label}
+                    </button>
+                  </div>
+                );
+              })}
             </div>
-            {sortedRows.map((r, i) => {
+            {tableRows.map((r, i) => {
               const key = rowKey(r);
               const avgTurns = rowAvgTurns(r);
               const barPct = Math.max(0, Math.min(100, r.winRate * 100));
@@ -972,19 +1001,24 @@ export function Leaderboard({ initial, initialActive }: { initial?: Board | null
               const isActive = activeKey === key;
               const isSibling =
                 !isActive && activeGuesser !== null && r.guesser === activeGuesser && multiEffortGuessers.has(r.guesser);
-              const rowClass = isActive ? "row panel active" : isSibling ? "row panel sibling" : "row panel";
+              const pareto = paretoIds.has(key);
+              const rowClass = `row panel${pareto ? " pareto" : ""}${isActive ? " active" : isSibling ? " sibling" : ""}`;
+              const counts = winCounts(r);
               const cells = (
                 <>
-                  <div className="rank">{i + 1}</div>
+                  <div className="rank">{rankOf.get(key)}</div>
                   <div className="model-cell">
                     <span className="model">{modelName(r.guesser)}</span>
                     {r.effort && <span className="effort-tag">{r.effort}</span>}
+                    {pareto && <span className="pareto-badge">Pareto</span>}
                     <div className="maker">{r.guesser.split("/")[0]}</div>
                   </div>
                   <div className="bar hide-sm">
                     <motion.div initial={{ width: 0 }} animate={{ width: `${barPct}%` }} transition={{ delay: 0.3 + i * 0.06, duration: 0.8 }} />
                   </div>
-                  <div className="num primary">{Math.round(r.winRate * 100)}%</div>
+                  <div className="num primary">
+                    {Math.round(r.winRate * 100)}%{counts && <span className="win-count"> ({counts})</span>}
+                  </div>
                   <div className="num secondary">{formatTurns(avgTurns)}</div>
                   <div className="num">{formatCost(rowCost(r))}</div>
                 </>
@@ -994,7 +1028,7 @@ export function Leaderboard({ initial, initialActive }: { initial?: Board | null
                 onMouseLeave: () => setActiveKey((cur) => (cur === key ? null : cur)),
               };
               return (
-                <motion.div key={key} initial={{ opacity: 0, x: -24 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: i * 0.06 }}>
+                <motion.div key={key} layout="position" initial={{ opacity: 0, x: -24 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: i * 0.06, layout: { delay: 0, duration: 0.3 } }}>
                   {replays.length > 0 ? (
                     <button
                       type="button"
