@@ -19,6 +19,7 @@ import {
   rowAvgTurns,
   rowCost,
   rowKey,
+  segmentsIntersect,
   shortEffort,
   shortModelName,
   stepFrontierAreaPath,
@@ -363,115 +364,171 @@ describe("effortSeries & trajectoryPath", () => {
     expect(label!.y).toBeGreaterThan(80);
   });
 
-  it("places all 17 Season 4 headline models at desktop width with zero pairwise overlaps or clipping", () => {
-    const width = 910;
-    const height = 376;
-    const pad = { top: 48, right: 28, bottom: 32, left: 42 };
-    const plotW = width - pad.left - pad.right;
-    const plotH = height - pad.top - pad.bottom;
+  it("places all 17 Season 4 headline models across desktop widths with zero overlaps, clipping, or leader-frontier crossings", () => {
+    for (const width of [768, 864, 880, 910, 960, 1024]) {
+      const height = 376;
+      const pad = { top: 48, right: 28, bottom: 32, left: 42 };
+      const plotW = width - pad.left - pad.right;
+      const plotH = height - pad.top - pad.bottom;
 
-    const logs = season4.rows.map((r) => Math.log10(rowCost(r)));
-    const rawMin = Math.min(...logs);
-    const rawMax = Math.max(...logs);
-    const rawSpan = rawMax - rawMin;
-    const xMinLog = rawMin - Math.max(0.18, rawSpan * 0.09);
-    const xMaxLog = rawMax + Math.max(0.24, rawSpan * 0.13);
-    const { yTop, yBottom } = winRateAxis(Math.min(...season4.rows.map((r) => r.winRate)));
-    const xOf = (cost: number) => pad.left + ((Math.log10(cost) - xMinLog) / (xMaxLog - xMinLog)) * plotW;
-    const yOf = (rate: number) => pad.top + ((yTop - rate) / (yTop - yBottom)) * plotH;
+      const logs = season4.rows.map((r) => Math.log10(rowCost(r)));
+      const rawMin = Math.min(...logs);
+      const rawMax = Math.max(...logs);
+      const rawSpan = rawMax - rawMin;
+      const xMinLog = rawMin - Math.max(0.18, rawSpan * 0.09);
+      const xMaxLog = rawMax + Math.max(0.24, rawSpan * 0.13);
+      const { yTop, yBottom } = winRateAxis(Math.min(...season4.rows.map((r) => r.winRate)));
+      const xOf = (cost: number) => pad.left + ((Math.log10(cost) - xMinLog) / (xMaxLog - xMinLog)) * plotW;
+      const yOf = (rate: number) => pad.top + ((yTop - rate) / (yTop - yBottom)) * plotH;
 
-    const { frontier, ids: frontierIds } = paretoFrontier(season4.rows);
-    const headlineIds = headlineRowKeys(season4.rows, frontierIds);
-    const allNames = season4.rows.map((r) => modelName(r.guesser));
-    const counts = new Map<string, number>();
-    for (const r of season4.rows) counts.set(r.guesser, (counts.get(r.guesser) ?? 0) + 1);
+      const { frontier, ids: frontierIds } = paretoFrontier(season4.rows);
+      const headlineIds = headlineRowKeys(season4.rows, frontierIds);
+      const allNames = season4.rows.map((r) => modelName(r.guesser));
+      const counts = new Map<string, number>();
+      for (const r of season4.rows) counts.set(r.guesser, (counts.get(r.guesser) ?? 0) + 1);
 
-    const pts = season4.rows.map((r) => ({
-      key: rowKey(r),
-      row: r,
-      x: xOf(rowCost(r)),
-      y: yOf(r.winRate),
-      frontier: frontierIds.has(rowKey(r)),
-      headline: headlineIds.has(rowKey(r)),
-      shortName: shortModelName(modelName(r.guesser), allNames),
-      effortShort: shortEffort(r.effort),
-      multiEffort: (counts.get(r.guesser) ?? 0) > 1,
-    }));
+      const pts = season4.rows.map((r) => ({
+        key: rowKey(r),
+        row: r,
+        x: xOf(rowCost(r)),
+        y: yOf(r.winRate),
+        frontier: frontierIds.has(rowKey(r)),
+        headline: headlineIds.has(rowKey(r)),
+        shortName: shortModelName(modelName(r.guesser), allNames),
+        effortShort: shortEffort(r.effort),
+        multiEffort: (counts.get(r.guesser) ?? 0) > 1,
+      }));
 
-    const frontierPts = frontier.map((r) => ({ x: xOf(rowCost(r)), y: yOf(r.winRate) }));
-    const maxPointX = Math.max(...pts.map((p) => p.x));
-    const frontierSegments = stepFrontierSegments(frontierPts, maxPointX);
-    const ptByKey = new Map(pts.map((p) => [p.key, p]));
-    const trajSegments = effortSeries(season4.rows).flatMap((s) =>
-      trajectoryPath(
-        s.rows.map((r) => ptByKey.get(rowKey(r))!),
-        pts,
-      ).avoidSegments,
-    );
+      const frontierPts = frontier.map((r) => ({ x: xOf(rowCost(r)), y: yOf(r.winRate) }));
+      const maxPointX = Math.max(...pts.map((p) => p.x));
+      const frontierSegments = stepFrontierSegments(frontierPts, maxPointX);
+      const ptByKey = new Map(pts.map((p) => [p.key, p]));
+      const trajSegments = effortSeries(season4.rows).flatMap((s) =>
+        trajectoryPath(
+          s.rows.map((r) => ptByKey.get(rowKey(r))!),
+          pts,
+        ).avoidSegments,
+      );
 
-    const inputs: LabelInput[] = pts.map((p) => {
-      if (p.frontier) {
+      const inputs: LabelInput[] = pts.map((p) => {
+        if (p.frontier) {
+          return {
+            id: p.key,
+            label: p.multiEffort ? `${p.shortName} · ${p.effortShort}` : p.shortName,
+            sublabel: `${Math.round(p.row.winRate * 100)}% · ${formatCost(rowCost(p.row))}`,
+            x: p.x,
+            y: p.y,
+            frontier: true,
+            priority: "frontier",
+            required: true,
+            fontSize: 11.5,
+          };
+        }
+        if (p.headline) {
+          return {
+            id: p.key,
+            label: p.multiEffort ? `${p.shortName} · ${p.effortShort}` : p.shortName,
+            x: p.x,
+            y: p.y,
+            frontier: false,
+            priority: "headline",
+            required: true,
+            fontSize: 11,
+          };
+        }
         return {
           id: p.key,
-          label: p.multiEffort ? `${p.shortName} · ${p.effortShort}` : p.shortName,
-          sublabel: `${Math.round(p.row.winRate * 100)}% · ${formatCost(rowCost(p.row))}`,
-          x: p.x,
-          y: p.y,
-          frontier: true,
-          priority: "frontier",
-          required: true,
-          fontSize: 11.5,
-        };
-      }
-      if (p.headline) {
-        return {
-          id: p.key,
-          label: p.multiEffort ? `${p.shortName} · ${p.effortShort}` : p.shortName,
+          label: p.effortShort,
           x: p.x,
           y: p.y,
           frontier: false,
-          priority: "headline",
-          required: true,
-          fontSize: 11,
+          priority: "waypoint",
+          required: false,
+          fontSize: 9.8,
         };
+      });
+
+      const bounds = { left: pad.left + 4, top: 8, right: width - pad.right + 4, bottom: pad.top + plotH - 2 };
+      const placed = placeLabels(inputs, bounds, 11.5, pts, {
+        frontierSegments,
+        avoidSegments: trajSegments,
+        avoidBoxes: [{ left: 0, top: 0, right: 80, bottom: 20 }],
+        labelPad: 5,
+      });
+
+      // All 17 headline configs (4 frontier + 13 non-frontier) must be placed directly
+      for (const p of pts) {
+        if (p.headline) expect(placed.has(p.key), `w=${width} missing ${p.key}`).toBe(true);
       }
-      return {
-        id: p.key,
-        label: p.effortShort,
-        x: p.x,
-        y: p.y,
-        frontier: false,
-        priority: "waypoint",
-        required: false,
-        fontSize: 9.8,
-      };
-    });
 
-    const bounds = { left: pad.left + 4, top: 8, right: width - pad.right + 4, bottom: pad.top + plotH - 2 };
-    const placed = placeLabels(inputs, bounds, 11.5, pts, {
-      avoidSegments: [...frontierSegments, ...trajSegments],
-      avoidBoxes: [{ left: 0, top: 0, right: 80, bottom: 20 }],
-      labelPad: 5,
-    });
+      // Zero pairwise overlaps, zero clipping, and zero leader lines crossing the Pareto staircase
+      const entries = [...placed.entries()];
+      for (let i = 0; i < entries.length; i++) {
+        const [idA, a] = entries[i]!;
+        expect(a.box.left, `w=${width} ${idA} left`).toBeGreaterThanOrEqual(bounds.left);
+        expect(a.box.right, `w=${width} ${idA} right`).toBeLessThanOrEqual(bounds.right);
+        expect(a.box.top, `w=${width} ${idA} top`).toBeGreaterThanOrEqual(bounds.top);
+        expect(a.box.bottom, `w=${width} ${idA} bottom`).toBeLessThanOrEqual(bounds.bottom);
+        if (a.leader) {
+          const lA = { x: a.leader.x1, y: a.leader.y1 };
+          const lB = { x: a.leader.x2, y: a.leader.y2 };
+          for (const [sa, sb] of frontierSegments) {
+            expect(
+              segmentsIntersect(lA, lB, sa, sb),
+              `w=${width} ${idA} leader crosses frontier (${sa.x},${sa.y})->(${sb.x},${sb.y})`,
+            ).toBe(false);
+          }
+        }
+        for (let j = i + 1; j < entries.length; j++) {
+          const [idB, b] = entries[j]!;
+          expect(rectsOverlap(a.box, b.box, 0), `w=${width} ${idA} overlaps ${idB}`).toBe(false);
+        }
+      }
+    }
+  });
 
-    // All 17 headline configs (4 frontier + 13 non-frontier) must be placed directly
-    for (const p of pts) {
-      if (p.headline) expect(placed.has(p.key)).toBe(true);
+  it("penalizes leader lines crossing the frontier staircase without making it a hard failure", () => {
+    const frontierSegs = stepFrontierSegments([
+      { x: 100, y: 200 },
+      { x: 200, y: 100 },
+      { x: 360, y: 80 },
+    ]);
+
+    // Dot sits just right of the vertical riser at x=200; close right slots are blocked by an obstacle box,
+    // leaving a closer leader across the riser to the left vs. a farther non-crossing leader to the right.
+    const preferClean = placeLabels(
+      [{ id: "m", label: "Model X", x: 222, y: 150, frontier: false, priority: "headline", required: true }],
+      { left: 40, top: 20, right: 420, bottom: 260 },
+      11,
+      [{ x: 222, y: 150 }],
+      {
+        frontierSegments: frontierSegs,
+        avoidBoxes: [{ left: 226, top: 115, right: 270, bottom: 175 }],
+      },
+    );
+    const clean = preferClean.get("m")!;
+    expect(clean).toBeDefined();
+    expect(clean.x).toBeGreaterThan(200);
+    if (clean.leader) {
+      const lA = { x: clean.leader.x1, y: clean.leader.y1 };
+      const lB = { x: clean.leader.x2, y: clean.leader.y2 };
+      for (const [sa, sb] of frontierSegs) {
+        expect(segmentsIntersect(lA, lB, sa, sb)).toBe(false);
+      }
     }
 
-    // Zero pairwise bounding-box overlaps and zero out-of-bounds clipping across every placed label
-    const entries = [...placed.entries()];
-    for (let i = 0; i < entries.length; i++) {
-      const [idA, a] = entries[i]!;
-      expect(a.box.left, `${idA} left`).toBeGreaterThanOrEqual(bounds.left);
-      expect(a.box.right, `${idA} right`).toBeLessThanOrEqual(bounds.right);
-      expect(a.box.top, `${idA} top`).toBeGreaterThanOrEqual(bounds.top);
-      expect(a.box.bottom, `${idA} bottom`).toBeLessThanOrEqual(bounds.bottom);
-      for (let j = i + 1; j < entries.length; j++) {
-        const [idB, b] = entries[j]!;
-        expect(rectsOverlap(a.box, b.box, 0), `${idA} overlaps ${idB}`).toBe(false);
-      }
-    }
+    // When the right side is out of bounds, a required label still crosses the frontier rather than clipping or dropping.
+    const forcedCross = placeLabels(
+      [{ id: "m", label: "Model X", x: 222, y: 150, frontier: false, priority: "headline", required: true }],
+      { left: 40, top: 120, right: 235, bottom: 180 },
+      11,
+      [{ x: 222, y: 150 }],
+      { frontierSegments: frontierSegs },
+    );
+    const forced = forcedCross.get("m")!;
+    expect(forced).toBeDefined();
+    expect(forced.box.left).toBeGreaterThanOrEqual(40);
+    expect(forced.box.right).toBeLessThanOrEqual(235);
   });
 
   it("fans out crowded synthetic clusters with leader lines and zero pairwise overlaps", () => {

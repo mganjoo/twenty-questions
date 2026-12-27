@@ -17,6 +17,8 @@ import {
   paretoFrontier,
   type PlacedLabel,
   placeLabels,
+  type Rect,
+  rectsOverlap,
   rowAvgTurns,
   rowCost,
   rowKey,
@@ -267,7 +269,8 @@ function CostFrontierChart({ rows, active, onActive }: ChartProps) {
 
     const labelBounds = { left: pad.left + 4, top: 8, right: width - pad.right + 4, bottom: pad.top + plotH - 2 };
     const labels = placeLabels(labelInputs, labelBounds, compact ? 10.5 : 11.5, points, {
-      avoidSegments: [...frontierSegments, ...trajectories.flatMap((t) => t.avoidSegments)],
+      frontierSegments,
+      avoidSegments: trajectories.flatMap((t) => t.avoidSegments),
       avoidBoxes: [{ left: 0, top: 0, right: 80, bottom: 20 }],
       labelPad: compact ? 4 : 5,
     });
@@ -433,6 +436,53 @@ function CostFrontierChart({ rows, active, onActive }: ChartProps) {
           },
         )
       : new Map();
+
+  const siblingPills: Array<{ key: string; text: string; cx: number; cy: number; pillW: number; pillH: number; box: Rect }> = [];
+  if (activeTrajectory && siblingLabels.size > 0) {
+    for (const pt of activeTrajectory.points) {
+      const placed = siblingLabels.get(pt.key);
+      if (!placed || !pt.row.effort) continue;
+      const text = shortEffort(pt.row.effort);
+      const pillH = 17;
+      const pillW = Math.max(28, Math.round(text.length * 6.2 + 12));
+      const rawCx =
+        placed.anchor === "start"
+          ? placed.x + pillW / 2 - 2
+          : placed.anchor === "end"
+            ? placed.x - pillW / 2 + 2
+            : placed.x;
+      const cx = Math.max(pillW / 2 + 2, Math.min(width - pillW / 2 - 2, rawCx));
+      const cy = Math.max(pillH / 2 + 2, Math.min(height - pillH / 2 - 2, placed.y - 3.5));
+      siblingPills.push({
+        key: pt.key,
+        text,
+        cx,
+        cy,
+        pillW,
+        pillH,
+        box: {
+          left: cx - pillW / 2,
+          right: cx + pillW / 2,
+          top: cy - pillH / 2,
+          bottom: cy + pillH / 2,
+        },
+      });
+    }
+  }
+
+  // Hover overlays that may occlude resting labels (without moving them).
+  const overlayBoxes: Rect[] = [];
+  if (callout) {
+    overlayBoxes.push({
+      left: callout.cx - callout.pillW / 2,
+      right: callout.cx + callout.pillW / 2,
+      top: callout.cy - callout.pillH / 2,
+      bottom: callout.cy + callout.pillH / 2,
+    });
+  }
+  for (const pill of siblingPills) {
+    overlayBoxes.push(pill.box);
+  }
 
   const hasBaseTick = yTicks.includes(yBottom);
 
@@ -652,14 +702,15 @@ function CostFrontierChart({ rows, active, onActive }: ChartProps) {
             </g>
           )}
 
-          {/* Direct resting labels (frontier callouts with win% · cost, headline model names, compact waypoint effort tags) */}
+          {/* Direct resting labels (precomputed once per dataset/width; hover dims or hides occluded labels without moving them) */}
           <g pointerEvents="none">
-            {orderedPoints.map((pt) => {
+            {points.map((pt) => {
               const isActive = pt.key === active;
               const isSibling = siblingKeys.has(pt.key);
               const dimmed = active !== null && !isActive && !isSibling;
               const placed = labels.get(pt.key);
               if (!placed || isActive || isSibling) return null;
+              if (overlayBoxes.length > 0 && overlayBoxes.some((box) => rectsOverlap(placed.box, box, 2))) return null;
               const subDy = compact ? 12.5 : 13.5;
 
               return (
@@ -846,40 +897,25 @@ function CostFrontierChart({ rows, active, onActive }: ChartProps) {
           })}
 
           {/* Compact effort badges on sibling points when hovering/focusing a multi-effort model */}
-          {activeTrajectory && siblingLabels.size > 0 && (
+          {siblingPills.length > 0 && (
             <g pointerEvents="none">
-              {activeTrajectory.points.map((pt) => {
-                const placed = siblingLabels.get(pt.key);
-                if (!placed || !pt.row.effort) return null;
-                const text = shortEffort(pt.row.effort);
-                const pillH = 17;
-                const pillW = Math.max(28, Math.round(text.length * 6.2 + 12));
-                const rawCx =
-                  placed.anchor === "start"
-                    ? placed.x + pillW / 2 - 2
-                    : placed.anchor === "end"
-                      ? placed.x - pillW / 2 + 2
-                      : placed.x;
-                const cx = Math.max(pillW / 2 + 2, Math.min(width - pillW / 2 - 2, rawCx));
-                const cy = Math.max(pillH / 2 + 2, Math.min(height - pillH / 2 - 2, placed.y - 3.5));
-                return (
-                  <g key={pt.key} className="effort-sibling-pill" data-sibling-label={pt.key}>
-                    <rect
-                      x={cx - pillW / 2}
-                      y={cy - pillH / 2}
-                      width={pillW}
-                      height={pillH}
-                      rx={pillH / 2}
-                      fill="rgba(14, 18, 44, 0.94)"
-                      stroke="var(--accent)"
-                      strokeWidth={1.1}
-                    />
-                    <text x={cx} y={cy + 3.5} textAnchor="middle" className="effort-sibling-text">
-                      {text}
-                    </text>
-                  </g>
-                );
-              })}
+              {siblingPills.map((pill) => (
+                <g key={pill.key} className="effort-sibling-pill" data-sibling-label={pill.key}>
+                  <rect
+                    x={pill.cx - pill.pillW / 2}
+                    y={pill.cy - pill.pillH / 2}
+                    width={pill.pillW}
+                    height={pill.pillH}
+                    rx={pill.pillH / 2}
+                    fill="rgba(14, 18, 44, 0.94)"
+                    stroke="var(--accent)"
+                    strokeWidth={1.1}
+                  />
+                  <text x={pill.cx} y={pill.cy + 3.5} textAnchor="middle" className="effort-sibling-text">
+                    {pill.text}
+                  </text>
+                </g>
+              ))}
             </g>
           )}
 

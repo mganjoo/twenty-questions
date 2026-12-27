@@ -290,6 +290,55 @@ describe("Leaderboard", () => {
     expect(activeAstraHtml).toContain('class="row panel" data-row-key="openai/gpt-6.2-astra@medium"');
   });
 
+  it("keeps every visible resting label at identical coordinates regardless of which point is hovered", () => {
+    const extractLabelPositions = (html: string) => {
+      const positions = new Map<string, { x: string; y: string; anchor: string; leader: string | null }>();
+      const groupRe = /<g class="frontier-label-group[^"]*">(?:<line ([^>]+)\/>)?<text ([^>]+)>/g;
+      for (const m of html.matchAll(groupRe)) {
+        const lineAttrs = m[1] ?? null;
+        const textAttrs = m[2]!;
+        const key = textAttrs.match(/data-chart-label="([^"]+)"/)?.[1];
+        const x = textAttrs.match(/\bx="([^"]+)"/)?.[1];
+        const y = textAttrs.match(/\by="([^"]+)"/)?.[1];
+        const anchor = textAttrs.match(/text-anchor="([^"]+)"/)?.[1];
+        if (!key || !x || !y || !anchor) continue;
+        const leader = lineAttrs
+          ? ["x1", "y1", "x2", "y2"].map((a) => lineAttrs.match(new RegExp(`${a}="([^"]+)"`))?.[1] ?? "").join(",")
+          : null;
+        positions.set(key, { x, y, anchor, leader });
+      }
+      return positions;
+    };
+
+    const restingHtml = renderToStaticMarkup(createElement(Leaderboard, { initial: season4 }));
+    const resting = extractLabelPositions(restingHtml);
+    expect(resting.size).toBeGreaterThanOrEqual(17);
+
+    for (const activeKey of [
+      "openai/gpt-6.2-sol@high",
+      "anthropic/claude-opus-5.5@medium",
+      "google/gemini-4-neon@high",
+      "openai/gpt-6.3-astra@medium",
+    ]) {
+      const hoveredHtml = renderToStaticMarkup(createElement(Leaderboard, { initial: season4, initialActive: activeKey }));
+      const hovered = extractLabelPositions(hoveredHtml);
+      expect(hovered.has(activeKey)).toBe(false);
+      expect(hovered.size).toBeGreaterThan(10);
+      for (const [key, pos] of hovered) {
+        expect(pos, `${key} moved when hovering ${activeKey}`).toEqual(resting.get(key));
+      }
+    }
+
+    // Hovering Opus 5.5 hides occluded Sol 6.2 frontier label behind the callout pill instead of moving it
+    const opusHover = extractLabelPositions(
+      renderToStaticMarkup(createElement(Leaderboard, { initial: season4, initialActive: "anthropic/claude-opus-5.5@medium" })),
+    );
+    expect(opusHover.has("openai/gpt-6.2-sol@high")).toBe(false);
+    expect(opusHover.get("deepseek/deepseek-v4.1-flash-1017@high")).toEqual(
+      resting.get("deepseek/deepseek-v4.1-flash-1017@high"),
+    );
+  });
+
   it("lists every Season 4 config with Pareto badges, win counts, and sortable numeric headers", () => {
     const html = renderToStaticMarkup(createElement(Leaderboard, { initial: season4 }));
     const rowKeys = [...html.matchAll(/<div class="row panel[^"]*" data-row-key="([^"]+)">/g)].map((m) => m[1]);

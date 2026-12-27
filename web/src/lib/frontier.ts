@@ -514,15 +514,25 @@ const HEADLINE_CANDIDATES: readonly Candidate[] = [
   { dx: -38, dy: -22, anchor: "end", baseCost: 108, leader: true },
   { dx: 38, dy: 28, anchor: "start", baseCost: 112, leader: true },
   { dx: -38, dy: 28, anchor: "end", baseCost: 115, leader: true },
+  { dx: 42, dy: 10, anchor: "start", baseCost: 122, leader: true },
+  { dx: -42, dy: 10, anchor: "end", baseCost: 125, leader: true },
+  { dx: 42, dy: -10, anchor: "start", baseCost: 128, leader: true },
+  { dx: -42, dy: -10, anchor: "end", baseCost: 131, leader: true },
+  { dx: 42, dy: 36, anchor: "start", baseCost: 138, leader: true },
+  { dx: -42, dy: 36, anchor: "end", baseCost: 141, leader: true },
   // Ring 3: wider escape ring for very dense future clusters
   { dx: 50, dy: -10, anchor: "start", baseCost: 150, leader: true },
   { dx: -50, dy: -10, anchor: "end", baseCost: 154, leader: true },
+  { dx: 54, dy: 10, anchor: "start", baseCost: 156, leader: true },
+  { dx: -54, dy: 10, anchor: "end", baseCost: 160, leader: true },
   { dx: 50, dy: 16, anchor: "start", baseCost: 158, leader: true },
   { dx: -50, dy: 16, anchor: "end", baseCost: 162, leader: true },
   { dx: 30, dy: -38, anchor: "start", baseCost: 166, leader: true },
   { dx: -30, dy: -38, anchor: "end", baseCost: 170, leader: true },
   { dx: 30, dy: 42, anchor: "start", baseCost: 174, leader: true },
   { dx: -30, dy: 42, anchor: "end", baseCost: 178, leader: true },
+  { dx: 66, dy: 10, anchor: "start", baseCost: 190, leader: true },
+  { dx: -66, dy: 10, anchor: "end", baseCost: 193, leader: true },
   { dx: 66, dy: -24, anchor: "start", baseCost: 195, leader: true },
   { dx: -66, dy: -24, anchor: "end", baseCost: 198, leader: true },
   { dx: 66, dy: 28, anchor: "start", baseCost: 202, leader: true },
@@ -595,13 +605,26 @@ function segmentIntersectsRect(a: Point, b: Point, r: Rect, pad = 2): boolean {
   return t0 <= t1;
 }
 
-function segmentsProperlyCross(a: Point, b: Point, c: Point, d: Point): boolean {
+/** Returns true if closed line segments `ab` and `cd` cross or touch (including at corners/endpoints). */
+export function segmentsIntersect(a: Point, b: Point, c: Point, d: Point): boolean {
   const cross = (p: Point, q: Point, r: Point) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+  const onSeg = (p: Point, q: Point, r: Point) =>
+    r.x >= Math.min(p.x, q.x) - 1e-6 &&
+    r.x <= Math.max(p.x, q.x) + 1e-6 &&
+    r.y >= Math.min(p.y, q.y) - 1e-6 &&
+    r.y <= Math.max(p.y, q.y) + 1e-6;
   const d1 = cross(a, b, c);
   const d2 = cross(a, b, d);
   const d3 = cross(c, d, a);
   const d4 = cross(c, d, b);
-  return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) {
+    return true;
+  }
+  if (Math.abs(d1) <= 1e-6 && onSeg(a, b, c)) return true;
+  if (Math.abs(d2) <= 1e-6 && onSeg(a, b, d)) return true;
+  if (Math.abs(d3) <= 1e-6 && onSeg(c, d, a)) return true;
+  if (Math.abs(d4) <= 1e-6 && onSeg(c, d, b)) return true;
+  return false;
 }
 
 function computeLeader(
@@ -634,7 +657,9 @@ function computeLeader(
 }
 
 export interface PlaceLabelsOptions {
-  /** Staircase / connector segments that labels should steer clear of (e.g. Pareto staircase, effort paths). */
+  /** Frontier staircase segments that labels and leader lines strongly avoid crossing. */
+  frontierSegments?: readonly Segment[];
+  /** Additional connector segments that labels should steer clear of (e.g. effort trajectories). */
   avoidSegments?: readonly Segment[];
   /** Additional static bounding boxes to avoid (e.g. floating active callout pill, axis title). */
   avoidBoxes?: readonly Rect[];
@@ -663,6 +688,7 @@ export function placeLabels(
   const placed = new Map<string, PlacedLabel>();
   const boxes: Rect[] = [...(options?.avoidBoxes ?? [])];
   const obstacles = allPoints ?? items;
+  const frontierSegments = options?.frontierSegments ?? [];
   const avoidSegments = options?.avoidSegments ?? [];
   const leaderSegments: Segment[] = [];
   const labelPad = options?.labelPad ?? 5;
@@ -726,6 +752,12 @@ export function placeLabels(
         const ptBox: Rect = { left: pt.x - dotR, right: pt.x + dotR, top: pt.y - dotR, bottom: pt.y + dotR };
         if (rectsOverlap(box, ptBox, 2)) score += 2_500;
       }
+      for (const [sa, sb] of frontierSegments) {
+        if (segmentIntersectsRect(sa, sb, box, prio === "waypoint" ? 2.5 : 3.5)) {
+          score += prio === "waypoint" ? 1_200 : 1_600;
+          break;
+        }
+      }
       for (const [sa, sb] of avoidSegments) {
         if (segmentIntersectsRect(sa, sb, box, prio === "waypoint" ? 2.5 : 3.5)) {
           score += prio === "waypoint" ? 1_100 : 1_400;
@@ -743,6 +775,7 @@ export function placeLabels(
         ? computeLeader({ x: item.x, y: item.y }, box, cand.anchor, cand.dy, item.frontier ? 11.5 : 6.5)
         : undefined;
       if (leader) {
+        const dot: Point = { x: item.x, y: item.y };
         const lA: Point = { x: leader.x1, y: leader.y1 };
         const lB: Point = { x: leader.x2, y: leader.y2 };
         for (const other of boxes) {
@@ -759,8 +792,18 @@ export function placeLabels(
             break;
           }
         }
+        for (const [sa, sb] of frontierSegments) {
+          // If the dot itself lies on this frontier segment (frontier point or tied win rate), test the offset leader so
+          // only leaders running along/back across the staircase are penalized; otherwise test from the dot center so
+          // points within `startGap` of the staircase cannot sneak a leader across it.
+          const origin = pointToSegmentDist(dot, sa, sb).dist < 0.5 ? lA : dot;
+          if (segmentsIntersect(origin, lB, sa, sb)) {
+            score += 1_100;
+            break;
+          }
+        }
         for (const [sa, sb] of avoidSegments) {
-          if (segmentsProperlyCross(lA, lB, sa, sb)) {
+          if (segmentsIntersect(lA, lB, sa, sb)) {
             score += 260;
             break;
           }
