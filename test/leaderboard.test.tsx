@@ -191,32 +191,74 @@ describe("Leaderboard", () => {
     expect(restingHtml).toContain('<span class="effort-tag">medium</span>');
     expect(restingHtml).toContain('data-row-key="google/gemini-4-neon@high"');
     expect(restingHtml).toContain('data-row-key="google/gemini-4-neon@low"');
-    expect(restingHtml).toContain("Gemini 4 Neon · high");
-    expect(restingHtml).toContain("Gemini 4 Neon · low");
+    expect(restingHtml).toContain("<tspan>Neon</tspan>");
+    expect(restingHtml).toContain(" · high</tspan>");
+    expect(restingHtml).toContain(" · low</tspan>");
     expect(restingHtml.match(/<button [^>]*class="row panel"/g) ?? []).toHaveLength(1);
     expect(restingHtml.match(/<div class="row panel"/g) ?? []).toHaveLength(2);
     expect(restingHtml).not.toContain('data-ci-whisker="true"');
 
-    // When active: renders 95% CI whisker, active effort trajectory, sibling pill, and win-rate+CI+effort callout pill
+    // When active: renders 95% CI whisker, active effort trajectory, sibling pill, and win-rate+wins+CI+effort callout pill
     const activeHtml = renderToStaticMarkup(
       createElement(Leaderboard, { initial: multiEffort, initialActive: "google/gemini-4-neon@high" }),
     );
     expect(activeHtml).toContain('data-ci-whisker="true"');
     expect(activeHtml).toContain('data-effort-trajectory="google/gemini-4-neon" data-active="true"');
     expect(activeHtml).toContain('data-sibling-label="google/gemini-4-neon@low"');
-    expect(activeHtml).toContain("Gemini 4 Neon (high) · 83% ±13% · 15.9 turns · 13.7¢");
+    expect(activeHtml).toContain("Gemini 4 Neon (high) · 83% (24/36) ±13% · 15.9 turns · 13.7¢");
     expect(activeHtml).toContain('class="row panel active" data-row-key="google/gemini-4-neon@high"');
     expect(activeHtml).toContain('class="row panel sibling" data-row-key="google/gemini-4-neon@low"');
     expect(activeHtml).not.toContain('class="row panel active" data-row-key="google/gemini-4-neon@low"');
     expect(activeHtml).not.toContain("NaN");
   });
 
-  it("renders all 24 Season 4 configs with multi-effort trajectories, sibling highlighting, and GPT-6.3 Astra", () => {
+  it("renders Season 4 staircase frontier, win% · cost callouts, all 17 headline labels, default effort trails, and interactive spotlight", () => {
     const restingHtml = renderToStaticMarkup(createElement(Leaderboard, { initial: season4 }));
     expect(restingHtml.match(/class="frontier-node /g) ?? []).toHaveLength(24);
     expect(restingHtml.match(/data-frontier="true"/g) ?? []).toHaveLength(4);
     expect(restingHtml.match(/data-frontier="false"/g) ?? []).toHaveLength(20);
+    expect(restingHtml.match(/data-waypoint="true"/g) ?? []).toHaveLength(7);
+
+    // Step-function staircase path (H/V segments, not cubic Bézier spline)
+    const curveMatch = restingHtml.match(/data-frontier-curve="true" d="([^"]+)"/);
+    expect(curveMatch).not.toBeNull();
+    expect(curveMatch![1]).toContain(" H ");
+    expect(curveMatch![1]).toContain(" V ");
+    expect(curveMatch![1]).not.toContain(" C ");
+
+    // Direct frontier win% · cost labels
+    expect(restingHtml).toContain("89% · 25.7¢");
+    expect(restingHtml).toContain("86% · 2.9¢");
+    expect(restingHtml).toContain("69% · 0.12¢");
+    expect(restingHtml).toContain("42% · 0.11¢");
+
+    // All 17 headline short names labeled directly on the SVG without requiring hover
+    for (const label of [
+      "Neon",
+      "Sol 6.2",
+      "DeepSeek V4.1",
+      "Haiku 5.5",
+      "Astra 6.2",
+      "Astra 6.3",
+      "Hydrogen",
+      "Fable 5.2",
+      "Muse Wonder",
+      "Opus 5.5",
+      "Terra 6.1",
+      "Qwen4 Max",
+      "Sonnet 5.5",
+      "Luna 6",
+      "Muse Ember",
+      "GLM-5.4",
+      "Grok 4.7",
+    ]) {
+      expect(restingHtml).toContain(label);
+    }
+
+    // Default effort trajectories with directional chevrons; no checkboxes or family legend
     expect(restingHtml).toContain("Effort path");
+    expect(restingHtml).toContain('class="effort-chevron rest"');
+    expect(restingHtml).not.toContain("<input");
     expect(restingHtml.match(/data-effort-trajectory="/g) ?? []).toHaveLength(4);
     expect(restingHtml).toContain('data-effort-trajectory="google/gemini-4-neon"');
     expect(restingHtml).toContain('data-effort-trajectory="openai/gpt-6.2-sol"');
@@ -230,8 +272,8 @@ describe("Leaderboard", () => {
       createElement(Leaderboard, { initial: season4, initialActive: "google/gemini-4-neon@high" }),
     );
     expect(activeNeonHtml).toContain('data-effort-trajectory="google/gemini-4-neon" data-active="true"');
-    expect(activeNeonHtml).toContain('data-row-key="google/gemini-4-neon@medium" data-frontier="false" data-sibling="true"');
-    expect(activeNeonHtml).toContain('data-row-key="google/gemini-4-neon@low" data-frontier="false" data-sibling="true"');
+    expect(activeNeonHtml).toContain('data-row-key="google/gemini-4-neon@medium" data-frontier="false" data-waypoint="true" data-sibling="true"');
+    expect(activeNeonHtml).toContain('data-row-key="google/gemini-4-neon@low" data-frontier="false" data-waypoint="true" data-sibling="true"');
     expect(activeNeonHtml).toContain('data-sibling-label="google/gemini-4-neon@medium"');
     expect(activeNeonHtml).toContain('data-sibling-label="google/gemini-4-neon@low"');
     expect(activeNeonHtml).toContain('class="row panel active" data-row-key="google/gemini-4-neon@high"');

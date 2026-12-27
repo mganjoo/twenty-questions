@@ -1,3 +1,4 @@
+import type { ReasoningEffort } from "../../../src/engine/chat";
 import type { LeaderboardRow } from "../../../src/engine/scoring";
 
 export type CostRow = Pick<LeaderboardRow, "guesser" | "winRate" | "costPerGame"> & {
@@ -21,23 +22,48 @@ export interface Rect {
   bottom: number;
 }
 
+export type LabelPriority = "frontier" | "headline" | "waypoint";
+
 export interface LabelInput {
   id: string;
   label: string;
+  /** Optional second line (e.g. "89% · 25.7¢" for Pareto frontier callouts). */
+  sublabel?: string;
   x: number;
   y: number;
   frontier: boolean;
+  /** Placement tier: frontier > headline > waypoint. Defaults from `frontier`. */
+  priority?: LabelPriority;
+  /** Always place this label (using stepped offset + hairline leader if tight). */
+  required?: boolean;
+  /** Individual font size override (e.g. smaller compact effort tags). */
+  fontSize?: number;
+}
+
+export interface LeaderLine {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
 }
 
 export interface PlacedLabel {
   x: number;
   y: number;
   anchor: "start" | "middle" | "end";
+  box: Rect;
+  leader?: LeaderLine;
 }
 
 /** Stable unique key for a leaderboard row, distinguishing effort levels of the same model. */
 export function rowKey(row: Pick<LeaderboardRow, "guesser" | "effort">): string {
   return row.effort ? `${row.guesser}@${row.effort}` : row.guesser;
+}
+
+/** Compact display tag for reasoning effort on chart trails (`medium` -> `med`). */
+export function shortEffort(effort: ReasoningEffort | undefined): string {
+  if (!effort) return "";
+  return effort === "medium" ? "med" : effort;
 }
 
 /** Penalized average turns (losses count as 21), with a legacy fallback when avgTurns is absent. */
@@ -108,8 +134,40 @@ export function paretoFrontier<T extends CostRow>(rows: readonly T[]): { frontie
   return { frontier, ids };
 }
 
-/** Fixed 0%–100% Y-axis bounds and clean quarter ticks for win rate. */
-export function winRateAxis(): { yTop: number; yBottom: number; yTicks: number[] } {
+/**
+ * Selects headline configs to label with full model names: every Pareto frontier
+ * config, plus the best-performing config (highest winRate, then lowest avgTurns,
+ * then lowest cost) of each model. Remaining multi-effort configs act as hollow waypoints.
+ */
+export function headlineRowKeys<T extends CostRow>(rows: readonly T[], frontierIds: ReadonlySet<string>): Set<string> {
+  const bestByGuesser = new Map<string, T>();
+  for (const r of rows) {
+    const prev = bestByGuesser.get(r.guesser);
+    if (
+      !prev ||
+      r.winRate > prev.winRate ||
+      (r.winRate === prev.winRate && rowAvgTurns(r) < rowAvgTurns(prev)) ||
+      (r.winRate === prev.winRate && rowAvgTurns(r) === rowAvgTurns(prev) && rowCost(r) < rowCost(prev))
+    ) {
+      bestByGuesser.set(r.guesser, r);
+    }
+  }
+  const keys = new Set<string>(frontierIds);
+  for (const r of bestByGuesser.values()) {
+    keys.add(rowKey(r));
+  }
+  return keys;
+}
+
+/**
+ * Clean win-rate Y-axis bounds and ticks. Anchors at 0%–100% by default, or zooms
+ * cleanly to 20%–100% (20% steps) when every plotted config wins at least 35% of games
+ * so dense mid/upper bands have room to breathe.
+ */
+export function winRateAxis(minRate?: number): { yTop: number; yBottom: number; yTicks: number[] } {
+  if (typeof minRate === "number" && Number.isFinite(minRate) && minRate >= 0.35) {
+    return { yTop: 1, yBottom: 0.2, yTicks: [0.2, 0.4, 0.6, 0.8, 1] };
+  }
   return { yTop: 1, yBottom: 0, yTicks: [0, 0.25, 0.5, 0.75, 1] };
 }
 
@@ -300,123 +358,59 @@ export function trajectoryPath(points: readonly Point[], obstacles?: readonly Po
   return { path, segments, avoidSegments };
 }
 
-interface CubicSpan {
-  p0: Point;
-  c1: Point;
-  c2: Point;
-  p1: Point;
-}
-
-function monotoneHermiteCubics(points: readonly Point[]): CubicSpan[] {
-  const n = points.length;
-  if (n < 3) return [];
-
-  const h: number[] = [];
-  const d: number[] = [];
-  for (let i = 0; i < n - 1; i++) {
-    const dx = points[i + 1]!.x - points[i]!.x;
-    const dy = points[i + 1]!.y - points[i]!.y;
-    h.push(dx);
-    d.push(dx === 0 ? 0 : dy / dx);
-  }
-
-  const m = new Array<number>(n).fill(0);
-  m[0] = d[0]!;
-  m[n - 1] = d[n - 2]!;
-  for (let i = 1; i < n - 1; i++) {
-    const d0 = d[i - 1]!;
-    const d1 = d[i]!;
-    if (d0 * d1 <= 0) {
-      m[i] = 0;
-    } else {
-      const w1 = 2 * h[i]! + h[i - 1]!;
-      const w2 = h[i]! + 2 * h[i - 1]!;
-      m[i] = (w1 + w2) / (w1 / d0 + w2 / d1);
-    }
-  }
-
-  for (let i = 0; i < n - 1; i++) {
-    const di = d[i]!;
-    if (di === 0) {
-      m[i] = 0;
-      m[i + 1] = 0;
-      continue;
-    }
-    const alpha = m[i]! / di;
-    const beta = m[i + 1]! / di;
-    const hypot = Math.hypot(alpha, beta);
-    if (hypot > 3) {
-      const scale = 3 / hypot;
-      m[i] = scale * alpha * di;
-      m[i + 1] = scale * beta * di;
-    }
-  }
-
-  const spans: CubicSpan[] = [];
-  for (let i = 0; i < n - 1; i++) {
-    const p0 = points[i]!;
-    const p1 = points[i + 1]!;
-    const step = h[i]! / 3;
-    spans.push({
-      p0,
-      c1: { x: p0.x + step, y: p0.y + step * m[i]! },
-      c2: { x: p1.x - step, y: p1.y - step * m[i + 1]! },
-      p1,
-    });
-  }
-  return spans;
-}
-
 /**
- * Fritsch–Carlson monotone cubic Hermite spline (with Brodlie weighted harmonic interior tangents)
- * converted to an SVG cubic Bézier path. Never overshoots or dips non-monotonically.
+ * Step-function Pareto staircase path: holds each frontier point's win rate horizontally
+ * to the next costlier frontier point, then steps vertically up (`H x_i V y_i`).
+ * Optionally extends the top shelf horizontally to `extendToX` (e.g. over pricier dominated points).
  */
-export function monotoneCurvePath(points: readonly Point[]): string {
-  const n = points.length;
-  if (n < 2) return "";
-  if (n === 2) {
-    const a = points[0]!;
-    const b = points[1]!;
-    return `M ${r2(a.x)} ${r2(a.y)} L ${r2(b.x)} ${r2(b.y)}`;
+export function stepFrontierPath(points: readonly Point[], extendToX?: number): string {
+  if (points.length === 0) return "";
+  const first = points[0]!;
+  if (points.length === 1) {
+    if (extendToX != null && extendToX > first.x + 0.5) {
+      return `M ${r2(first.x)} ${r2(first.y)} H ${r2(extendToX)}`;
+    }
+    return "";
   }
 
-  const spans = monotoneHermiteCubics(points);
-  let path = `M ${r2(points[0]!.x)} ${r2(points[0]!.y)}`;
-  for (const s of spans) {
-    path += ` C ${r2(s.c1.x)} ${r2(s.c1.y)} ${r2(s.c2.x)} ${r2(s.c2.y)} ${r2(s.p1.x)} ${r2(s.p1.y)}`;
+  let path = `M ${r2(first.x)} ${r2(first.y)}`;
+  for (let i = 1; i < points.length; i++) {
+    const curr = points[i]!;
+    path += ` H ${r2(curr.x)} V ${r2(curr.y)}`;
+  }
+  const last = points[points.length - 1]!;
+  if (extendToX != null && extendToX > last.x + 0.5) {
+    path += ` H ${r2(extendToX)}`;
   }
   return path;
 }
 
-/** Samples polyline segments along a monotone frontier curve for label collision avoidance. */
-export function sampleMonotoneCurve(points: readonly Point[], stepsPerSpan = 6): Segment[] {
-  if (points.length < 2) return [];
-  if (points.length === 2) return [[points[0]!, points[1]!]];
-
+/** Exact horizontal and vertical staircase segments for label collision avoidance. */
+export function stepFrontierSegments(points: readonly Point[], extendToX?: number): Segment[] {
+  if (points.length === 0) return [];
   const segs: Segment[] = [];
-  for (const s of monotoneHermiteCubics(points)) {
-    let prev = s.p0;
-    for (let step = 1; step <= stepsPerSpan; step++) {
-      const t = step / stepsPerSpan;
-      const mt = 1 - t;
-      const next: Point = {
-        x: mt ** 3 * s.p0.x + 3 * mt ** 2 * t * s.c1.x + 3 * mt * t ** 2 * s.c2.x + t ** 3 * s.p1.x,
-        y: mt ** 3 * s.p0.y + 3 * mt ** 2 * t * s.c1.y + 3 * mt * t ** 2 * s.c2.y + t ** 3 * s.p1.y,
-      };
-      segs.push([prev, next]);
-      prev = next;
-    }
+  for (let i = 1; i < points.length; i++) {
+    const prev = points[i - 1]!;
+    const curr = points[i]!;
+    const corner: Point = { x: curr.x, y: prev.y };
+    if (Math.hypot(corner.x - prev.x, corner.y - prev.y) >= 0.5) segs.push([prev, corner]);
+    if (Math.hypot(curr.x - corner.x, curr.y - corner.y) >= 0.5) segs.push([corner, curr]);
+  }
+  const last = points[points.length - 1]!;
+  if (extendToX != null && extendToX > last.x + 0.5) {
+    segs.push([last, { x: extendToX, y: last.y }]);
   }
   return segs;
 }
 
-/** Closed area path beneath a monotone curve down to `baselineY`. */
-export function monotoneAreaPath(points: readonly Point[], baselineY: number): string {
-  const curve = monotoneCurvePath(points);
-  if (!curve) return "";
+/** Closed area wash path beneath a step-function Pareto staircase down to `baselineY`. */
+export function stepFrontierAreaPath(points: readonly Point[], baselineY: number, extendToX?: number): string {
+  const staircase = stepFrontierPath(points, extendToX);
+  if (!staircase) return "";
   const first = points[0]!;
   const last = points[points.length - 1]!;
-  return `${curve} L ${r2(last.x)} ${r2(baselineY)} L ${r2(first.x)} ${r2(baselineY)} Z`;
+  const endX = extendToX != null && extendToX > last.x + 0.5 ? extendToX : last.x;
+  return `${staircase} L ${r2(endX)} ${r2(baselineY)} L ${r2(first.x)} ${r2(baselineY)} Z`;
 }
 
 /** Clean log₁₀ tick values in USD within [minLog, maxLog]. */
@@ -450,7 +444,7 @@ function baseShortModelName(name: string): string {
 }
 
 /**
- * Shortens display names on compact/mobile charts while keeping sibling versions
+ * Shortens display names on charts while keeping sibling versions
  * distinct (e.g. "GPT-6.2 Astra" -> "Astra 6.2", "GPT-6.3 Astra" -> "Astra 6.3",
  * "Gemini 4 Neon" -> "Neon", "Claude Fable 5.2" -> "Fable 5.2", "DeepSeek V4.1 Flash" -> "DeepSeek V4.1").
  * When `allNames` is provided, also restores version numbers on any remaining collision (e.g. two Gemini Flash versions).
@@ -471,37 +465,101 @@ interface Candidate {
   dx: number;
   dy: number;
   anchor: "start" | "middle" | "end";
+  baseCost: number;
+  leader?: boolean;
 }
 
-const FRONTIER_CANDIDATES: readonly Candidate[] = [
-  { dx: -11, dy: -9, anchor: "end" },
-  { dx: 0, dy: -13, anchor: "middle" },
-  { dx: 11, dy: -9, anchor: "start" },
-  { dx: -12, dy: 4, anchor: "end" },
-  { dx: 12, dy: 4, anchor: "start" },
-  { dx: 12, dy: 11, anchor: "start" },
-  { dx: 11, dy: 16, anchor: "start" },
-  { dx: 0, dy: 18, anchor: "middle" },
-  { dx: -11, dy: 16, anchor: "end" },
+function frontierCandidates(hasSublabel: boolean): readonly Candidate[] {
+  const subShift = hasSublabel ? 13 : 0;
+  return [
+    // Ring 1: direct callouts outside/around the staircase corner
+    { dx: -13, dy: -11 - subShift, anchor: "end", baseCost: 0 },
+    { dx: 0, dy: -15 - subShift, anchor: "middle", baseCost: 6 },
+    { dx: 13, dy: -11 - subShift, anchor: "start", baseCost: 12 },
+    { dx: 15, dy: hasSublabel ? -3 : 4, anchor: "start", baseCost: 18 },
+    { dx: -15, dy: hasSublabel ? -3 : 4, anchor: "end", baseCost: 24 },
+    { dx: 13, dy: 16, anchor: "start", baseCost: 30 },
+    { dx: -13, dy: 16, anchor: "end", baseCost: 36 },
+    { dx: 0, dy: 21, anchor: "middle", baseCost: 42 },
+    // Ring 2: slightly offset with a subtle hairline connector if tight
+    { dx: -24, dy: -22 - subShift, anchor: "end", baseCost: 65, leader: true },
+    { dx: 24, dy: -22 - subShift, anchor: "start", baseCost: 70, leader: true },
+    { dx: 28, dy: hasSublabel ? -4 : 4, anchor: "start", baseCost: 75, leader: true },
+    { dx: -28, dy: hasSublabel ? -4 : 4, anchor: "end", baseCost: 80, leader: true },
+    { dx: 22, dy: 26, anchor: "start", baseCost: 85, leader: true },
+    { dx: -22, dy: 26, anchor: "end", baseCost: 90, leader: true },
+  ];
+}
+
+const HEADLINE_CANDIDATES: readonly Candidate[] = [
+  // Ring 1: immediate neighbors (no leader line)
+  { dx: 10, dy: 4, anchor: "start", baseCost: 0 },
+  { dx: -10, dy: 4, anchor: "end", baseCost: 4 },
+  { dx: 10, dy: -9, anchor: "start", baseCost: 10 },
+  { dx: -10, dy: -9, anchor: "end", baseCost: 14 },
+  { dx: 10, dy: 16, anchor: "start", baseCost: 18 },
+  { dx: -10, dy: 16, anchor: "end", baseCost: 22 },
+  { dx: 0, dy: -12, anchor: "middle", baseCost: 26 },
+  { dx: 0, dy: 17, anchor: "middle", baseCost: 30 },
+  // Ring 2: stepped positions with subtle hairline leader
+  { dx: 24, dy: -15, anchor: "start", baseCost: 65, leader: true },
+  { dx: -24, dy: -15, anchor: "end", baseCost: 68, leader: true },
+  { dx: 26, dy: 4, anchor: "start", baseCost: 72, leader: true },
+  { dx: -26, dy: 4, anchor: "end", baseCost: 75, leader: true },
+  { dx: 24, dy: 22, anchor: "start", baseCost: 78, leader: true },
+  { dx: -24, dy: 22, anchor: "end", baseCost: 82, leader: true },
+  { dx: 0, dy: -26, anchor: "middle", baseCost: 86, leader: true },
+  { dx: 0, dy: 29, anchor: "middle", baseCost: 90, leader: true },
+  { dx: 38, dy: -22, anchor: "start", baseCost: 105, leader: true },
+  { dx: -38, dy: -22, anchor: "end", baseCost: 108, leader: true },
+  { dx: 38, dy: 28, anchor: "start", baseCost: 112, leader: true },
+  { dx: -38, dy: 28, anchor: "end", baseCost: 115, leader: true },
+  // Ring 3: wider escape ring for very dense future clusters
+  { dx: 50, dy: -10, anchor: "start", baseCost: 150, leader: true },
+  { dx: -50, dy: -10, anchor: "end", baseCost: 154, leader: true },
+  { dx: 50, dy: 16, anchor: "start", baseCost: 158, leader: true },
+  { dx: -50, dy: 16, anchor: "end", baseCost: 162, leader: true },
+  { dx: 30, dy: -38, anchor: "start", baseCost: 166, leader: true },
+  { dx: -30, dy: -38, anchor: "end", baseCost: 170, leader: true },
+  { dx: 30, dy: 42, anchor: "start", baseCost: 174, leader: true },
+  { dx: -30, dy: 42, anchor: "end", baseCost: 178, leader: true },
+  { dx: 66, dy: -24, anchor: "start", baseCost: 195, leader: true },
+  { dx: -66, dy: -24, anchor: "end", baseCost: 198, leader: true },
+  { dx: 66, dy: 28, anchor: "start", baseCost: 202, leader: true },
+  { dx: -66, dy: 28, anchor: "end", baseCost: 206, leader: true },
+  { dx: 0, dy: -44, anchor: "middle", baseCost: 210, leader: true },
+  { dx: 0, dy: 48, anchor: "middle", baseCost: 214, leader: true },
 ];
 
-const DOMINATED_CANDIDATES: readonly Candidate[] = [
-  { dx: 11, dy: 4, anchor: "start" },
-  { dx: -11, dy: 4, anchor: "end" },
-  { dx: 10, dy: 16, anchor: "start" },
-  { dx: 0, dy: 18, anchor: "middle" },
-  { dx: -10, dy: 16, anchor: "end" },
-  { dx: 10, dy: -9, anchor: "start" },
-  { dx: -10, dy: -9, anchor: "end" },
-  { dx: 0, dy: -13, anchor: "middle" },
+const WAYPOINT_CANDIDATES: readonly Candidate[] = [
+  { dx: 8, dy: 3.5, anchor: "start", baseCost: 0 },
+  { dx: -8, dy: 3.5, anchor: "end", baseCost: 4 },
+  { dx: 7, dy: 13, anchor: "start", baseCost: 10 },
+  { dx: -7, dy: 13, anchor: "end", baseCost: 14 },
+  { dx: 7, dy: -7, anchor: "start", baseCost: 18 },
+  { dx: -7, dy: -7, anchor: "end", baseCost: 22 },
+  { dx: 0, dy: 14.5, anchor: "middle", baseCost: 26 },
+  { dx: 0, dy: -9.5, anchor: "middle", baseCost: 30 },
 ];
 
-function boxFor(x: number, y: number, anchor: "start" | "middle" | "end", width: number, height: number): Rect {
+function boxFor(
+  x: number,
+  y: number,
+  anchor: "start" | "middle" | "end",
+  width: number,
+  fontSize: number,
+  sublineStep: number,
+): Rect {
   const left = anchor === "start" ? x : anchor === "end" ? x - width : x - width / 2;
-  return { left, right: left + width, top: y - height * 0.78, bottom: y + height * 0.22 };
+  return {
+    left,
+    right: left + width,
+    top: y - fontSize * 0.84,
+    bottom: y + fontSize * 0.28 + sublineStep,
+  };
 }
 
-function overlaps(a: Rect, b: Rect, pad = 4): boolean {
+export function rectsOverlap(a: Rect, b: Rect, pad = 0): boolean {
   return a.left - pad < b.right && a.right + pad > b.left && a.top - pad < b.bottom && a.bottom + pad > b.top;
 }
 
@@ -537,20 +595,63 @@ function segmentIntersectsRect(a: Point, b: Point, r: Rect, pad = 2): boolean {
   return t0 <= t1;
 }
 
+function segmentsProperlyCross(a: Point, b: Point, c: Point, d: Point): boolean {
+  const cross = (p: Point, q: Point, r: Point) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+  const d1 = cross(a, b, c);
+  const d2 = cross(a, b, d);
+  const d3 = cross(c, d, a);
+  const d4 = cross(c, d, b);
+  return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+}
+
+function computeLeader(
+  dot: Point,
+  box: Rect,
+  anchor: "start" | "middle" | "end",
+  dy: number,
+  startGap: number,
+): LeaderLine | undefined {
+  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+  let tx: number;
+  let ty: number;
+  if (anchor === "start") {
+    tx = box.left - 3;
+    ty = clamp(dot.y, box.top + 4, box.bottom - 4);
+  } else if (anchor === "end") {
+    tx = box.right + 3;
+    ty = clamp(dot.y, box.top + 4, box.bottom - 4);
+  } else {
+    tx = clamp(dot.x, box.left + 4, box.right - 4);
+    ty = dy < 0 ? box.bottom + 3 : box.top - 3;
+  }
+  const dx = tx - dot.x;
+  const ddy = ty - dot.y;
+  const dist = Math.hypot(dx, ddy);
+  if (dist < startGap + 5) return undefined;
+  const sx = dot.x + (dx / dist) * startGap;
+  const sy = dot.y + (ddy / dist) * startGap;
+  return { x1: r2(sx), y1: r2(sy), x2: r2(tx), y2: r2(ty) };
+}
+
 export interface PlaceLabelsOptions {
-  /** Curve / connector segments that labels should steer clear of (e.g. Pareto frontier, effort paths). */
+  /** Staircase / connector segments that labels should steer clear of (e.g. Pareto staircase, effort paths). */
   avoidSegments?: readonly Segment[];
-  /** Additional static bounding boxes to avoid (e.g. floating active callout pill). */
+  /** Additional static bounding boxes to avoid (e.g. floating active callout pill, axis title). */
   avoidBoxes?: readonly Rect[];
-  /** Padding between placed labels in px (default 6). */
+  /** Padding between placed labels in px (default 5). */
   labelPad?: number;
 }
 
+const PRIORITY_RANK: Readonly<Record<LabelPriority, number>> = {
+  frontier: 0,
+  headline: 1,
+  waypoint: 2,
+};
+
 /**
- * Greedy collision-free label placement for scatter/frontier points.
- * Places frontier labels first (preferring outside/upper-left of the curve),
- * then dominated labels (preferring clear left/right/below), avoiding bounds clipping,
- * point circles, curve segments, and previously placed labels.
+ * Adaptive collision-free label placement for scatter/frontier charts.
+ * Places frontier callouts first, then crowded headline models (falling back to stepped
+ * positions with subtle hairline leaders when tight), then compact effort waypoint tags.
  */
 export function placeLabels(
   items: readonly LabelInput[],
@@ -563,51 +664,127 @@ export function placeLabels(
   const boxes: Rect[] = [...(options?.avoidBoxes ?? [])];
   const obstacles = allPoints ?? items;
   const avoidSegments = options?.avoidSegments ?? [];
-  const labelPad = options?.labelPad ?? 6;
-  const charW = fontSize * 0.57;
-  const lineH = fontSize + 3;
+  const leaderSegments: Segment[] = [];
+  const labelPad = options?.labelPad ?? 5;
 
-  // Frontier points get first pick of prime positions (right-to-left so rightmost top point anchors first).
-  const ordered = [...items].sort((a, b) => Number(b.frontier) - Number(a.frontier) || b.x - a.x);
+  const crowding = new Map<string, number>();
+  for (const item of items) {
+    let near = 0;
+    for (const pt of obstacles) {
+      if (Math.hypot(pt.x - item.x, pt.y - item.y) <= 48) near++;
+    }
+    crowding.set(item.id, near);
+  }
+
+  const priorityOf = (item: LabelInput): LabelPriority => item.priority ?? (item.frontier ? "frontier" : "headline");
+
+  const ordered = [...items].sort((a, b) => {
+    const pa = PRIORITY_RANK[priorityOf(a)];
+    const pb = PRIORITY_RANK[priorityOf(b)];
+    if (pa !== pb) return pa - pb;
+    if (pa === 0) return b.x - a.x;
+    const ca = crowding.get(a.id) ?? 0;
+    const cb = crowding.get(b.id) ?? 0;
+    return cb - ca || a.y - b.y || a.x - b.x;
+  });
 
   for (const item of ordered) {
-    const candidates = item.frontier ? FRONTIER_CANDIDATES : DOMINATED_CANDIDATES;
-    const width = item.label.length * charW + 4;
-    let best: { cand: Candidate; box: Rect; score: number } | null = null;
+    const prio = priorityOf(item);
+    const fs = item.fontSize ?? fontSize;
+    const charW = fs * 0.59;
+    const subFs = Math.max(9.5, fs - 0.8);
+    const subCharW = subFs * 0.6;
+    const w1 = item.label.length * charW + 4;
+    const w2 = item.sublabel ? item.sublabel.length * subCharW + 4 : 0;
+    const width = Math.max(w1, w2);
+    const sublineStep = item.sublabel ? subFs + 3.5 : 0;
+    const required = item.required ?? prio === "frontier";
 
-    for (let idx = 0; idx < candidates.length; idx++) {
-      const cand = candidates[idx]!;
+    const candidates =
+      prio === "frontier"
+        ? frontierCandidates(Boolean(item.sublabel))
+        : prio === "waypoint"
+          ? WAYPOINT_CANDIDATES
+          : HEADLINE_CANDIDATES;
+
+    let best: { cand: Candidate; box: Rect; score: number; leader?: LeaderLine } | null = null;
+
+    for (const cand of candidates) {
       const lx = item.x + cand.dx;
       const ly = item.y + cand.dy;
-      const box = boxFor(lx, ly, cand.anchor, width, lineH);
-      let score = idx * 6;
+      const box = boxFor(lx, ly, cand.anchor, width, fs, sublineStep);
+      let score = cand.baseCost;
 
       if (box.left < bounds.left || box.right > bounds.right || box.top < bounds.top || box.bottom > bounds.bottom) {
-        score += 10_000;
+        score += 50_000;
       }
       for (const other of boxes) {
-        if (overlaps(box, other, labelPad)) score += 600;
+        if (rectsOverlap(box, other, labelPad)) score += 4_000;
       }
+      const dotR = prio === "waypoint" ? 5 : 6.5;
       for (const pt of obstacles) {
-        const ptBox: Rect = { left: pt.x - 6, right: pt.x + 6, top: pt.y - 6, bottom: pt.y + 6 };
-        if (overlaps(box, ptBox, 2)) score += 450;
+        const ptBox: Rect = { left: pt.x - dotR, right: pt.x + dotR, top: pt.y - dotR, bottom: pt.y + dotR };
+        if (rectsOverlap(box, ptBox, 2)) score += 2_500;
       }
-      if (avoidSegments.length > 0) {
+      for (const [sa, sb] of avoidSegments) {
+        if (segmentIntersectsRect(sa, sb, box, prio === "waypoint" ? 2.5 : 3.5)) {
+          score += prio === "waypoint" ? 1_100 : 1_400;
+          break;
+        }
+      }
+      for (const [la, lb] of leaderSegments) {
+        if (segmentIntersectsRect(la, lb, box, 2)) {
+          score += 350;
+          break;
+        }
+      }
+
+      const leader = cand.leader
+        ? computeLeader({ x: item.x, y: item.y }, box, cand.anchor, cand.dy, item.frontier ? 11.5 : 6.5)
+        : undefined;
+      if (leader) {
+        const lA: Point = { x: leader.x1, y: leader.y1 };
+        const lB: Point = { x: leader.x2, y: leader.y2 };
+        for (const other of boxes) {
+          if (segmentIntersectsRect(lA, lB, other, 1)) {
+            score += 350;
+            break;
+          }
+        }
+        for (const pt of obstacles) {
+          if (Math.hypot(pt.x - item.x, pt.y - item.y) < 1) continue;
+          const { dist } = pointToSegmentDist(pt, lA, lB);
+          if (dist < 7) {
+            score += 1_200;
+            break;
+          }
+        }
         for (const [sa, sb] of avoidSegments) {
-          if (segmentIntersectsRect(sa, sb, box, 4)) {
-            score += 500;
+          if (segmentsProperlyCross(lA, lB, sa, sb)) {
+            score += 260;
             break;
           }
         }
       }
 
-      if (!best || score < best.score) best = { cand, box, score };
+      if (!best || score < best.score) best = { cand, box, score, leader };
     }
 
-    // If a dominated label still collides heavily with another label, dot, curve, or clips, omit it at rest (still shown on hover).
-    if (best && (item.frontier || best.score < 450)) {
-      placed.set(item.id, { x: r2(item.x + best.cand.dx), y: r2(item.y + best.cand.dy), anchor: best.cand.anchor });
+    if (best && (required || best.score < 1_000)) {
+      placed.set(item.id, {
+        x: r2(item.x + best.cand.dx),
+        y: r2(item.y + best.cand.dy),
+        anchor: best.cand.anchor,
+        box: best.box,
+        ...(best.leader ? { leader: best.leader } : {}),
+      });
       boxes.push(best.box);
+      if (best.leader) {
+        leaderSegments.push([
+          { x: best.leader.x1, y: best.leader.y1 },
+          { x: best.leader.x2, y: best.leader.y2 },
+        ]);
+      }
     }
   }
 

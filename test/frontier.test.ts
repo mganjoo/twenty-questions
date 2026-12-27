@@ -7,19 +7,25 @@ import {
   formatAxisCost,
   formatCost,
   formatTurns,
+  headlineRowKeys,
+  type LabelInput,
   logTicks,
-  monotoneAreaPath,
-  monotoneCurvePath,
   paretoFrontier,
   placeLabels,
+  rectsOverlap,
   rowAvgTurns,
   rowCost,
   rowKey,
-  sampleMonotoneCurve,
+  shortEffort,
   shortModelName,
+  stepFrontierAreaPath,
+  stepFrontierPath,
+  stepFrontierSegments,
   trajectoryPath,
   turnsAxis,
+  winRateAxis,
 } from "../web/src/lib/frontier";
+import { modelName } from "../web/src/lib/clients";
 
 const season2: { rows: LeaderboardRow[] } = JSON.parse(
   readFileSync("web/public/data/season-2/full-1/leaderboard.json", "utf8"),
@@ -208,49 +214,72 @@ describe("paretoFrontier", () => {
   });
 });
 
-describe("monotoneCurvePath", () => {
-  it("returns empty string for < 2 points and a straight segment for 2 points", () => {
-    expect(monotoneCurvePath([])).toBe("");
-    expect(monotoneCurvePath([{ x: 10, y: 80 }])).toBe("");
-    expect(monotoneCurvePath([{ x: 10, y: 80 }, { x: 100, y: 20 }])).toBe("M 10 80 L 100 20");
-    expect(monotoneAreaPath([{ x: 10, y: 80 }], 200)).toBe("");
+describe("stepFrontierPath, stepFrontierAreaPath & stepFrontierSegments", () => {
+  it("returns empty string for <2 points unless extending horizontally over pricier dominated points", () => {
+    expect(stepFrontierPath([])).toBe("");
+    expect(stepFrontierPath([{ x: 10, y: 80 }])).toBe("");
+    expect(stepFrontierPath([{ x: 10, y: 80 }], 10)).toBe("");
+    expect(stepFrontierPath([{ x: 10, y: 80 }], 120)).toBe("M 10 80 H 120");
+    expect(stepFrontierAreaPath([{ x: 10, y: 80 }], 200)).toBe("");
+    expect(stepFrontierAreaPath([{ x: 10, y: 80 }], 200, 120)).toBe("M 10 80 H 120 L 120 200 L 10 200 Z");
+    expect(stepFrontierSegments([{ x: 10, y: 80 }])).toEqual([]);
   });
 
-  it("produces a smooth monotone cubic Bézier path with no overshoot on season 2 points", () => {
+  it("builds a clean horizontal-then-vertical Pareto staircase and shaded area on multi-point frontiers", () => {
     const pts = [
       { x: 100, y: 180 },
-      { x: 140, y: 162 },
-      { x: 520, y: 126 },
-      { x: 590, y: 90 },
+      { x: 140, y: 120 },
+      { x: 520, y: 70 },
       { x: 750, y: 36 },
     ];
-    const d = monotoneCurvePath(pts);
-    expect(d.startsWith("M 100 180 C ")).toBe(true);
-    expect(d).not.toContain("NaN");
+    expect(stepFrontierPath(pts)).toBe("M 100 180 H 140 V 120 H 520 V 70 H 750 V 36");
+    expect(stepFrontierPath(pts, 750)).toBe("M 100 180 H 140 V 120 H 520 V 70 H 750 V 36");
+    expect(stepFrontierPath(pts, 820)).toBe("M 100 180 H 140 V 120 H 520 V 70 H 750 V 36 H 820");
 
-    // Sample every cubic segment and verify y decreases monotonically without dipping below y0 or overshooting y1.
-    const segs = [...d.matchAll(/C ([\d.-]+) ([\d.-]+) ([\d.-]+) ([\d.-]+) ([\d.-]+) ([\d.-]+)/g)];
-    expect(segs).toHaveLength(pts.length - 1);
-    for (let i = 0; i < segs.length; i++) {
-      const p0 = pts[i]!;
-      const [, cx1s, cy1s, cx2s, cy2s, x1s, y1s] = segs[i]!;
-      const cy1 = Number(cy1s);
-      const cy2 = Number(cy2s);
-      const y1 = Number(y1s);
-      let prevY = p0.y;
-      for (let step = 1; step <= 20; step++) {
-        const t = step / 20;
-        const mt = 1 - t;
-        const y = mt ** 3 * p0.y + 3 * mt ** 2 * t * cy1 + 3 * mt * t ** 2 * cy2 + t ** 3 * y1;
-        expect(y).toBeLessThanOrEqual(prevY + 1e-6);
-        prevY = y;
-      }
-      expect(Number(cx1s)).toBeGreaterThan(p0.x);
-      expect(Number(cx2s)).toBeLessThan(Number(x1s));
-    }
+    const area = stepFrontierAreaPath(pts, 220);
+    expect(area).toBe("M 100 180 H 140 V 120 H 520 V 70 H 750 V 36 L 750 220 L 100 220 Z");
+    expect(stepFrontierAreaPath(pts, 220, 820)).toBe(
+      "M 100 180 H 140 V 120 H 520 V 70 H 750 V 36 H 820 L 820 220 L 100 220 Z",
+    );
 
-    const area = monotoneAreaPath(pts, 220);
-    expect(area.endsWith("L 750 220 L 100 220 Z")).toBe(true);
+    const segs = stepFrontierSegments(pts, 820);
+    expect(segs).toEqual([
+      [{ x: 100, y: 180 }, { x: 140, y: 180 }],
+      [{ x: 140, y: 180 }, { x: 140, y: 120 }],
+      [{ x: 140, y: 120 }, { x: 520, y: 120 }],
+      [{ x: 520, y: 120 }, { x: 520, y: 70 }],
+      [{ x: 520, y: 70 }, { x: 750, y: 70 }],
+      [{ x: 750, y: 70 }, { x: 750, y: 36 }],
+      [{ x: 750, y: 36 }, { x: 820, y: 36 }],
+    ]);
+  });
+});
+
+describe("winRateAxis, headlineRowKeys & shortEffort", () => {
+  it("zooms Y-axis cleanly to 20%–100% when all rows win >= 35%, else anchors at 0%", () => {
+    expect(winRateAxis()).toEqual({ yTop: 1, yBottom: 0, yTicks: [0, 0.25, 0.5, 0.75, 1] });
+    expect(winRateAxis(0.25)).toEqual({ yTop: 1, yBottom: 0, yTicks: [0, 0.25, 0.5, 0.75, 1] });
+    expect(winRateAxis(0.41)).toEqual({ yTop: 1, yBottom: 0.2, yTicks: [0.2, 0.4, 0.6, 0.8, 1] });
+  });
+
+  it("selects all 17 headline configs on Season 4 (leaving 7 secondary effort waypoints)", () => {
+    const { ids: frontierIds } = paretoFrontier(season4.rows);
+    const headlines = headlineRowKeys(season4.rows, frontierIds);
+    expect(headlines.size).toBe(17);
+    expect(headlines.has("google/gemini-4-neon@high")).toBe(true);
+    expect(headlines.has("google/gemini-4-neon@medium")).toBe(false);
+    expect(headlines.has("google/gemini-4-neon@low")).toBe(false);
+    expect(headlines.has("anthropic/claude-opus-5.5@medium")).toBe(true);
+    expect(headlines.has("anthropic/claude-opus-5.5@high")).toBe(false);
+    expect(headlines.has("openai/gpt-6.3-astra@medium")).toBe(true);
+    expect(headlines.has("openai/gpt-6.3-astra@low")).toBe(false);
+  });
+
+  it("abbreviates medium effort to med for compact chart tags", () => {
+    expect(shortEffort("low")).toBe("low");
+    expect(shortEffort("medium")).toBe("med");
+    expect(shortEffort("high")).toBe("high");
+    expect(shortEffort(undefined)).toBe("");
   });
 });
 
@@ -308,13 +337,13 @@ describe("effortSeries & trajectoryPath", () => {
     expect(obstructed.avoidSegments.length).toBeGreaterThan(1);
   });
 
-  it("places labels away from avoided curve segments and callout boxes", () => {
+  it("places labels away from avoided staircase segments and callout boxes", () => {
     const frontierPts = [
       { x: 60, y: 120 },
       { x: 62, y: 80 },
       { x: 240, y: 50 },
     ];
-    const segs = sampleMonotoneCurve(frontierPts, 6);
+    const segs = stepFrontierSegments(frontierPts);
     const placed = placeLabels(
       [{ id: "pt", label: "DeepSeek V4.1", x: 62, y: 80, frontier: true }],
       { left: 40, top: 14, right: 340, bottom: 190 },
@@ -328,5 +357,135 @@ describe("effortSeries & trajectoryPath", () => {
     const label = placed.get("pt");
     expect(label).toBeDefined();
     expect(label!.y).toBeGreaterThan(80);
+  });
+
+  it("places all 17 Season 4 headline models at desktop width with zero pairwise overlaps or clipping", () => {
+    const width = 910;
+    const height = 376;
+    const pad = { top: 48, right: 28, bottom: 32, left: 42 };
+    const plotW = width - pad.left - pad.right;
+    const plotH = height - pad.top - pad.bottom;
+
+    const logs = season4.rows.map((r) => Math.log10(rowCost(r)));
+    const rawMin = Math.min(...logs);
+    const rawMax = Math.max(...logs);
+    const rawSpan = rawMax - rawMin;
+    const xMinLog = rawMin - Math.max(0.18, rawSpan * 0.09);
+    const xMaxLog = rawMax + Math.max(0.24, rawSpan * 0.13);
+    const { yTop, yBottom } = winRateAxis(Math.min(...season4.rows.map((r) => r.winRate)));
+    const xOf = (cost: number) => pad.left + ((Math.log10(cost) - xMinLog) / (xMaxLog - xMinLog)) * plotW;
+    const yOf = (rate: number) => pad.top + ((yTop - rate) / (yTop - yBottom)) * plotH;
+
+    const { frontier, ids: frontierIds } = paretoFrontier(season4.rows);
+    const headlineIds = headlineRowKeys(season4.rows, frontierIds);
+    const allNames = season4.rows.map((r) => modelName(r.guesser));
+    const counts = new Map<string, number>();
+    for (const r of season4.rows) counts.set(r.guesser, (counts.get(r.guesser) ?? 0) + 1);
+
+    const pts = season4.rows.map((r) => ({
+      key: rowKey(r),
+      row: r,
+      x: xOf(rowCost(r)),
+      y: yOf(r.winRate),
+      frontier: frontierIds.has(rowKey(r)),
+      headline: headlineIds.has(rowKey(r)),
+      shortName: shortModelName(modelName(r.guesser), allNames),
+      effortShort: shortEffort(r.effort),
+      multiEffort: (counts.get(r.guesser) ?? 0) > 1,
+    }));
+
+    const frontierPts = frontier.map((r) => ({ x: xOf(rowCost(r)), y: yOf(r.winRate) }));
+    const maxPointX = Math.max(...pts.map((p) => p.x));
+    const frontierSegments = stepFrontierSegments(frontierPts, maxPointX);
+    const ptByKey = new Map(pts.map((p) => [p.key, p]));
+    const trajSegments = effortSeries(season4.rows).flatMap((s) =>
+      trajectoryPath(
+        s.rows.map((r) => ptByKey.get(rowKey(r))!),
+        pts,
+      ).avoidSegments,
+    );
+
+    const inputs: LabelInput[] = pts.map((p) => {
+      if (p.frontier) {
+        return {
+          id: p.key,
+          label: p.multiEffort ? `${p.shortName} · ${p.effortShort}` : p.shortName,
+          sublabel: `${Math.round(p.row.winRate * 100)}% · ${formatCost(rowCost(p.row))}`,
+          x: p.x,
+          y: p.y,
+          frontier: true,
+          priority: "frontier",
+          required: true,
+          fontSize: 11.5,
+        };
+      }
+      if (p.headline) {
+        return {
+          id: p.key,
+          label: p.multiEffort ? `${p.shortName} · ${p.effortShort}` : p.shortName,
+          x: p.x,
+          y: p.y,
+          frontier: false,
+          priority: "headline",
+          required: true,
+          fontSize: 11,
+        };
+      }
+      return {
+        id: p.key,
+        label: p.effortShort,
+        x: p.x,
+        y: p.y,
+        frontier: false,
+        priority: "waypoint",
+        required: false,
+        fontSize: 9.8,
+      };
+    });
+
+    const bounds = { left: pad.left + 4, top: 8, right: width - pad.right + 4, bottom: pad.top + plotH - 2 };
+    const placed = placeLabels(inputs, bounds, 11.5, pts, {
+      avoidSegments: [...frontierSegments, ...trajSegments],
+      avoidBoxes: [{ left: 0, top: 0, right: 80, bottom: 20 }],
+      labelPad: 5,
+    });
+
+    // All 17 headline configs (4 frontier + 13 non-frontier) must be placed directly
+    for (const p of pts) {
+      if (p.headline) expect(placed.has(p.key)).toBe(true);
+    }
+
+    // Zero pairwise bounding-box overlaps and zero out-of-bounds clipping across every placed label
+    const entries = [...placed.entries()];
+    for (let i = 0; i < entries.length; i++) {
+      const [idA, a] = entries[i]!;
+      expect(a.box.left, `${idA} left`).toBeGreaterThanOrEqual(bounds.left);
+      expect(a.box.right, `${idA} right`).toBeLessThanOrEqual(bounds.right);
+      expect(a.box.top, `${idA} top`).toBeGreaterThanOrEqual(bounds.top);
+      expect(a.box.bottom, `${idA} bottom`).toBeLessThanOrEqual(bounds.bottom);
+      for (let j = i + 1; j < entries.length; j++) {
+        const [idB, b] = entries[j]!;
+        expect(rectsOverlap(a.box, b.box, 0), `${idA} overlaps ${idB}`).toBe(false);
+      }
+    }
+  });
+
+  it("fans out crowded synthetic clusters with leader lines and zero pairwise overlaps", () => {
+    const cluster = [
+      { id: "m1", label: "Model A", x: 400, y: 150, frontier: false, priority: "headline" as const, required: true },
+      { id: "m2", label: "Model B", x: 404, y: 154, frontier: false, priority: "headline" as const, required: true },
+      { id: "m3", label: "Model C", x: 398, y: 158, frontier: false, priority: "headline" as const, required: true },
+      { id: "m4", label: "Model D", x: 406, y: 146, frontier: false, priority: "headline" as const, required: true },
+      { id: "m5", label: "Model E", x: 402, y: 162, frontier: false, priority: "headline" as const, required: true },
+    ];
+    const placed = placeLabels(cluster, { left: 40, top: 10, right: 800, bottom: 340 }, 11, cluster);
+    expect(placed.size).toBe(5);
+    const list = [...placed.values()];
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        expect(rectsOverlap(list[i]!.box, list[j]!.box, 0)).toBe(false);
+      }
+    }
+    expect(list.some((p) => p.leader != null)).toBe(true);
   });
 });
