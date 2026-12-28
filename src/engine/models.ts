@@ -153,7 +153,7 @@ export const AUTO_ANSWERER = AUTO_MODEL;
 export const MODEL_DAILY_BUDGETS: Readonly<Record<string, number>> = {
   "anthropic/claude-haiku-5.5": 3,
   "google/gemini-4-hydrogen": 2,
-  "anthropic/claude-opus-5.5": 2,
+  "anthropic/claude-opus-5.5": 5,
 };
 
 export const ANSWERER_TIERS = [

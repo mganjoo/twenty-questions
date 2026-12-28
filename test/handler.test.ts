@@ -37,7 +37,7 @@ describe("handleApi", () => {
       humanGamesLeft: 20,
     });
 
-    // Exhausting Hydrogen ($2) and Haiku ($3) leaves Opus ($2) serving both guesser and answerer.
+    // Exhausting Hydrogen ($2) and Haiku ($3) leaves Opus ($5) serving both guesser and answerer.
     caps.addCost(2, "google/gemini-4-hydrogen");
     caps.addCost(3, "anthropic/claude-haiku-5.5");
     expect(await (await call("/api/free/status")).json()).toEqual({
@@ -47,8 +47,8 @@ describe("handleApi", () => {
       humanGamesLeft: 20,
     });
 
-    // Exhausting Opus ($2) as well leaves no tier -> closes both AI and Me modes.
-    caps.addCost(2, "anthropic/claude-opus-5.5");
+    // Exhausting Opus ($5) as well leaves no tier -> closes both AI and Me modes.
+    caps.addCost(5, "anthropic/claude-opus-5.5");
     expect(await (await call("/api/free/status")).json()).toEqual({
       available: false,
       gamesLeft: 0,
@@ -174,7 +174,7 @@ describe("Caps snapshot", () => {
     const b = new Caps(undefined, now).restore(JSON.parse(JSON.stringify(a.snapshot())));
     expect(b.status("ip")).toEqual({ available: true, gamesLeft: 19, humanAvailable: true, humanGamesLeft: 19 });
     b.addCost(1.7, "google/gemini-4-hydrogen");
-    b.addCost(2.0, "anthropic/claude-opus-5.5");
+    b.addCost(5.0, "anthropic/claude-opus-5.5");
     b.addCost(3.0, "anthropic/claude-haiku-5.5");
     expect(b.status("other").available).toBe(false);
     expect(b.status("other").humanAvailable).toBe(false);

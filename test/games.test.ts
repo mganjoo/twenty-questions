@@ -91,8 +91,8 @@ describe("POST /api/games", () => {
     expect((await post({ title: "Eiffel Tower", reveal: true })).status).toBe(200);
     expect(started.at(-1)).toMatchObject({ guesser: "anthropic/claude-opus-5.5", answerer: "anthropic/claude-opus-5.5", guesserAuto: true, answererAuto: true });
 
-    // 3. Exhaust Opus ($2) -> both guesser and answerer roll to Haiku
-    caps.addCost(2, "anthropic/claude-opus-5.5");
+    // 3. Exhaust Opus ($5) -> both guesser and answerer roll to Haiku
+    caps.addCost(5, "anthropic/claude-opus-5.5");
     expect((await post({ title: "Eiffel Tower", reveal: true })).status).toBe(200);
     expect(started.at(-1)).toMatchObject({ guesser: "anthropic/claude-haiku-5.5", answerer: "anthropic/claude-haiku-5.5", guesserAuto: true, answererAuto: true });
 
@@ -127,7 +127,7 @@ describe("POST /api/games", () => {
     expect(await third.json()).toMatchObject({ error: "visitor_limit" });
 
     const other = setup();
-    other.caps.addCost(2, "anthropic/claude-opus-5.5");
+    other.caps.addCost(5, "anthropic/claude-opus-5.5");
     other.caps.addCost(3, "anthropic/claude-haiku-5.5");
     other.caps.addCost(2, "google/gemini-4-hydrogen");
     expect(await (await other.post({ title: "Eiffel Tower" })).json()).toMatchObject({ error: "daily_budget" });

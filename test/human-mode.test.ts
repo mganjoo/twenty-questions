@@ -673,7 +673,7 @@ describe("You vs AI backend", () => {
     expect(await h.archive.feedback(id)).toHaveLength(4);
   });
 
-  it("rolls human Auto from Opus ($2) to Hydrogen ($2) to Haiku ($3) to 429, masks live StartEvent, ignores client model overrides, and keeps real model in D1/debug", async () => {
+  it("rolls human Auto from Opus ($5) to Hydrogen ($2) to Haiku ($3) to 429, masks live StartEvent, ignores client model overrides, and keeps real model in D1/debug", async () => {
     const seenCalls: Array<{ model: string; effort?: string }> = [];
     let callCost = 0.01;
     const caps = new Caps();
@@ -692,7 +692,7 @@ describe("You vs AI backend", () => {
       },
     });
 
-    // Tier 1: starts on Opus@low ($2/day) and ignores any stale client-supplied model override
+    // Tier 1: starts on Opus@low ($5/day) and ignores any stale client-supplied model override
     const g1Res = await h.req("POST", "/api/games", { mode: "human", category: "place", answerer: "openai/gpt-5.6-sol" });
     expect(g1Res.status).toBe(200);
     const g1Cookie = cookiePair(g1Res.headers.get("Set-Cookie"));
@@ -700,13 +700,13 @@ describe("You vs AI backend", () => {
     expect((await h.req("POST", `/api/games/${g1Id}/turn`, { text: "Is it in Europe?" }, g1Cookie)).status).toBe(200);
     expect(seenCalls).toEqual([{ model: "anthropic/claude-opus-5.5", effort: "low" }]);
 
-    // Exhaust Opus's $2/day tier -> Hydrogen still has $2/day
-    caps.addCost(2.0, "anthropic/claude-opus-5.5");
+    // Exhaust Opus's $5/day tier -> Hydrogen still has $2/day
+    caps.addCost(5.0, "anthropic/claude-opus-5.5");
     // Already-started Opus Auto game keeps playing on Opus without mid-game budget abort (still billed)
     const g1AfterExhaust = await h.req("POST", `/api/games/${g1Id}/turn`, { text: "Is it metal?" }, g1Cookie);
     expect(g1AfterExhaust.status).toBe(200);
     expect(seenCalls.at(-1)).toEqual({ model: "anthropic/claude-opus-5.5", effort: "low" });
-    expect(caps.snapshot().spentByModel?.["anthropic/claude-opus-5.5"]).toBeCloseTo(2.02, 6);
+    expect(caps.snapshot().spentByModel?.["anthropic/claude-opus-5.5"]).toBeCloseTo(5.02, 6);
 
     // Give up g1 -> D1 & debug show real model ("anthropic/claude-opus-5.5") and result has answererAuto: true
     const g1GiveUp = await h.req("POST", `/api/games/${g1Id}/give-up`, undefined, g1Cookie);

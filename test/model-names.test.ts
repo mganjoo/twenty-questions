@@ -60,7 +60,7 @@ describe("Season 3 models and display names", () => {
     expect(MODEL_DAILY_BUDGETS).toEqual({
       "anthropic/claude-haiku-5.5": 3,
       "google/gemini-4-hydrogen": 2,
-      "anthropic/claude-opus-5.5": 2,
+      "anthropic/claude-opus-5.5": 5,
     });
     expect(ANSWERER_TIERS).toEqual(["anthropic/claude-opus-5.5", "google/gemini-4-hydrogen", "anthropic/claude-haiku-5.5"]);
     expect(ANSWERER_EFFORTS).toEqual({

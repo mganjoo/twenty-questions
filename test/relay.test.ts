@@ -89,7 +89,7 @@ describe("Caps", () => {
     let now = Date.UTC(2026, 10, 27, 23);
     const caps = new Caps(undefined, () => now);
 
-    // Initially: guesser=Hydrogen ($2), answerer=Opus ($2) for both AI and Me modes.
+    // Initially: guesser=Hydrogen ($2), answerer=Opus ($5) for both AI and Me modes.
     expect(caps.pickGuesserModel()).toBe("google/gemini-4-hydrogen");
     expect(caps.pickAnswererModel()).toBe("anthropic/claude-opus-5.5");
     expect(caps.pickAiModels()).toEqual({ guesser: "google/gemini-4-hydrogen", answerer: "anthropic/claude-opus-5.5" });
@@ -98,7 +98,7 @@ describe("Caps", () => {
     expect(caps.modelBudgetLeft("anthropic/claude-opus-5.5")).toBe(true);
     expect(caps.status("ip1")).toEqual({ available: true, gamesLeft: 20, humanAvailable: true, humanGamesLeft: 20 });
 
-    // Exhausting Hydrogen ($2) rolls AI guesser to Opus ($2) while answerer stays on Opus ($2).
+    // Exhausting Hydrogen ($2) rolls AI guesser to Opus ($5) while answerer stays on Opus ($5).
     caps.addCost(2.0, "google/gemini-4-hydrogen");
     expect(caps.modelBudgetLeft("google/gemini-4-hydrogen")).toBe(false);
     expect(caps.pickGuesserModel()).toBe("anthropic/claude-opus-5.5");
@@ -109,8 +109,8 @@ describe("Caps", () => {
     expect(caps.claimGame("ip1", "ai1", { models: ["anthropic/claude-opus-5.5", "anthropic/claude-opus-5.5"] })).toEqual({ ok: true });
     expect(caps.status("ip1")).toEqual({ available: true, gamesLeft: 19, humanAvailable: true, humanGamesLeft: 19 });
 
-    // Exhausting Opus ($2) rolls both AI guesser and answerer to Haiku ($3).
-    caps.addCost(2.0, "anthropic/claude-opus-5.5");
+    // Exhausting Opus ($5) rolls both AI guesser and answerer to Haiku ($3).
+    caps.addCost(5.0, "anthropic/claude-opus-5.5");
     expect(caps.modelBudgetLeft("anthropic/claude-opus-5.5")).toBe(false);
     expect(caps.pickGuesserModel()).toBe("anthropic/claude-haiku-5.5");
     expect(caps.pickAnswererModel()).toBe("anthropic/claude-haiku-5.5");
@@ -331,7 +331,7 @@ describe("SplitCaps", () => {
 
     expect(await caps.pickAnswererModel()).toBe("anthropic/claude-opus-5.5");
     expect(await caps.pickAiModels()).toEqual({ guesser: "google/gemini-4-hydrogen", answerer: "anthropic/claude-opus-5.5" });
-    await caps.addCost(2.0, "anthropic/claude-opus-5.5");
+    await caps.addCost(5.0, "anthropic/claude-opus-5.5");
 
     // Simulate Durable Object cold restart: new SplitCaps over same KV preserves spentByModel.
     const restarted = new SplitCaps(kv, undefined, () => now);
