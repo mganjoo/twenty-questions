@@ -488,6 +488,35 @@ function frontierCandidates(hasSublabel: boolean): readonly Candidate[] {
     { dx: -28, dy: hasSublabel ? -4 : 4, anchor: "end", baseCost: 80, leader: true },
     { dx: 22, dy: 26, anchor: "start", baseCost: 85, leader: true },
     { dx: -22, dy: 26, anchor: "end", baseCost: 90, leader: true },
+    // Ring 3: wider escape ring for tightly clustered frontier corners
+    { dx: 32, dy: 12, anchor: "start", baseCost: 98, leader: true },
+    { dx: -30, dy: 24, anchor: "start", baseCost: 102, leader: true },
+    { dx: -44, dy: 26, anchor: "start", baseCost: 106, leader: true },
+    { dx: 0, dy: -38 - subShift, anchor: "middle", baseCost: 110, leader: true },
+    { dx: -16, dy: -42 - subShift, anchor: "start", baseCost: 115, leader: true },
+    { dx: 40, dy: -36 - subShift, anchor: "start", baseCost: 120, leader: true },
+    { dx: -40, dy: -36 - subShift, anchor: "end", baseCost: 124, leader: true },
+    { dx: 46, dy: hasSublabel ? -4 : 4, anchor: "start", baseCost: 128, leader: true },
+    { dx: -46, dy: hasSublabel ? -4 : 4, anchor: "end", baseCost: 132, leader: true },
+    { dx: 48, dy: 6, anchor: "start", baseCost: 133, leader: true },
+    { dx: 52, dy: 12, anchor: "start", baseCost: 134, leader: true },
+    { dx: 36, dy: 40, anchor: "start", baseCost: 136, leader: true },
+    { dx: -36, dy: 40, anchor: "end", baseCost: 140, leader: true },
+    { dx: 0, dy: 44, anchor: "middle", baseCost: 144, leader: true },
+    { dx: 0, dy: 54, anchor: "middle", baseCost: 148, leader: true },
+    { dx: -44, dy: 54, anchor: "start", baseCost: 150, leader: true },
+    { dx: 48, dy: 56, anchor: "start", baseCost: 152, leader: true },
+    { dx: -44, dy: -66 - subShift, anchor: "start", baseCost: 155, leader: true },
+    { dx: -16, dy: -68 - subShift, anchor: "start", baseCost: 160, leader: true },
+    { dx: 58, dy: 46, anchor: "start", baseCost: 165, leader: true },
+    { dx: 64, dy: 22, anchor: "start", baseCost: 170, leader: true },
+    { dx: 64, dy: 28, anchor: "start", baseCost: 172, leader: true },
+    { dx: 76, dy: 8, anchor: "start", baseCost: 175, leader: true },
+    { dx: 84, dy: 42, anchor: "start", baseCost: 178, leader: true },
+    { dx: 108, dy: 42, anchor: "start", baseCost: 182, leader: true },
+    { dx: 124, dy: 54, anchor: "start", baseCost: 184, leader: true },
+    { dx: -24, dy: -94 - subShift, anchor: "start", baseCost: 185, leader: true },
+    { dx: -56, dy: -94 - subShift, anchor: "start", baseCost: 190, leader: true },
   ];
 }
 
@@ -539,6 +568,9 @@ const HEADLINE_CANDIDATES: readonly Candidate[] = [
   { dx: -66, dy: 28, anchor: "end", baseCost: 206, leader: true },
   { dx: 0, dy: -44, anchor: "middle", baseCost: 210, leader: true },
   { dx: 0, dy: 48, anchor: "middle", baseCost: 214, leader: true },
+  { dx: 24, dy: 54, anchor: "start", baseCost: 218, leader: true },
+  { dx: -24, dy: 54, anchor: "end", baseCost: 222, leader: true },
+  { dx: 0, dy: 60, anchor: "middle", baseCost: 226, leader: true },
 ];
 
 const WAYPOINT_CANDIDATES: readonly Candidate[] = [
@@ -745,7 +777,7 @@ export function placeLabels(
         score += 50_000;
       }
       for (const other of boxes) {
-        if (rectsOverlap(box, other, labelPad)) score += 4_000;
+        if (rectsOverlap(box, other, labelPad)) score += 12_000;
       }
       const dotR = prio === "waypoint" ? 5 : 6.5;
       for (const pt of obstacles) {
@@ -798,7 +830,7 @@ export function placeLabels(
           // points within `startGap` of the staircase cannot sneak a leader across it.
           const origin = pointToSegmentDist(dot, sa, sb).dist < 0.5 ? lA : dot;
           if (segmentsIntersect(origin, lB, sa, sb)) {
-            score += 1_100;
+            score += 6_000;
             break;
           }
         }

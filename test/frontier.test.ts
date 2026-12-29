@@ -267,10 +267,10 @@ describe("winRateAxis, headlineRowKeys & shortEffort", () => {
     expect(winRateAxis(0.41)).toEqual({ yTop: 1, yBottom: 0.2, yTicks: [0.2, 0.4, 0.6, 0.8, 1] });
   });
 
-  it("selects all 17 headline configs on Season 4 (leaving 7 secondary effort waypoints)", () => {
+  it("selects all 22 headline/frontier configs on Season 4 (leaving 14 secondary effort waypoints)", () => {
     const { ids: frontierIds } = paretoFrontier(season4.rows);
     const headlines = headlineRowKeys(season4.rows, frontierIds);
-    expect(headlines.size).toBe(17);
+    expect(headlines.size).toBe(22);
     expect(headlines.has("google/gemini-4-neon@high")).toBe(true);
     expect(headlines.has("google/gemini-4-neon@medium")).toBe(false);
     expect(headlines.has("google/gemini-4-neon@low")).toBe(false);
@@ -308,11 +308,14 @@ describe("effortSeries & trajectoryPath", () => {
   it("groups multi-effort models in reasoning effort order even when higher effort is cheaper", () => {
     const series = effortSeries(season4.rows);
     const byGuesser = new Map(series.map((s) => [s.guesser, s.rows.map((r) => r.effort)]));
-    expect(byGuesser.size).toBe(4);
+    expect(byGuesser.size).toBe(7);
     expect(byGuesser.get("google/gemini-4-neon")).toEqual(["low", "medium", "high"]);
     expect(byGuesser.get("openai/gpt-6.2-sol")).toEqual(["low", "medium", "high"]);
     expect(byGuesser.get("anthropic/claude-opus-5.5")).toEqual(["low", "medium", "high"]);
     expect(byGuesser.get("openai/gpt-6.3-astra")).toEqual(["low", "medium"]);
+    expect(byGuesser.get("thinkingmachines/inkling")).toEqual(["low", "medium", "high", "xhigh"]);
+    expect(byGuesser.get("thinkingmachines/inkling-2-small")).toEqual(["low", "medium", "high", "xhigh"]);
+    expect(byGuesser.get("thinkingmachines/inkling-2-mini")).toEqual(["low", "medium", "high", "xhigh"]);
     expect(effortSeries(season2.rows)).toEqual([]);
   });
 
@@ -364,7 +367,7 @@ describe("effortSeries & trajectoryPath", () => {
     expect(label!.y).toBeGreaterThan(80);
   });
 
-  it("places all 17 Season 4 headline models across desktop widths with zero overlaps, clipping, or leader-frontier crossings", () => {
+  it("places all Season 4 headline models across desktop widths with zero overlaps, clipping, or leader-frontier crossings", () => {
     for (const width of [768, 864, 880, 910, 960, 1024]) {
       const height = 376;
       const pad = { top: 48, right: 28, bottom: 32, left: 42 };
@@ -599,11 +602,11 @@ describe("table sorting", () => {
     expect(winCounts({ wins: 3, games: 0 })).toBeNull();
   });
 
-  it("orders all 24 Season 4 configs by default", () => {
+  it("orders all 36 Season 4 configs by default", () => {
     const sorted = [...season4.rows].sort(compareRows());
-    expect(sorted).toHaveLength(24);
+    expect(sorted).toHaveLength(36);
     expect(rowKey(sorted[0]!)).toBe("google/gemini-4-neon@high");
     expect(rowKey(sorted[2]!)).toBe("openai/gpt-6.2-sol@high");
-    expect(rowKey(sorted.at(-1)!)).toBe("anthropic/claude-haiku-5.5@low");
+    expect(rowKey(sorted.at(-1)!)).toBe("thinkingmachines/inkling@low");
   });
 });

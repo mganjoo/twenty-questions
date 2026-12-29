@@ -23,7 +23,7 @@ describe("Season 3 models and display names", () => {
     }
   });
 
-  it("resolves clean display names for all 17 Season 3 models and falls back for unknown IDs", () => {
+  it("resolves clean display names for all 20 benchmark models and falls back for unknown IDs", () => {
     const expected: Record<string, string> = {
       "anthropic/claude-fable-5.2": "Claude Fable 5.2",
       "anthropic/claude-opus-5.5": "Claude Opus 5.5",
@@ -43,10 +43,13 @@ describe("Season 3 models and display names", () => {
       "qwen/qwen4-max": "Qwen4 Max",
       "z-ai/glm-5.4": "GLM-5.4",
       "deepseek/deepseek-v4.1-flash-1017": "DeepSeek V4.1 Flash",
+      "thinkingmachines/inkling": "Inkling",
+      "thinkingmachines/inkling-2-small": "Inkling 2 Small",
+      "thinkingmachines/inkling-2-mini": "Inkling 2 Mini",
     };
 
     const bareSeason3 = [...new Set(GUESSERS.map((g) => parseGuesserSpec(g).model))];
-    expect(bareSeason3).toHaveLength(17);
+    expect(bareSeason3).toHaveLength(20);
 
     for (const id of bareSeason3) {
       expect(modelName(id)).toBe(expected[id]);
@@ -98,13 +101,16 @@ describe("Season 3 models and display names", () => {
     expect(shortModelName("Qwen4 Max")).toBe("Qwen4 Max");
     expect(shortModelName("GLM-5.4")).toBe("GLM-5.4");
     expect(shortModelName("DeepSeek V4.1 Flash")).toBe("DeepSeek V4.1");
+    expect(shortModelName("Inkling")).toBe("Inkling");
+    expect(shortModelName("Inkling 2 Small")).toBe("Inkling 2 Small");
+    expect(shortModelName("Inkling 2 Mini")).toBe("Inkling 2 Mini");
   });
 
-  it("configures Season 4 with 24 model@effort guesser specs and Opus@low answerer", () => {
+  it("configures Season 4 with 36 model@effort guesser specs and Opus@low answerer", () => {
     expect(SEASON).toBe("season-4");
     expect(ANSWERER).toBe("anthropic/claude-opus-5.5@low");
     expect(BENCH_ROUTES).toEqual({ "*": "openrouter" });
-    expect(GUESSERS).toHaveLength(24);
+    expect(GUESSERS).toHaveLength(36);
 
     for (const spec of GUESSERS) {
       const parsed = parseGuesserSpec(spec);

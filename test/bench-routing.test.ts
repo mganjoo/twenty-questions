@@ -65,7 +65,7 @@ describe("BENCH_ROUTES and CLI routing", () => {
       factories,
     });
     expect(summary).toBe(
-      "anthropic=openrouter, openai=openrouter, google=openrouter, x-ai=openrouter, meta=openrouter, qwen=openrouter, z-ai=openrouter, deepseek=openrouter",
+      "anthropic=openrouter, openai=openrouter, google=openrouter, x-ai=openrouter, meta=openrouter, qwen=openrouter, z-ai=openrouter, deepseek=openrouter, thinkingmachines=openrouter",
     );
     expect(created).toEqual([{ provider: "openrouter", apiKey: "or-key" }]);
     await chat.chat({ model: "anthropic/claude-opus-5.5", messages: [{ role: "user", content: "hi" }] });

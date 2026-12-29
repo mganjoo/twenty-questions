@@ -111,6 +111,9 @@ export const BENCH_MODEL_NAMES: Record<string, string> = {
   "qwen/qwen4-max": "Qwen4 Max",
   "z-ai/glm-5.4": "GLM-5.4",
   "deepseek/deepseek-v4.1-flash-1017": "DeepSeek V4.1 Flash",
+  "thinkingmachines/inkling": "Inkling",
+  "thinkingmachines/inkling-2-small": "Inkling 2 Small",
+  "thinkingmachines/inkling-2-mini": "Inkling 2 Mini",
 };
 
 // Standard (non-flex) list prices (USD per 1M tokens), verified 2026-12-10 from
@@ -135,6 +138,9 @@ export const STANDARD_PRICING: Record<string, ModelPricing> = {
   "qwen/qwen4-max": { inputPerM: 1.425, cachedInputPerM: 0.07125, outputPerM: 4.275 },
   "z-ai/glm-5.4": { inputPerM: 1.4, cachedInputPerM: 0.26, outputPerM: 4.4 },
   "deepseek/deepseek-v4.1-flash-1017": { inputPerM: 0.045, cachedInputPerM: 0.0025, outputPerM: 0.25 },
+  "thinkingmachines/inkling": { inputPerM: 1.2, cachedInputPerM: 0.27, outputPerM: 5 },
+  "thinkingmachines/inkling-2-small": { inputPerM: 0.15, cachedInputPerM: 0.03, outputPerM: 0.5 },
+  "thinkingmachines/inkling-2-mini": { inputPerM: 0.02475, cachedInputPerM: 0.01176, outputPerM: 0.099 },
 };
 
 export interface Pair {

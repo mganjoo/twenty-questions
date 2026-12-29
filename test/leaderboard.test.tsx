@@ -212,12 +212,12 @@ describe("Leaderboard", () => {
     expect(activeHtml).not.toContain("NaN");
   });
 
-  it("renders Season 4 staircase frontier, win% · cost callouts, all 17 headline labels, default effort trails, and interactive spotlight", () => {
+  it("renders Season 4 staircase frontier, win% · cost callouts, all headline labels, default effort trails, and interactive spotlight", () => {
     const restingHtml = renderToStaticMarkup(createElement(Leaderboard, { initial: season4 }));
-    expect(restingHtml.match(/class="frontier-node /g) ?? []).toHaveLength(24);
-    expect(restingHtml.match(/data-frontier="true"/g) ?? []).toHaveLength(4);
-    expect(restingHtml.match(/data-frontier="false"/g) ?? []).toHaveLength(20);
-    expect(restingHtml.match(/data-waypoint="true"/g) ?? []).toHaveLength(7);
+    expect(restingHtml.match(/class="frontier-node /g) ?? []).toHaveLength(36);
+    expect(restingHtml.match(/data-frontier="true"/g) ?? []).toHaveLength(7);
+    expect(restingHtml.match(/data-frontier="false"/g) ?? []).toHaveLength(29);
+    expect(restingHtml.match(/data-waypoint="true"/g) ?? []).toHaveLength(14);
 
     // Step-function staircase path (H/V segments, not cubic Bézier spline)
     const curveMatch = restingHtml.match(/data-frontier-curve="true" d="([^"]+)"/);
@@ -251,6 +251,9 @@ describe("Leaderboard", () => {
       "Muse Ember",
       "GLM-5.4",
       "Grok 4.7",
+      "Inkling",
+      "Inkling 2 Small",
+      "Inkling 2 Mini",
     ]) {
       expect(restingHtml).toContain(label);
     }
@@ -259,11 +262,14 @@ describe("Leaderboard", () => {
     expect(restingHtml).toContain("Effort path");
     expect(restingHtml).toContain('class="effort-chevron rest"');
     expect(restingHtml).not.toContain("<input");
-    expect(restingHtml.match(/data-effort-trajectory="/g) ?? []).toHaveLength(4);
+    expect(restingHtml.match(/data-effort-trajectory="/g) ?? []).toHaveLength(7);
     expect(restingHtml).toContain('data-effort-trajectory="google/gemini-4-neon"');
     expect(restingHtml).toContain('data-effort-trajectory="openai/gpt-6.2-sol"');
     expect(restingHtml).toContain('data-effort-trajectory="anthropic/claude-opus-5.5"');
     expect(restingHtml).toContain('data-effort-trajectory="openai/gpt-6.3-astra"');
+    expect(restingHtml).toContain('data-effort-trajectory="thinkingmachines/inkling"');
+    expect(restingHtml).toContain('data-effort-trajectory="thinkingmachines/inkling-2-small"');
+    expect(restingHtml).toContain('data-effort-trajectory="thinkingmachines/inkling-2-mini"');
     expect(restingHtml).toContain("GPT-6.3 Astra");
     expect(restingHtml).toContain("GPT-6.2 Astra");
     expect(restingHtml).not.toContain("NaN");
@@ -293,7 +299,7 @@ describe("Leaderboard", () => {
   it("keeps every visible resting label at identical coordinates regardless of which point is hovered", () => {
     const extractLabelPositions = (html: string) => {
       const positions = new Map<string, { x: string; y: string; anchor: string; leader: string | null }>();
-      const groupRe = /<g class="frontier-label-group[^"]*">(?:<line ([^>]+)\/>)?<text ([^>]+)>/g;
+      const groupRe = /<g class="frontier-label-group[^"]*">(?:<line ([^>]+)(?:\/>|><\/line>))?<text ([^>]+)>/g;
       for (const m of html.matchAll(groupRe)) {
         const lineAttrs = m[1] ?? null;
         const textAttrs = m[2]!;
@@ -312,7 +318,7 @@ describe("Leaderboard", () => {
 
     const restingHtml = renderToStaticMarkup(createElement(Leaderboard, { initial: season4 }));
     const resting = extractLabelPositions(restingHtml);
-    expect(resting.size).toBeGreaterThanOrEqual(17);
+    expect(resting.size).toBeGreaterThanOrEqual(22);
 
     for (const activeKey of [
       "openai/gpt-6.2-sol@high",
@@ -342,14 +348,14 @@ describe("Leaderboard", () => {
   it("lists every Season 4 config with Pareto badges, win counts, and sortable numeric headers", () => {
     const html = renderToStaticMarkup(createElement(Leaderboard, { initial: season4 }));
     const rowKeys = [...html.matchAll(/<div class="row panel[^"]*" data-row-key="([^"]+)">/g)].map((m) => m[1]);
-    expect(rowKeys).toHaveLength(24);
+    expect(rowKeys).toHaveLength(36);
     expect(rowKeys.slice(0, 3)).toEqual(["google/gemini-4-neon@high", "google/gemini-4-neon@medium", "openai/gpt-6.2-sol@high"]);
-    expect(rowKeys.at(-1)).toBe("anthropic/claude-haiku-5.5@low");
+    expect(rowKeys.at(-1)).toBe("thinkingmachines/inkling@low");
 
     // Pareto rows match the chart's frontier set
     const paretoRows = [...html.matchAll(/class="row panel pareto" data-row-key="([^"]+)"/g)].map((m) => m[1]);
     expect(paretoRows.sort()).toEqual([...paretoFrontier(season4.rows).ids].sort());
-    expect(html.match(/class="pareto-badge">Pareto</g) ?? []).toHaveLength(4);
+    expect(html.match(/class="pareto-badge">Pareto</g) ?? []).toHaveLength(7);
 
     expect(html).toContain('89%<span class="win-count"> (32/36)</span>');
     expect(html).toContain('42%<span class="win-count"> (15/36)</span>');

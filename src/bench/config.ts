@@ -73,6 +73,18 @@ export const GUESSERS = [
   "qwen/qwen4-max@high",
   "z-ai/glm-5.4@high",
   "deepseek/deepseek-v4.1-flash-1017@high",
+  "thinkingmachines/inkling@low",
+  "thinkingmachines/inkling@medium",
+  "thinkingmachines/inkling@high",
+  "thinkingmachines/inkling@xhigh",
+  "thinkingmachines/inkling-2-small@low",
+  "thinkingmachines/inkling-2-small@medium",
+  "thinkingmachines/inkling-2-small@high",
+  "thinkingmachines/inkling-2-small@xhigh",
+  "thinkingmachines/inkling-2-mini@low",
+  "thinkingmachines/inkling-2-mini@medium",
+  "thinkingmachines/inkling-2-mini@high",
+  "thinkingmachines/inkling-2-mini@xhigh",
 ] as const;
 
 // Everything goes through OpenRouter (BYOK covers OpenAI/Anthropic/Google); use --route for direct clients.
